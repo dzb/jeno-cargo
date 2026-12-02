@@ -139,9 +139,9 @@ final class GitHubReleases {
         IOException last = null;
         for (String candidate : SourceMirrors.candidates(url)) {
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(candidate)).GET();
-            String token = ReadAuth.bearerFor(candidate);
-            if (token != null) {
-                builder.header("Authorization", "Bearer " + token);
+            String authorization = ReadAuth.authorizationFor(candidate);
+            if (authorization != null) {
+                builder.header("Authorization", authorization);
             }
             HttpResponse<byte[]> response = HTTP.send(builder.build(),
                     HttpResponse.BodyHandlers.ofByteArray());

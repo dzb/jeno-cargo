@@ -267,13 +267,19 @@ token-env = "NEXUS_TOKEN"
 
 [hosts."github.com"]
 token-env = "JENO_GITHUB_TOKEN"
+
+# HTTP Basic, common for Nexus/Artifactory
+[hosts."artifactory.example"]
+username-env = "ARTIFACTORY_USER"
+password-env = "ARTIFACTORY_PASSWORD"
 ```
 
 `token-env` keeps the secret in the environment; a literal `token` is accepted
-for local tooling. The same table authenticates descriptor, jar, POM, index and
-version-metadata reads, including private GitHub Release assets. The file is
-machine configuration, not a reproducible artifact fact, so it is not copied to
-descriptors or `jeno.lock`.
+for local tooling. A host key may include `:port` (for example
+`[hosts."nexus.example:8443"]`) to scope a token to one endpoint. The same table
+authenticates descriptor, jar, POM, index and version-metadata reads, including
+private GitHub Release assets. The file is machine configuration, not a
+reproducible artifact fact, so it is not copied to descriptors or `jeno.lock`.
 
 A source mirror can be configured without editing descriptors:
 

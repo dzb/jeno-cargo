@@ -766,8 +766,10 @@ HTTP jeno-layout 发布固定使用 **PUT**,不是 POST:
 
 **读凭证**:远端 descriptor、jar、POM、index 和 `maven-metadata.xml` 共用
 `${XDG_CONFIG_HOME:-~/.config}/jeno/credentials.toml` 的 host 级凭证:
-`[hosts."nexus.example"] token-env = "NEXUS_TOKEN"`(也接受本地工具用的 literal `token`)。
-凭证不进入 manifest、descriptor 或 lock。非 loopback 的明文 HTTP 默认不发读 token;
+`[hosts."nexus.example"] token-env = "NEXUS_TOKEN"`(也接受本地工具用的 literal `token`;
+host key 可写 `host:port` 以把 token 限定到单一端口)。也支持 HTTP Basic:
+`username-env` + `password-env`(或 literal `username`/`password`)。Bearer 与 Basic 不能
+混用。凭证不进入 manifest、descriptor 或 lock。非 loopback 的明文 HTTP 默认不发读 token;
 需要显式设置 `JENO_ALLOW_INSECURE_READ_TOKEN=1`。
 
 **source mirror**:`${XDG_CONFIG_HOME:-~/.config}/jeno/mirrors.toml` 的 `[mirrors]`

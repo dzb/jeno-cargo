@@ -28,8 +28,12 @@ class ReadAuthTest {
             [hosts."nexus.example"]
             token = "secret-token"
 
-            [hosts."127.0.0.1"]
+            [hosts."127.0.0.1:1234"]
             token = "loopback-token"
+
+            [hosts."basic.example"]
+            username = "alice"
+            password = "secret"
             """);
         System.setProperty("jeno.credentials", credentials.toString());
         ReadAuth.reloadForTesting();
@@ -39,10 +43,14 @@ class ReadAuthTest {
         assertEquals("secret-token",
                 ReadAuth.bearerFor("https://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"));
         assertEquals("loopback-token",
-                ReadAuth.bearerFor("http://127.0.0.1:8080/repository/lib/1.0.0/lib-1.0.0.jar"));
+                ReadAuth.bearerFor("http://127.0.0.1:1234/repository/lib/1.0.0/lib-1.0.0.jar"));
+        assertNull(ReadAuth.bearerFor("http://127.0.0.1:5678/repository/lib/1.0.0/lib-1.0.0.jar"),
+                "a port-specific credential must not leak to another port");
         assertNull(ReadAuth.bearerFor("http://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"),
                 "a read token must not cross public cleartext without explicit opt-in");
         assertNull(ReadAuth.bearerFor("https://other.example/lib/1.0.0/lib-1.0.0.jar"),
                 "credentials are bound to the configured host");
+        assertEquals("Basic YWxpY2U6c2VjcmV0",
+                ReadAuth.authorizationFor("https://basic.example/lib/1.0.0/lib-1.0.0.jar"));
     }
 }

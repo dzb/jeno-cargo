@@ -130,9 +130,9 @@ final class MetadataVersions {
                 HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(candidate))
                         .timeout(requestTimeout())
                         .GET();
-                String token = ReadAuth.bearerFor(candidate);
-                if (token != null) {
-                    request.header("Authorization", "Bearer " + token);
+                String authorization = ReadAuth.authorizationFor(candidate);
+                if (authorization != null) {
+                    request.header("Authorization", authorization);
                 }
                 HttpResponse<String> response = HTTP.send(request.build(),
                         HttpResponse.BodyHandlers.ofString());

@@ -321,9 +321,9 @@ public final class ArtifactStore {
         }
         try {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri).GET();
-            String token = ReadAuth.bearerFor(url);
-            if (token != null) {
-                request.header("Authorization", "Bearer " + token);
+            String authorization = ReadAuth.authorizationFor(url);
+            if (authorization != null) {
+                request.header("Authorization", authorization);
             }
             HttpResponse<byte[]> response = http.send(request.build(),
                     HttpResponse.BodyHandlers.ofByteArray());

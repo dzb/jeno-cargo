@@ -110,14 +110,18 @@ final class JenoUploads {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(MetadataVersions.requestTimeout())
                 .GET();
-        String token = System.getenv("JENO_PUBLISH_TOKEN");
-        if (token == null || token.isBlank()) {
-            token = ReadAuth.bearerFor(url);
-        }
-        if (token != null && !token.isBlank()
+        String authorization = null;
+        String publishToken = System.getenv("JENO_PUBLISH_TOKEN");
+        if (publishToken != null && !publishToken.isBlank()
                 && (!isCleartextNonLoopback(url) || allowInsecureToken
                 || "1".equals(System.getenv("JENO_ALLOW_INSECURE_TOKEN")))) {
-            builder.header("Authorization", "Bearer " + token);
+            authorization = "Bearer " + publishToken;
+        }
+        if (authorization == null) {
+            authorization = ReadAuth.authorizationFor(url, allowInsecureToken);
+        }
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
         }
         HttpResponse<byte[]> response = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofByteArray());
@@ -140,14 +144,18 @@ final class JenoUploads {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
                 .timeout(MetadataVersions.requestTimeout())
                 .GET();
-        String token = System.getenv("JENO_PUBLISH_TOKEN");
-        if (token == null || token.isBlank()) {
-            token = ReadAuth.bearerFor(url);
-        }
-        if (token != null && !token.isBlank()
+        String authorization = null;
+        String publishToken = System.getenv("JENO_PUBLISH_TOKEN");
+        if (publishToken != null && !publishToken.isBlank()
                 && (!isCleartextNonLoopback(url) || allowInsecureToken
                 || "1".equals(System.getenv("JENO_ALLOW_INSECURE_TOKEN")))) {
-            builder.header("Authorization", "Bearer " + token);
+            authorization = "Bearer " + publishToken;
+        }
+        if (authorization == null) {
+            authorization = ReadAuth.authorizationFor(url, allowInsecureToken);
+        }
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
         }
         HttpResponse<byte[]> response = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofByteArray());
