@@ -199,6 +199,27 @@ class ProjectReaderTest {
     }
 
     @Test
+    void aRepositoryNamedMavenStillAcceptsANormalNamedValue() {
+        JenoProject project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.maven]
+            type = "maven"
+            url = "https://nexus.example/repository/"
+
+            [deps]
+            "com.example:lib" = "maven:1.0.0"
+            """);
+
+        var requirement = project.requirements().getFirst();
+        assertEquals(Species.CENTRAL, requirement.species());
+        assertEquals("maven", requirement.repository());
+        assertNull(requirement.repositoryUrl());
+    }
+
+    @Test
     void anAbsoluteMavenSourceCarriesTheRepositoryAsAFact() {
         JenoProject project = ProjectReader.parse("""
             [project]

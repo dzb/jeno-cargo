@@ -529,7 +529,7 @@ public final class ProjectReader {
             throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
                     + "\"' — " + LegacyNames.repositoryPrefix(raw));
         }
-        if (raw.startsWith("maven:")) {
+        if (raw.startsWith("maven:https://") || raw.startsWith("maven:http://")) {
             return absoluteMaven(key, raw, where);
         }
 

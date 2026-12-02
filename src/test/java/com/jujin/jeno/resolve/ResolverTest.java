@@ -1082,6 +1082,49 @@ class ResolverTest {
     }
 
     @Test
+    void twoAliasesOfTheSameMavenRepositoryShareOneIdentity() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.a]
+            type = "maven"
+            url = "https://nexus.example/repository/"
+
+            [repos.b]
+            type = "maven"
+            url = "https://NEXUS.example/repository"
+
+            [deps]
+            "com.example:a" = "a:1.0.0"
+            "com.example:b" = "b:1.0.0"
+            """), pomSource(
+                "com.example:a:1.0.0", pom("com.example", "a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>shared</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:b:1.0.0", pom("com.example", "b", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>shared</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:shared:1.0.0", pom("com.example", "shared", "1.0.0", "")),
+                descriptorSource());
+
+        assertEquals("1.0.0", artifact(graph, "com.example:shared").version());
+    }
+
+    @Test
     void oneIdCannotComeFromTwoRepositories() {
         ResolveException error = assertThrows(ResolveException.class,
                 () -> Resolver.resolve(project("""

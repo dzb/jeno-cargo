@@ -217,7 +217,7 @@ public final class Resolver {
                 Set<PomDependency.Exclusion> exclusions, Requirement template) {
 
             Species species = template.species();
-            String identity = template.identity();
+            String identity = sourceIdentity(template);
             Species known = speciesById.get(id);
             if (known == null) {
                 speciesById.put(id, species);
@@ -241,6 +241,47 @@ public final class Resolver {
             Constraint constraint = new Constraint(id, version, path, declared, exclusions, template);
             constraintsById.computeIfAbsent(id, key -> new ArrayList<>()).add(constraint);
             return constraint;
+        }
+
+        /**
+         * Canonical source identity for resolution. Manifest aliases are local
+         * spelling, not artifact facts: two aliases of one Maven repository (or
+         * two spellings of one native base) must not create a false conflict.
+         */
+        private String sourceIdentity(Requirement template) {
+            return switch (template.species()) {
+                case CENTRAL -> {
+                    if (template.repositoryUrl() != null) {
+                        Repository source = Repository.parse(template.repositoryUrl());
+                        yield "maven:" + ArtifactLocations.canonicalBase(source)
+                                + "/" + template.id();
+                    }
+                    if (template.repository() == null) {
+                        yield "central:" + template.id();
+                    }
+                    Repository source = project.repos().get(template.repository());
+                    if (source == null) {
+                        yield "repo:" + template.repository() + "/" + template.id();
+                    }
+                    yield "repo:" + ArtifactLocations.canonicalLocation(source)
+                            + "/" + template.id();
+                }
+                case GH -> "gh:" + template.owner().toLowerCase(java.util.Locale.ROOT)
+                        + "/" + template.repo().toLowerCase(java.util.Locale.ROOT);
+                case NAMED -> {
+                    String source = template.repositoryUrl() != null
+                            ? template.repositoryUrl()
+                            : template.repository() == null ? null
+                                : project.repos().get(template.repository()).declaration();
+                    if (source == null) {
+                        throw new IllegalStateException(
+                                "native requirement '" + template.id() + "' has no repository source");
+                    }
+                    yield "named:" + ArtifactLocations.canonicalLocation(Repository.parse(source))
+                            + "/" + template.id();
+                }
+                case URL -> "url:" + template.url();
+            };
         }
 
         private Metadata metadata(String id, String version) {
