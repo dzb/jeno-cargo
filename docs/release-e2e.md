@@ -1,6 +1,6 @@
-# jeno release 真机闭环（Maven Central 之外的第二条证据）
+# Jeno release 真机闭环（Maven Central 之外的第二条证据）
 
-**基线**：jeno `0.2.17` · JDK 25 · 2026-11-23 · 公网 GitHub Release
+**基线**：Jeno `0.2.17` · JDK 25 · 2026-11-23 · 公网 GitHub Release
 
 这是 `jeno release gh:` 的一次端到端记录：demo app → `bundle` → 真实 GitHub Release →
 干净 HOME 里 `curl | bash` 安装 → 运行。它不是 CI 门禁；是一次带网络条件的真机快照。
@@ -61,7 +61,7 @@ release-demo 0.1.0 ok
 安装目录含 `bin/`、`lib/release-demo-0.1.0.jar`、`SHA256SUMS`、`uninstall.sh`；`.bashrc`
 里写入了 `.release-demo/bin` 的 PATH 行。安装过程没有触碰真实 HOME。
 
-## 本机网络条件（不是 jeno 的缺陷）
+## 本机网络条件（不是 Jeno 的缺陷）
 
 这台机器解析 `github.com` 到 `20.247.166.64` 时，443 连接超时；同一个 URL 用
 `--resolve github.com:443:140.82.113.3` 可以正常返回 200。为了让 clean-HOME 测试

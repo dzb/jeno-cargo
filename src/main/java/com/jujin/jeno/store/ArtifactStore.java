@@ -285,6 +285,19 @@ public final class ArtifactStore {
     }
 
     private byte[] fetch(String url) {
+        List<String> candidates = SourceMirrors.candidates(url);
+        StoreException last = null;
+        for (String candidate : candidates) {
+            try {
+                return fetchOne(candidate);
+            } catch (StoreException e) {
+                last = e;
+            }
+        }
+        throw last != null ? last : new StoreException("cannot fetch " + url);
+    }
+
+    private byte[] fetchOne(String url) {
         if (url.startsWith("file:")) {
             // A lock row may be relative (file:vendor/…): expand it against the
             // project root. The URL string itself — exactly as the lock wrote it —
@@ -307,12 +320,16 @@ public final class ArtifactStore {
                     + "fetched, got " + url);
         }
         try {
-            HttpResponse<byte[]> response = http.send(
-                    HttpRequest.newBuilder(uri).GET().build(),
+            HttpRequest.Builder request = HttpRequest.newBuilder(uri).GET();
+            String token = ReadAuth.bearerFor(url);
+            if (token != null) {
+                request.header("Authorization", "Bearer " + token);
+            }
+            HttpResponse<byte[]> response = http.send(request.build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200) {
                 throw new StoreException(url + " answered " + response.statusCode()
-                        + " (jeno pins exact released artifacts)");
+                        + " (Jeno pins exact released artifacts)", response.statusCode());
             }
             return response.body();
         } catch (IOException e) {

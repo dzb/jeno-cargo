@@ -8,7 +8,7 @@
 
 - `point-bbs/point-domain`，Maven 模块，**64 个源文件**。
 - 本地 parent `point-parent:1.0.7`（`../pom.xml`）。
-- 两个依赖是 `freeway-commons` / `freeway-db` 的 `2.0.1-SNAPSHOT`，jeno 拒绝 snapshot。
+- 两个依赖是 `freeway-commons` / `freeway-db` 的 `2.0.1-SNAPSHOT`，Jeno 拒绝 snapshot。
 
 ## init 输出
 
@@ -35,10 +35,10 @@ version = 25
 
 ## 迁移后人工审阅（手工补的三处）
 
-1. **本地 jeno 仓库**（freeway 已在 `~/Projects/freeway/vendor` 用 `jeno publish local:<dir>` 发布）：
+1. **本地 Jeno 仓库**（freeway 已在 `~/Projects/freeway/vendor` 用 `jeno publish local:<dir>` 发布）：
    ```toml
    [repos.freeway]
-   url = "/home/dzb/Projects/freeway/vendor"   # type omitted = jeno layout
+   url = "/home/dzb/Projects/freeway/vendor"   # type omitted = Jeno layout
    ```
 2. **snapshot → 已发布版本**：
    ```toml

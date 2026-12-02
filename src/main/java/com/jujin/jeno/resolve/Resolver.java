@@ -255,9 +255,15 @@ public final class Resolver {
         }
 
         private Metadata loadMetadata(String id, String version, Requirement template) {
-            String repositoryBase = template.repository() == null
-                    ? ArtifactLocations.centralBase()
-                    : project.repos().get(template.repository()).declaration();
+            String repositoryBase;
+            if (template.repository() != null) {
+                repositoryBase = project.repos().get(template.repository()).declaration();
+            } else if (template.species() == Species.CENTRAL
+                    && template.repositoryUrl() != null) {
+                repositoryBase = Repository.parse(template.repositoryUrl()).networkBase();
+            } else {
+                repositoryBase = ArtifactLocations.centralBase();
+            }
             try {
                 return switch (template.species()) {
                     case CENTRAL -> {
@@ -265,7 +271,8 @@ public final class Resolver {
                                 version, repositoryBase, pomSource);
                         List<Edge> edges = pom.dependencies().stream()
                                 .map(dependency -> new Edge(
-                                        centralRequirement(dependency, template.repository()),
+                                        centralRequirement(dependency, template.repository(),
+                                                template.repositoryUrl()),
                                         Set.copyOf(dependency.exclusions()), false))
                                 .toList();
                         yield new Metadata(edges, Map.of());
@@ -325,10 +332,14 @@ public final class Resolver {
             try {
                 return descriptorSource.descriptor(url);
             } catch (StoreException e) {
-                Path sibling = LegacyNames.siblingDescriptor(url);
-                throw new ProjectException(sibling != null
-                        ? LegacyNames.localDescriptor(sibling)
-                        : LegacyNames.remoteDescriptor(url));
+                if (e.httpStatus() == 404) {
+                    Path sibling = LegacyNames.siblingDescriptor(url);
+                    throw new ProjectException(sibling != null
+                            ? LegacyNames.localDescriptor(sibling)
+                            : LegacyNames.remoteDescriptor(url));
+                }
+                throw new ProjectException("cannot fetch descriptor " + url
+                        + " — " + e.getMessage(), e);
             }
         }
 
@@ -340,7 +351,8 @@ public final class Resolver {
          * make the graph pick one at random.
          */
         private static Requirement centralRequirement(PomDependency dependency,
-                                                      String repository) {
+                                                      String repository,
+                                                      String repositoryUrl) {
             String classifier = dependency.classifier();
             boolean plain = classifier == null || classifier.isBlank();
             String id = plain
@@ -348,7 +360,7 @@ public final class Resolver {
                     : dependency.key() + ":" + classifier;
             return new Requirement(id, Species.CENTRAL, dependency.groupId(),
                     dependency.artifactId(), dependency.version(), repository,
-                    null, null, null, null, plain ? null : classifier);
+                    repositoryUrl, null, null, null, null, plain ? null : classifier);
         }
 
         /** Whether any inherited exclusion removes this target from the subtree. */
@@ -364,13 +376,14 @@ public final class Resolver {
 
         /** Transitive Central requirements inherit the parent's repository. */
         private static Requirement inherit(Requirement requirement, Constraint parent) {
-            if (requirement.species() != Species.CENTRAL || requirement.repository() != null) {
+            if (requirement.species() != Species.CENTRAL || requirement.repository() != null
+                    || requirement.repositoryUrl() != null) {
                 return requirement;
             }
             return new Requirement(requirement.id(), requirement.species(),
                     requirement.group(), requirement.artifactId(), requirement.version(),
-                    parent.template().repository(), null, null, null, null,
-                    requirement.classifier());
+                    parent.template().repository(), parent.template().repositoryUrl(),
+                    null, null, null, requirement.classifier());
         }
 
         // ----------------------------------------------------------------
@@ -531,9 +544,18 @@ public final class Resolver {
                 Requirement template = templateById.get(id);
                 Species species = speciesById.get(id);
                 String source = switch (species) {
-                    case CENTRAL -> template.repository() == null
-                            ? "central"
-                            : project.repos().get(template.repository()).declaration();
+                    case CENTRAL -> {
+                        if (template.repository() != null) {
+                            Repository declared = project.repos().get(template.repository());
+                            String declaration = declared.declaration();
+                            yield declared.layout() == Repository.Layout.MAVEN
+                                    && !declaration.startsWith("maven:")
+                                    ? "maven:" + declaration : declaration;
+                        }
+                        yield template.repositoryUrl() != null
+                                ? template.repositoryUrl()
+                                : "central";
+                    }
                     case GH -> originById.get(id);
                     case NAMED -> template.repositoryUrl() != null
                             ? template.repositoryUrl()

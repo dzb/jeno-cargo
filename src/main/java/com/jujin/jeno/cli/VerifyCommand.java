@@ -550,12 +550,22 @@ public final class VerifyCommand implements Command {
             }
             return project.repos().get(requirement.repository()).declaration();
         }
-        return requirement.repository() == null
-                ? "central" : project.repos().get(requirement.repository()).declaration();
+        if (requirement.species() == Species.CENTRAL) {
+            if (requirement.repositoryUrl() != null) {
+                return requirement.repositoryUrl();
+            }
+            if (requirement.repository() == null) {
+                return "central";
+            }
+            Repository declared = project.repos().get(requirement.repository());
+            return declared.layout() == Repository.Layout.MAVEN
+                    ? Repository.lockSource(declared) : declared.declaration();
+        }
+        return null;
     }
 
     /**
-     * Metadata may be a POM or an jeno descriptor. The store extension is part
+     * Metadata may be a POM or a Jeno descriptor. The store extension is part
      * of its kind, so try both rather than re-deriving repository layout from a
      * source string; the content-addressed digest is the fact that matters.
      */

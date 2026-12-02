@@ -2,6 +2,8 @@ package com.jujin.jeno.cli;
 
 import com.jujin.freeway.commons.json.JsonObject;
 import com.jujin.freeway.commons.json.JsonUtils;
+import com.jujin.jeno.store.ReadAuth;
+import com.jujin.jeno.store.SourceMirrors;
 
 import java.io.IOException;
 import java.net.URI;
@@ -134,12 +136,21 @@ final class GitHubReleases {
 
     /** Fetches bytes from a URL (redirects followed); used for read-back checks. */
     static byte[] download(String url) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).GET().build();
-        HttpResponse<byte[]> response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        if (response.statusCode() != 200) {
-            throw new IOException(url + " answered " + response.statusCode());
+        IOException last = null;
+        for (String candidate : SourceMirrors.candidates(url)) {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(candidate)).GET();
+            String token = ReadAuth.bearerFor(candidate);
+            if (token != null) {
+                builder.header("Authorization", "Bearer " + token);
+            }
+            HttpResponse<byte[]> response = HTTP.send(builder.build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 200) {
+                return response.body();
+            }
+            last = new IOException(candidate + " answered " + response.statusCode());
         }
-        return response.body();
+        throw last == null ? new IOException("cannot fetch " + url) : last;
     }
 
     /** GitHub's own message plus every errors[].message, truncated to a line. */

@@ -104,7 +104,7 @@ class RelativeLockTest {
     }
 
     @Test
-    void aRepositoryOutsideTheProjectStaysAbsolute() throws IOException {
+    void aRepositoryOutsideTheProjectStillUsesAPortableRelativeForm() throws IOException {
         Path outside = Files.createDirectories(dir.resolve("outside-repo"));
         writeRepository(outside);  // the layout root IS the repository
         Path project = Files.createDirectories(dir.resolve("outside-project"));
@@ -112,9 +112,9 @@ class RelativeLockTest {
 
         String lock = lock(project, new ArtifactStore(dir.resolve("store-outside")));
 
-        assertTrue(lock.contains("url = \"file://" + outside),
-                "a path outside the project has no relative form, got:\n" + lock);
-        assertFalse(lock.contains("file:vendor"), lock);
+        assertTrue(lock.contains("url = \"file:../outside-repo/"),
+                "a path outside the project should still be relative, got:\n" + lock);
+        assertFalse(lock.contains("file:///"), lock);
     }
 
     @Test

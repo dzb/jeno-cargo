@@ -38,7 +38,7 @@ final class CommandCatalog {
         addFlag(globalFlags, "-h, --help",
                 "print human help, or the JSON catalog when combined with --json");
         addFlag(globalFlags, "-v, --version",
-                "print the jeno version; combine with --json for a JSON document");
+                "print the Jeno version; combine with --json for a JSON document");
         addFlag(globalFlags, "-o, --offline",
                 "refuse network access for commands that support it");
         addFlag(globalFlags, "--locked",

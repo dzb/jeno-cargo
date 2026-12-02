@@ -153,7 +153,7 @@ public final class BuildCommand implements Command {
             int running = Runtime.version().feature();
             if (running < project.javaVersion()) {
                 System.err.println(Ui.errPrefix() + "this project targets Java "
-                        + project.javaVersion() + " but jeno runs on Java " + running
+                        + project.javaVersion() + " but Jeno runs on Java " + running
                         + " — run jeno on a newer JDK, or lower [java].version");
                 return 1;
             }
@@ -210,7 +210,7 @@ public final class BuildCommand implements Command {
         // no PATH dependency, output straight to the console.
         javax.tools.JavaCompiler compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
-            System.err.println(Ui.errPrefix() + "no system Java compiler — jeno needs a JDK, not a JRE");
+            System.err.println(Ui.errPrefix() + "no system Java compiler — Jeno needs a JDK, not a JRE");
             return 1;
         }
         List<String> command = new ArrayList<>();

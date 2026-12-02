@@ -1,15 +1,15 @@
-# jeno — a modern cargo for Java
+# Jeno — a modern cargo for Java
 
 > **DESIGN 是理由,不是契约。** 规范(文件格式、CLI、发行物布局、Maven 解码范围)见
 > [SPEC.md](SPEC.md);两者冲突时以 SPEC 为准。本文只回答"为什么这样定、放弃了什么"。
 
-> jeno:Freeway 生态的包管理器与构建工具。
+> Jeno: Freeway 生态的包管理器与构建工具。
 > 不是 Maven 的替代品,是 Freeway 系应用生态的包管理器,**恰好能从 Maven Central 进货**。
 > "替代 Maven"是效果,不是目标。
 
 ## 发行形态
 
-jeno 的发行不是 uber-jar,是**自足的目录**——maven/gradle/node 的发行形态:
+Jeno 的发行不是 uber-jar,是**自足的目录**——maven/gradle/node 的发行形态:
 
 ```
 jeno-0.1.0/
@@ -23,15 +23,15 @@ jeno-0.1.0/
 └── SHA256SUMS              ← 发行完整性清单
 ```
 
-**三层依赖模型**(“jeno 是 0 依赖,但构建生命周期需要生态工具”的准确含义):
+**三层依赖模型**(“Jeno 是 0 依赖,但构建生命周期需要生态工具”的准确含义):
 
 | 层 | 内容 | 位置 | 获取方式 |
 |---|---|---|---|
-| jeno 运行时 | JDK 25 + jeno.jar + freeway 闭包 | 发行目录 lib/ | 随发行携带 |
+| Jeno 运行时 | JDK 25 + jeno.jar + freeway 闭包 | 发行目录 lib/ | 随发行携带 |
 | 生命周期工具链 | junit 平台等 | 发行目录 lib/toolchain/ | 随发行携带(离线可测) |
 | 用户工程依赖 | jeno.toml 声明的任何东西 | `jeno/store`(XDG cache) | 按需下载,sha256 钉定 |
 
-`jeno bundle` 由 jeno 自己的 lockfile 组装发行目录(自举闭环:lock → build → bundle;精确布局见
+`jeno bundle` 由 Jeno 自己的 lockfile 组装发行目录(自举闭环:lock → build → bundle;精确布局见
 [SPEC.md](SPEC.md) §7)。
 启动脚本 `bin/jeno` 展开 `lib/*` 与 `lib/toolchain/*/*/` 到 classpath,并要求 JDK 25(构建生命周期编译)。
 
@@ -42,7 +42,7 @@ jeno-0.1.0/
 
 ## 1. 定位与哲学
 
-jeno 的灵魂是"**严格依赖图管理器**",三件套:
+Jeno 的灵魂是"**严格依赖图管理器**",三件套:
 
 1. **严格可见性**——compile classpath 只有直接声明的依赖,以及作者用 `[deps-api]` 显式导出的 API 闭包;普通传递依赖仍只进 runtime classpath,根治幽灵依赖
 2. **深度预算**——依赖链长度上限可配置(如 2),超限即错,让该死去的库尽快死去
@@ -50,12 +50,12 @@ jeno 的灵魂是"**严格依赖图管理器**",三件套:
 
 配套原则:
 
-- **零依赖自举**:jeno 的依赖闭包 = JDK + Freeway(仅此两者)。Freeway 本身零第三方依赖,所以 jeno 整体"有 JDK 就能跑"
+- **零依赖自举**:Jeno 的依赖闭包 = JDK + Freeway(仅此两者)。Freeway 本身零第三方依赖,所以 Jeno 整体"有 JDK 就能跑"
 - **发布去中心化**:发布 = 上传文件到任意可达 URL(GitHub Releases、内网 Nexus、任意静态服务器)
-- **XML 是 Central 的方言,jeno 会听但不会说**:用户可见的世界里 XML 不存在
+- **XML 是 Central 的方言,Jeno 会听但不会说**:用户可见的世界里 XML 不存在
 
-设计上的对称: jeno 用 Freeway 的 Module 机制约束自己的模块边界,
-jeno 又用严格可见性约束用户项目的依赖边界——**这个工具是它自己哲学的第一个践行者**。
+设计上的对称: Jeno 用 Freeway 的 Module 机制约束自己的模块边界,
+Jeno 又用严格可见性约束用户项目的依赖边界——**这个工具是它自己哲学的第一个践行者**。
 
 ---
 
@@ -65,7 +65,7 @@ jeno 又用严格可见性约束用户项目的依赖边界——**这个工具�
 |---|------|------|
 | D1 | manifest 格式 = TOML 子集,自写解析器 | JDK 无 TOML/JSON 解析器;Properties 的 `:` 分隔符会炸掉 Maven 坐标;JSON 无注释。manifest 需要注释与节结构,TOML 是当前事实标准(Cargo/uv/Python) |
 | D2 | 不兼容 Maven 的 XML 语法 | Freeway 审美。不迁移 pom 工程、不写 pom、不生成 BOM/parent |
-| D3 | pom.xml 作为"线路格式"内部解码 | Central 的元数据就是 pom.xml,拖库绕不开。学 uv 对 PyPI:解析后立刻归一化为 jeno 内部模型,XML 只活在这条管道的第一个方框里 |
+| D3 | pom.xml 作为"线路格式"内部解码 | Central 的元数据就是 pom.xml,拖库绕不开。学 uv 对 PyPI:解析后立刻归一化为 Jeno 内部模型,XML 只活在这条管道的第一个方框里 |
 | D4 | 冲突策略 = 语义感知 MVS(Go 式 + major 纪律) | 同 major 内取最大;**跨 major = 硬冲突报错**(Go 的 major 纪律翻译进单版本约束,防运行期 NoSuchMethodError)。central 物种 best-effort,非 semver 退回 max-wins。不用 Maven nearest-wins |
 | D5 | 深度预算 max-depth,默认硬错误 | 爆预算的错误信息 = 一次"依赖评审时刻",逼向零依赖/小依赖库(与 D-Freeway 哲学闭环) |
 | D6 | 严格可见性 = pnpm 精髓 | pnpm 的价值不是"扁平"而是"隔离":compile classpath 只有直接声明依赖,传递依赖只进 runtime classpath |
@@ -76,26 +76,30 @@ jeno 又用严格可见性约束用户项目的依赖边界——**这个工具�
 | D11 | 架构 = JDK + Freeway(FreewayApp/SubModule/IoC/EventBus/HttpModule/ScopedCache/Defer) | Maven 用 Plexus 组装自己的先例;硬 dogfood,顺手成为 Freeway 能力的验收工程 |
 | D12 | 严格解码,拒绝式解析 | TOML 子集之外/pom 特性子集之外 → 带行号/路径的明确报错,不做猜测式解析 |
 | D13 | `[overrides]` 消费端版本否决权,进 V1 | MVS 自动取最大但不知道"有害"(回归/许可证/更高 JDK);retract 是作者端、overrides 是消费端,凑成一对;也是跨 major 硬冲突的合法出口 |
-| D14 | TOML 解析器落在 freeway-commons(新 `toml` 包),freeway 配置同步支持 `.toml` | 实测配置层:`ConfigFilePlan.Reader` 按扩展名分派,下游全是扁平 `Map<String,String>`(JSON 走 `Maps.flatten`);TOML 展平规则相同,一个分支接入。commons 已有 `json` 包,`toml` 并列;jeno 仅依赖 Freeway,解析器放 jeno 会倒挂;一次实现四处共用(jeno.toml / 描述符 / jeno.lock / application.toml) |
-| D15 | 发布只写 jeno 布局,Maven 布局只读 | jeno 不生成 POM;发一个自己读不回来的目标等于把"发布"变成"丢文件"。同一台静态主机可以装任一布局,协议由 `[repos]` 的 `type` 显式声明,发布侧只接受能回读的三种目标 |
+| D14 | TOML 解析器落在 freeway-commons(新 `toml` 包),freeway 配置同步支持 `.toml` | 实测配置层:`ConfigFilePlan.Reader` 按扩展名分派,下游全是扁平 `Map<String,String>`(JSON 走 `Maps.flatten`);TOML 展平规则相同,一个分支接入。commons 已有 `json` 包,`toml` 并列;Jeno 仅依赖 Freeway,解析器放 Jeno 会倒挂;一次实现四处共用(jeno.toml / 描述符 / jeno.lock / application.toml) |
+| D15 | 发布只写 Jeno 布局,Maven 布局只读 | Jeno 不生成 POM;发一个自己读不回来的目标等于把"发布"变成"丢文件"。同一台静态主机可以装任一布局,协议由 `[repos]` 的 `type` 显式声明,发布侧只接受能回读的三种目标 |
 | D16 | `tree`/`why` 以 `jeno.lock` 为准 | 锁是 `build`/`run`/`package` 实际消费的东西;只解析 manifest 会画出没人构建的图。锁是平表,边由 manifest 补,但 id/version/source/depth/scope 必须逐项一致,否则拒绝出图 |
-| D18 | 签名是发布步骤的一部分;jeno 不托管密钥 | sha256 只证明字节完整,不证明来源;minisign 让"推着发布的人"与"构建产物"之间有一条可验证的签名链。密钥属于用户(minisign -G),jeno 只调用本地二进制,不生成、不上传、不打印 secret。「host 被攻破也安全」不成立:公钥与 setup 可被一起替换,需带外核对 fingerprint |
+| D18 | 签名是发布步骤的一部分;Jeno 不托管密钥 | sha256 只证明字节完整,不证明来源;minisign 让"推着发布的人"与"构建产物"之间有一条可验证的签名链。密钥属于用户(minisign -G),Jeno 只调用本地二进制,不生成、不上传、不打印 secret。「host 被攻破也安全」不成立:公钥与 setup 可被一起替换,需带外核对 fingerprint |
 | D17 | `jeno release` 是单步文件分发,不做 CI/生命周期 | 构建、测试、何时发版都属于项目的 CI/flow;工具只负责"把已打好的安装包发出去并读回验证"。它会拒绝隐式 build/test/bundle,否则"发布"就变成"重新构建一个没人审过的产物" |
-| D19 | HTTP 发布用 PUT,不用 POST | jeno 布局的最终 URL 是确定的,PUT 把该 URL 直接变成资源:重试幂等、服务端不参与命名、发布后可以逐字节回读。POST 适合由服务端分配 URL 的表单/上传 API,采用它就得为每个 host 定义不同协议,反而更窄。只支持 POST 的主机可用 PUT 网关代理 |
-| D20 | 改名 jeno,cargo 风格干净切换 | 旧名文件、旧前缀与旧仓库类型不兼容;双名回退会让“当前文件是否存在”变成隐式规则,锁与描述符来源无法自证。迁移只给命令,不做运行时兼容;0.3.0 是改名后的首个发布 |
+| D19 | HTTP 发布用 PUT,不用 POST | Jeno 布局的最终 URL 是确定的,PUT 把该 URL 直接变成资源:重试幂等、服务端不参与命名、发布后可以逐字节回读。POST 适合由服务端分配 URL 的表单/上传 API,采用它就得为每个 host 定义不同协议,反而更窄。只支持 POST 的主机可用 PUT 网关代理 |
+| D20 | 改名 Jeno,cargo 风格干净切换 | 旧名文件、旧前缀与旧仓库类型不兼容;双名回退会让“当前文件是否存在”变成隐式规则,锁与描述符来源无法自证。迁移只给命令,不做运行时兼容;0.3.0 是改名后的首个发布 |
 | D21 | 测试 toolchain 由 `[toolchain].jars` 显式声明 | 不能从 `org.junit.*` 之类的包名前缀猜:那会把非 JUnit 测试库漏进生产 jar,或把恰好同前缀的库塞进 toolchain。显式 id 清单是 packaging metadata,不改变解析、可见性或锁语义 |
 | D22 | 只认 `jeno.toml`/`jeno.lock`/`jeno.ws.toml`;旧名文件只诊断不兼容 | 双名兼容会让“当前文件是否存在”变成隐式回退,锁与 manifest 的来源也更难解释。旧名通过 `jeno doctor` 和 `jeno init --ws` 的迁移提示显式暴露;用户改名/迁移并重新 lock,而不是让两套文件长期共存 |
-| D23 | 明文 HTTP 只放行字面私有网络地址 | 局域网自建仓库(192.168/10/172.16)常常没有 TLS,拒绝全部 http 会把“自己机器上的仓库”也排除;但放行主机名或公网 http 等于把安全策略交给 DNS。只接受字面 IP + localhost,不解析域名;非 loopback 的明文目标在 publish/release 打一行“流量与 token 不加密”的 warning；`JENO_PUBLISH_TOKEN` 默认拒绝发往 cleartext LAN，只有 named jeno 仓库的 `insecure = true` 或显式 `JENO_ALLOW_INSECURE_TOKEN=1` 才允许。逐仓库 opt-in 把例外绑定到一个 destination,进程级变量保留为逃生舱。https 行为与“公网 http 拒绝”不变 |
+| D23 | 明文 HTTP 只放行字面私有网络地址 | 局域网自建仓库(192.168/10/172.16)常常没有 TLS,拒绝全部 http 会把“自己机器上的仓库”也排除;但放行主机名或公网 http 等于把安全策略交给 DNS。只接受字面 IP + localhost,不解析域名;非 loopback 的明文目标在 publish/release 打一行“流量与 token 不加密”的 warning；`JENO_PUBLISH_TOKEN` 默认拒绝发往 cleartext LAN，只有 named Jeno 仓库的 `insecure = true` 或显式 `JENO_ALLOW_INSECURE_TOKEN=1` 才允许。逐仓库 opt-in 把例外绑定到一个 destination,进程级变量保留为逃生舱。https 行为与“公网 http 拒绝”不变 |
 | D24 | 导出的 API 依赖显式标记,不从传递闭包推断 | Java 库的公开签名可能暴露另一个库的类型;不能自动把所有 compile 依赖放回 classpath,否则 strict visibility 失效。`[deps-api]` 只标注已存在于 `[deps]` 的声明,消费者沿显式 API 边获得编译可见性,Maven POM 不做猜测 |
 | D25 | lockfile 使用版本 marker,`api` 行记录导出闭包 | 版本 marker 用 TOML 注释保存,旧 reader 可忽略;`api = true` 记录消费者需要的显式 API 编译闭包,避免每个命令重读传递描述符 |
 | D26 | 依赖身份的 canonical source 必须一致 | 同一 id 从不同仓库/GitHub/URL 进入是硬冲突;同一来源用两个 alias 也是硬冲突,禁止第一个来源静默获胜 |
 | D27 | 依赖节统一 deps 前缀,限定词后置 | `[deps]`、`[deps-dev]`、`[deps-api]` 的思维链都是“这是依赖,再说明是哪类依赖”; dot 不再用于依赖节,旧 `[deps.<repo>]` / `[deps-dev.<repo>]` 分组表已移除,避免 `deps` 后面出现两套修饰语法。旧 `[dev-deps]` 直接给迁移错误,不做双名兼容 |
-| D28 | named jeno repository 使用 per-artifact `index.jeno.toml` | index 只做 add/outdated 的版本发现,由发布流程更新;它不进入 lock、不存 jar/sha、索引缺失时 build/lock 不受影响。全局跨仓库搜索仍是独立 catalog |
+| D28 | named Jeno repository 使用 per-artifact `index.jeno.toml` | index 只做 add/outdated 的版本发现,由发布流程更新;它不进入 lock、不存 jar/sha、索引缺失时 build/lock 不受影响。全局跨仓库搜索仍是独立 catalog |
 | D29 | `--locked` 关闭 workspace 本地替换 | workspace 的本地 classes 是开发态便利,不能作为发布证据。`--locked` 让 build/test/run/classpath/package/bundle/verify 只消费 `jeno.lock` + store,并让 info/tree/why 不再显示 local 替换,但仍保留 workspace 的拓扑编排;不改变 lock,不引入第二套发布模型 |
 | D30 | publish/release 接受 declared repository name,明文 token opt-in 绑定仓库 | target 先按 `[repos.<name>]` 解析再按 URL 解析,因此 `jeno publish mine` 能携带仓库的 `insecure = true` 策略;该布尔是写入策略,不进入 lock source。这样不把全局环境变量扩大成所有上传的默认豁免,也避免让用户在命令行重复 URL 与信任决策 |
 | D31 | tree/why 保留路径兼容字段并增加 API 边事实 | artifact 级 `api` 无法回答“哪条引用边导出了它”。`ResolvedGraph` 增加 `apiEdges`,但 tree 的 `children` 与 why 的 `paths` 不改形状;另加 `apiChildren`/`pathEdges`,人类输出用 `api`/`--api->` 标记。这样既不破坏 agent 的既有解析,也让 API 边可审计 |
-| D32 | descriptor 支持 absolute native source | 裸名+版本只表示当前 descriptor 所在仓库的 sibling;跨 jeno 仓库的 native 依赖必须能写成绝对 source,否则只能把所有依赖复制到同一 vendor。采用 `https://<jeno-base>/@<version>`:key 仍是 native artifact name,URL 是 repository base,末尾 `@` 后是 semver。它是 artifact 事实,不是 `[repos]` 规则;manifest alias 仍保留为用户书写便利,publish 时解析成 canonical source。lock 的 `source` 字段保持不变 |
-| D33 | jeno layout 是默认,lock 升到 v3 | jeno 是构建/包管理器的 native 默认,所以结构化 `[repos.<name>]` 省略 `type` 时为 jeno,Maven 才显式写 `type = "maven"`。lock v1/v2 的裸 https/local 历史上表示 Maven,不能原地翻转;v3 writer 改为 jeno 默认(`source = "https://…"`/`"local:…"`),Maven 写 `maven:https://…`/`maven:local:…`。v1/v2 只作为迁移输入被 reader 归一成内部 canonical source,新 lock 只写 v3 且永不出现 `jeno:`。publish/release 只写 jeno layout,因此裸 URL/local 在 write-target 上下文也按 jeno 解释;旧 `jeno:` 前缀不再作为用户 target/manifest 语法接受 |
+| D32 | descriptor 支持 absolute native source | 裸名+版本只表示当前 descriptor 所在仓库的 sibling;跨 Jeno 仓库的 native 依赖必须能写成绝对 source,否则只能把所有依赖复制到同一 vendor。采用 `https://<jeno-base>/@<version>`:key 仍是 native artifact name,URL 是 repository base,末尾 `@` 后是 semver。它是 artifact 事实,不是 `[repos]` 规则;manifest alias 仍保留为用户书写便利,publish 时解析成 canonical source。lock 的 `source` 字段保持不变 |
+| D33 | Jeno layout 是默认,lock 升到 v3 | Jeno 是构建/包管理器的 native 默认,所以结构化 `[repos.<name>]` 省略 `type` 时为 Jeno,Maven 才显式写 `type = "maven"`。lock v1/v2 的裸 https/local 历史上表示 Maven,不能原地翻转;v3 writer 改为 Jeno 默认(`source = "https://…"`/`"local:…"`),Maven 写 `maven:https://…`/`maven:local:…`。v1/v2 只作为迁移输入被 reader 归一成内部 canonical source,新 lock 只写 v3 且永不出现 `jeno:`。publish/release 只写 Jeno layout,因此裸 URL/local 在 write-target 上下文也按 Jeno 解释;旧 `jeno:` 前缀不再作为用户 target/manifest 语法接受 |
+| D34 | source 是逻辑事实,读端点是机器策略 | descriptor/lock 保留 origin URL,不写消费方 alias/凭证;host 级 `credentials.toml` 提供读 token,`mirrors.toml` 把逻辑 source 前缀映射到 mirror/fallback。这样私有仓库、镜像和源站迁移不需要改写已发布 descriptor,也不需要把依赖 vendor 进仓库 |
+| D35 | descriptor 支持 absolute Maven source | 私有 Maven 依赖不能让 native library 无法发布。增加 `maven:https://<base>/@<version>`:key 仍是 `group:artifact`,URL 是可重放的 Maven base;`maven:local:` 拒绝进入 descriptor。resolver 用同一 base 取 POM/jar,并让 POM transitive 继承 source,避免“Central 或 mirror”二选一 |
+| D36 | 远端 native 发布不可变,local target 是 staging | 远程 `name@version` 重发布不同字节会破坏已有 lock;完全相同重试幂等,不同字节必须 bump version。`local:<dir>` 是开发态 vendor/staging,允许重写。 |
+| D37 | 项目外 local 仓库优先相对锁 URL | `../vendor` 这类同文件系统路径写成 `file:../vendor/…`;只有跨文件系统/跨盘才绝对化。这样多模块根 vendor 的 committed lock 不再绑定某台机器的 checkout 路径 |
 
 ---
 
@@ -137,7 +141,7 @@ jeno.lock 写出(每个 artifact:来源、resolved-url、sha256、depth)
 - 定义:直接依赖 = 深度 1,依赖的依赖 = 2,……;`max-depth` 限制路径最大深度
 - 在 MVS 收敛后的最终图上取**最长引入路径**(预算的真意是暴露最深的链);**依赖环 = 硬错误**(环让"最深链"无定义)
 - compile/runtime 闭包计入预算;test-scope 排除
-- 这里的 test-scope 指 **Maven pom 的 `<scope>test/provided/system</scope>`**——`Poms` 解码依赖时就丢弃,它们根本不进图。jeno 自己的 `[deps-dev]` 不是 test-scope:**与 `[deps]` 同等计入预算**(SPEC §2.1 对照表),所以项目要为自己的测试依赖付深度
+- 这里的 test-scope 指 **Maven pom 的 `<scope>test/provided/system</scope>`**——`Poms` 解码依赖时就丢弃,它们根本不进图。Jeno 自己的 `[deps-dev]` 不是 test-scope:**与 `[deps]` 同等计入预算**(SPEC §2.1 对照表),所以项目要为自己的测试依赖付深度
 - 超限 → **硬错误**,错误信息必须包含:
   - 超限依赖的完整路径(谁把谁带进来的)
   - 当前预算值
@@ -148,7 +152,7 @@ jeno.lock 写出(每个 artifact:来源、resolved-url、sha256、depth)
 ### 4.3 MVS 细节(语义感知)
 
 - 同 id 同 major → 取最大版本,结果确定,与声明顺序无关
-- **同 id 跨 major(jeno 原生物种)→ 硬冲突报错**,给出完整引入路径;central 物种版本形如 semver 时同样执行,非 semver 形态退回 max-wins
+- **同 id 跨 major(Jeno 原生物种)→ 硬冲突报错**,给出完整引入路径;central 物种版本形如 semver 时同样执行,非 semver 形态退回 max-wins
 - 描述符 `[retract]` 声明的版本不参与取最大;消费方显式钉定 → 告警但允许
 - 遇到 version ranges(`[1.0,2.0)`)→ 报错(拒绝式解析)
 - 降级出口 = `[overrides]`(Q2 已定):同 id 全图钉定,覆盖一切版本约束;被钉 id 在 `jeno tree/why` 中强制标注
@@ -159,13 +163,13 @@ jeno.lock 写出(每个 artifact:来源、resolved-url、sha256、depth)
 - **runtime classpath = MVS 收敛后的完整闭包**
 - 后果(有意为之):直接依赖的 API 若暴露了传递依赖的类型,引用该类型会在编译期失败
   → 逼用户显式声明"自己碰过的东西"。这是特性:声明即所见,classpath 即声明
-- 实现零成本:jeno 构造 classpath,天然控制可见性
+- 实现零成本:Jeno 构造 classpath,天然控制可见性
 
 ---
 
 ## 5. Maven Central 兼容层(为什么内部解码 pom)
 
-Central 的元数据是 `pom.xml`;要拖库就绕不开它。jeno 把 XML 当作**线路格式**:解码后立刻归一化为
+Central 的元数据是 `pom.xml`;要拖库就绕不开它。Jeno 把 XML 当作**线路格式**:解码后立刻归一化为
 内部模型,��户可见的世界里 XML 不存在。只追求"把库拖下来且传递依赖正确",不追求 Maven 语义保真;
 中央仓库不能通过 pom 指路第三方仓库(pom 里的 `<repositories>` 不跟随)。
 
@@ -187,7 +191,7 @@ Central 的元数据是 `pom.xml`;要拖库就绕不开它。jeno 把 XML 当作
 
 锁是生成物,不是手写配置;结构、字段与不变式只在 SPEC。这里的理由只有三条:
 
-- `local:` 来源的 `url` 写为**相对项目根的** `file:vendor/…` 形式(路径落在项目根之外时才写绝对 `file:///…`),读取时按项目根展开——锁不再绑定某个 checkout 的绝对路径,同一 fixture 在两个目录锁出的字节一致
+- `local:` 来源的 `url` 写为**相对项目根的** `file:…` 形式,包括项目根之外的 `file:../vendor/…`;只有跨文件系统/跨盘路径才退回绝对 `file:///…`。读取时按项目根展开——锁不再绑定某个 checkout 的绝对路径,同一 fixture 在两个目录锁出的字节一致
 - sha256 + meta-sha256 双钉(artifact 与元数据),每次下载核对,任一不匹配即失败
 - Central artifact 优先用其自带 `.sha256`,缺失则现算并钉死
 - lock 存在且与 jeno.toml 一致 → 直接采用,不重新解析;`jeno lock` 本身总是重解,`--check` 只比较——"锁是权威"和"锁总是可重建"必须同时成立
@@ -206,16 +210,16 @@ Central 的元数据是 `pom.xml`;要拖库就绕不开它。jeno 把 XML 当作
 理由:**有描述符 = 完整公民**(可传递解析),无描述符的裸 jar = 叶子。描述符带
 `[retract]`(作者端撤回,SPEC §3.4),与消费端的 `[overrides]` 凑成一对:坏版本死得快、死得可见。
 
-发布目标只有 jeno 能回读的几种形式(`gh:`、`https:`、字面私有网络的 `http:`、
+发布目标只有 Jeno 能回读的几种形式(`gh:`、`https:`、字面私有网络的 `http:`、
 `local:`);Maven 布局是只读源,不是发布目标——
-jeno 不写 POM(见 D15)。
+Jeno 不写 POM(见 D15)。
 
 ### 7.3 GitHub 后端(以及为什么不再是 Gitee)
 
 - **GitHub**:release 附件匿名可下载,消费方零配置
 - **Gitee**:2026-11-22 随 `gitee:` 物种移除——附件匿名下载需 Bearer 令牌,违背零配置。需要它时用裸 URL 叶子或自建主机
-- **自建主机是一等目标,但只发 jeno 布局**:`jeno publish https://my.host/`(LAN 可用字面私有 `http://<ip>/`,会警告明文传输)按两层布局 PUT 三件套,再 GET 回读并逐字节比对;Maven 布局(`maven:https://host/`、`maven:local:<dir>`)**不是发布目标**——jeno 不生成 POM,发出去两边都读不回来。Maven 仓库仍可读(`[repos.<name>] type = "maven"`),只是不往它发。用 PUT 而不是 POST,是因为最终 URL 确定、重试幂等;POST 需要 host 专属的上传协议,反而更窄
-- **仓内自举是一等目标**:`jeno publish local:<dir>` 直接把 jeno 布局三件套写进仓库内的目录(`name/version/`,建目录、原子写、不联网);结构化 `[repos.x] url = "<dir>"`(缺省 jeno)读它。不再需要手写 Maven pom 与 `jar --create` 来喂 Maven `local:` 目录
+- **自建主机是一等目标,但只发 Jeno 布局**:`jeno publish https://my.host/`(LAN 可用字面私有 `http://<ip>/`,会警告明文传输)按两层布局 PUT 三件套,再 GET 回读并逐字节比对;Maven 布局(`maven:https://host/`、`maven:local:<dir>`)**不是发布目标**——Jeno 不生成 POM,发出去两边都读不回来。Maven 仓库仍可读(`[repos.<name>] type = "maven"`),只是不往它发。用 PUT 而不是 POST,是因为最终 URL 确定、重试幂等;POST 需要 host 专属的上传协议,反而更窄
+- **仓内自举是一等目标**:`jeno publish local:<dir>` 直接把 Jeno 布局三件套写进仓库内的目录(`name/version/`,建目录、原子写、不联网);结构化 `[repos.x] url = "<dir>"`(缺省 Jeno)读它。不再需要手写 Maven pom 与 `jar --create` 来喂 Maven `local:` 目录
 - 迁库只改一个结构化 `[repos.<name>]`:从 GitHub 到自建服务器、从公司仓库到镜像,不需要账号迁移或重新发布
 - `jeno publish`:生成 `target/dist/` 三件套;可选目标会上传并回读校验
 - `jeno publish gh:owner/repo`(V1.1 代码就绪):原生上传,token 从 `JENO_GITHUB_TOKEN` 环境变量读
@@ -225,14 +229,14 @@ jeno 不写 POM(见 D15)。
 ### 7.4 安全底线
 
 - sha256 双钉由锁持有,每次下载核对(SPEC §4.2);release asset 可变也不影响字节确定性
-- URL 依赖仅允许 https;本地自举走 jeno 默认的 `local:` 声明,不靠 HTTP 降级
-- 仓库的**读**与**发布**是两条不同的信任线:Maven 仓库可以读,发布只写 jeno 布局,避免生成一份
-  jeno 自己读不回来的产物
+- URL 依赖仅允许 https;本地自举走 Jeno 默认的 `local:` 声明,不靠 HTTP 降级
+- 仓库的**读**与**发布**是两条不同的信任线:Maven 仓库可以读,发布只写 Jeno 布局,避免生成一份
+  Jeno 自己读不回来的产物
 
-### 7.5 jeno 自身的发行管线(自举闭环)
+### 7.5 Jeno 自身的发行管线(自举闭环)
 
-jeno 也是自己的狗粮:**代码在测的那棵树,就是构建发行物的那棵树**。CI 不装上一个 release 来构建
-(新旧树同时改语法时会让改动晚一拍),而是 javac 引导 → 用刚编出的 jeno 跑 lock/build/test →
+Jeno 也是自己的狗粮:**代码在测的那棵树,就是构建发行物的那棵树**。CI 不装上一个 release 来构建
+(新旧树同时改语法时会让改动晚一拍),而是 javac 引导 → 用刚编出的 Jeno 跑 lock/build/test →
 打 tag 时做一致性门 → `jeno bundle` → 发布。版本号只在 `jeno.toml [project].version` 声明一处,
 `jeno build` 把它写进 `META-INF/jeno/version.properties`。
 
@@ -246,12 +250,12 @@ jeno 也是自己的狗粮:**代码在测的那棵树,就是构建发行物的�
 - **单步机制,不做生命周期**:没有自定义 phase,也没有会隐式 build/test/bundle 的 release 生命周期;
   `lock → build → test → package/bundle → publish/release` 各自可单独调用、可被任何 CI 编排。
   `jeno release` 只上传已经 `bundle` 好的安装包。生命周期属于项目自己的 CI,不属于构建工具。
-- **严格参数**:未知参数是用法错误;`--` 是 jeno 选项的终点。脚本出错要立刻可见,而不是静默忽略。
+- **严格参数**:未知参数是用法错误;`--` 是 Jeno 选项的终点。脚本出错要立刻可见,而不是静默忽略。
 - **构建策略 V1 是全量编译**,正确优先;增量编译是后续优化(Gradle build cache 的形态)。
 
 ## 9. 架构(JDK + Freeway)
 
-| jeno 能力 | Freeway 机制 |
+| Jeno 能力 | Freeway 机制 |
 |---|---|
 | CLI 入口、命令注册 | FreewayApp + SubModule(一个命令一个子模块) |
 | 组件装配、实现替换 | IoC 容器 |
@@ -272,7 +276,7 @@ IoC 接缝(未来扩展点,不引入插件机制):
 
 | 解析对象 | 方案 | 成本 |
 |---|---|---|
-| jeno.toml / jeno.lock / 描述符 | freeway-commons `toml` 包(D14,SPEC §1 文法) | 一次实现,freeway 配置与 jeno 共用 |
+| jeno.toml / jeno.lock / 描述符 | freeway-commons `toml` 包(D14,SPEC §1 文法) | 一次实现,freeway 配置与 Jeno 共用 |
 | pom.xml(Central 线路格式) | JDK StAX | 免费 |
 | maven-metadata.xml(列版本) | JDK StAX | 免费 |
 | Central 搜索 API(返回 JSON) | freeway-commons 自带 JSON 解析器 | 免费(随 Freeway 闭包,Q1 已定) |
@@ -287,12 +291,12 @@ IoC 接缝(未来扩展点,不引入插件机制):
 > ※ 已快照:其中部分事实已被后续推翻(`gitee:` 通道已删除、交付物从 `target/{name}-{version}.jar` 迁到 `target/dist/`),当前状态看 SPEC §6 与 `jeno --help`;此处保留完成当天的原记录,不重写历史。
 
 - **M1a** ✅ 完成(2026-11-21):freeway-commons `toml` 包(SPEC §1 文法,40 测试)+ boot 配置级联接入 `.toml`;freeway 全仓 7 模块测试绿
-- **M1b** ✅ 完成(2026-11-21):jeno 骨架(groupId `com.jujin8.jeno`,JDK 25,依赖 freeway-commons)+ pom 解码器(`Poms`/`PomXml`/模型,23 测试)——parent 链递归、属性插值 fixpoint(`${revision}` 支持)、DM/BOM 合并、依赖过滤(compile/runtime、非 optional)、子集拒绝(ranges/snapshots/打包类型/坐标不一致/循环父链/DOCTYPE)全部落地
+- **M1b** ✅ 完成(2026-11-21):Jeno 骨架(groupId `com.jujin8.jeno`,JDK 25,依赖 freeway-commons)+ pom 解码器(`Poms`/`PomXml`/模型,23 测试)——parent 链递归、属性插值 fixpoint(`${revision}` 支持)、DM/BOM 合并、依赖过滤(compile/runtime、非 optional)、子集拒绝(ranges/snapshots/打包类型/坐标不一致/循环父链/DOCTYPE)全部落地
 - **M2** ✅ 完成(2026-11-21):解析器全量落地——jeno.toml 封闭 schema(`ProjectReader`,值形态定物种、坐标/https/深度预算规则全校验)、描述符(`DescriptorReader`,facts-only、name/version 一致性、retract 禁自撤)、语义感知 MVS(同 major 取最大、跨 major 硬冲突、overrides 先行、retract 剔除)、exclusions 按路径生效(同库不同排除集各自展开子树)、深度预算(最长路径 + 依赖环 = 硬错误)、`LockFile` 序列化(双钉,digest 走 `DigestSource` 接缝,M3 下载层填充)——63 测试全绿
-- **M3** ✅ 完成(2026-11-21):store(`ArtifactStore`——JDK HttpClient 下载、内容寻址 `<sha256>.<ext>`、URL 级文件锁防并发、555 只读、file:// 即本地直取)+ lockfile 回读(`LockFileReader`,封闭 schema、sha64 校验、重复 id 拒绝)+ CLI(`JenoModule`/`CommandRunner`/`lock`/`build`/`run`,Freeway IoC 装配、命令为 deferred contributions、ToolProvider 进程内 javac)——**验收达成:jeno 用自己的 jeno.lock 编译并运行了自己**(vendor 自举,36 源文件,80 测试全绿)
+- **M3** ✅ 完成(2026-11-21):store(`ArtifactStore`——JDK HttpClient 下载、内容寻址 `<sha256>.<ext>`、URL 级文件锁防并发、555 只读、file:// 即本地直取)+ lockfile 回读(`LockFileReader`,封闭 schema、sha64 校验、重复 id 拒绝)+ CLI(`JenoModule`/`CommandRunner`/`lock`/`build`/`run`,Freeway IoC 装配、命令为 deferred contributions、ToolProvider 进程内 javac)——**验收达成:Jeno 用自己的 jeno.lock 编译并运行了自己**(vendor 自举,36 源文件,80 测试全绿)
 - **M4** ✅ 完成(2026-11-21):`jeno publish` V1(生成 dist/ 三件套——jar、描述符、sha256——repo-bound 依赖拒绝发布,目标清单打印 gh:/gitee: 的精确 release URL)'+ host 覆盖(`-Djeno.github.host`,内网镜像与测试通道,URL 形状不变)+ **gh: 消费链端到端测试**(模拟 GitHub release layout 的 loopback 服务器:描述符→jar→传递描述符→store→lock 双钉);publish 原生上传顺延至 V1.1(需真实凭证验证)
 - **M5** ✅ 完成(2026-11-21):内置测试 runner(node:test 形态)+ `jeno tree`(深度可视化)+ `jeno why`(全部引入路径)+ `jeno add`(写入 + 重锁 + 版本列表 + 索引搜索)+ `jeno publish` V1 + **JUnit Platform 双 runner**(@JenoTest 内置 + Jupiter Launcher,现存项目测试不废弃)+ `[build]` 编译参数(`-parameters` 等旗标注入 javac)+ `[scripts]` 接入 `jeno run`(脚本名优先于主类名);Central/GitHub/Gitee host 可覆盖;DigestSource 简化——97 测试全绿
-- **M5+** ✅ 完成(2026-11-21):**`jeno package`** —— 内置 uber-jar(零插件哲学延伸):闭包 + 项目 classes 合并为 `target/{name}-{version}.jar`;合并规则 = services 行级并集(ServiceLoader 存活)、签名文件与 module-info 剔除、重复资源首胜;MANIFEST 由 jeno 生成(Main-Class + `jeno-Dependencies` 构建信息,`go version -m` 先例);**自举演示:jeno 给自己打出单文件可执行 jar 并 `java -jar` 运行**(556KB,含全部依赖)
+- **M5+** ✅ 完成(2026-11-21):**`jeno package`** —— 内置 uber-jar(零插件哲学延伸):闭包 + 项目 classes 合并为 `target/{name}-{version}.jar`;合并规则 = services 行级并集(ServiceLoader 存活)、签名文件与 module-info 剔除、重复资源首胜;MANIFEST 由 Jeno 生成(Main-Class + `Jeno-Dependencies` 构建信息,`go version -m` 先例);**自举演示:Jeno 给自己打出单文件可执行 jar 并 `java -jar` 运行**(556KB,含全部依赖)
 - **M6** daemon(常驻 JVM,热命令;已确认需要,待排期)
 
 ---
@@ -316,7 +320,7 @@ Q5(JDK 只校验不管理,`jeno jdk` 取消)、Q6(daemon = M6)、Q7(token 环境
 详细的功能缺口表、P0/P1/P2 清单与逐项对标已移入
 [docs/comparison.md](docs/comparison.md)(历史快照,含证据来源)。这里只留吸收原则:
 
-- **只吸收能让 jeno 变少的东西**:更少的命令、更少的配置面、更少的隐式行为。
+- **只吸收能让 Jeno 变少的东西**:更少的命令、更少的配置面、更少的隐式行为。
 - **明确不吸收**:Maven profiles(配置面泛滥)、插件生态(零插件是身份)、npm 式版本范围
   (精确钉定 + 锁双钉是供应链优势)。
 - **排期按"缺口"而不是"别人有"**:workspace、audit、可复现发行物都已完成;剩余的

@@ -13,7 +13,8 @@ final class RepositoryHelp {
         type = "jeno" and url is a literal private-network http:// address.
         It permits JENO_PUBLISH_TOKEN on that cleartext destination only.
         It does not turn HTTP into HTTPS, alter artifact hashes, lock sources,
-        or anonymous readback, and it is not stored in jeno.lock.
+        or read credentials, and it is not stored in jeno.lock. Read tokens are
+        host-level credentials.toml entries, never manifest policy.
         Prefer HTTPS. Target the repository by name (jeno publish mine /
         jeno release mine) so this policy is applied. JENO_ALLOW_INSECURE_TOKEN=1
         remains a process-wide escape hatch, not a per-repository policy.""";

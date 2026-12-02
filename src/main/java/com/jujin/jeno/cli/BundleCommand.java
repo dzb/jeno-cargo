@@ -535,12 +535,12 @@ public final class BundleCommand implements Command {
             if (version != null && !version.isBlank()) {
                 attributes.put(new java.util.jar.Attributes.Name("Implementation-Version"),
                         version);
-                attributes.put(new java.util.jar.Attributes.Name("jeno-Version"), version);
+                attributes.put(new java.util.jar.Attributes.Name("Jeno-Version"), version);
             }
             if (mainClass != null && !mainClass.isBlank()) {
                 attributes.put(java.util.jar.Attributes.Name.MAIN_CLASS, mainClass);
             }
-            attributes.put(new java.util.jar.Attributes.Name("Built-By"), "jeno");
+            attributes.put(new java.util.jar.Attributes.Name("Built-By"), "Jeno");
 
             Path manifestFile = Files.createTempFile("jeno-manifest-", ".mf");
             try (var out = Files.newOutputStream(manifestFile)) {

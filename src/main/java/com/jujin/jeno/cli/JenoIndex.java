@@ -4,6 +4,8 @@ import com.jujin.freeway.commons.toml.TomlUtils;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.resolve.Versions;
+import com.jujin.jeno.store.ReadAuth;
+import com.jujin.jeno.store.SourceMirrors;
 
 import java.io.IOException;
 import java.net.URI;
@@ -198,25 +200,41 @@ final class JenoIndex {
             }
         }
         String url = indexUrl(repository, artifactName);
-        try {
-            HttpResponse<String> response = HTTP.send(
-                    HttpRequest.newBuilder(URI.create(url))
-                            .timeout(MetadataVersions.requestTimeout())
-                            .GET().build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() == 404) {
-                return null;
+        IndexException last = null;
+        boolean missing = false;
+        for (String candidate : SourceMirrors.candidates(url)) {
+            try {
+                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(candidate))
+                        .timeout(MetadataVersions.requestTimeout())
+                        .GET();
+                String token = ReadAuth.bearerFor(candidate);
+                if (token != null) {
+                    request.header("Authorization", "Bearer " + token);
+                }
+                HttpResponse<String> response = HTTP.send(request.build(),
+                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (response.statusCode() == 200) {
+                    return response.body();
+                }
+                if (response.statusCode() == 404) {
+                    missing = true;
+                    continue;
+                }
+                last = new IndexException(candidate + " answered " + response.statusCode());
+            } catch (IOException e) {
+                last = new IndexException("cannot fetch " + candidate + " — " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IndexException("interrupted fetching " + candidate, e);
             }
-            if (response.statusCode() != 200) {
-                throw new IndexException(url + " answered " + response.statusCode());
-            }
-            return response.body();
-        } catch (IOException e) {
-            throw new IndexException("cannot fetch " + url + " — " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IndexException("interrupted fetching " + url, e);
         }
+        if (last != null) {
+            throw last;
+        }
+        if (missing) {
+            return null;
+        }
+        throw new IndexException("cannot fetch " + url);
     }
 
     private static void write(Repository repository, Index index) {
@@ -247,7 +265,7 @@ final class JenoIndex {
         try {
             JenoUploads.put(url, "application/toml; charset=utf-8", bytes,
                     repository.insecure());
-            byte[] readBack = JenoUploads.get(url);
+            byte[] readBack = JenoUploads.get(url, repository.insecure());
             if (!java.util.Arrays.equals(bytes, readBack)) {
                 throw new IndexException(url + " read-back returned different bytes");
             }

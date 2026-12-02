@@ -76,25 +76,25 @@ public final class LegacyNames {
     }
 
     public static String remoteDescriptor(String url) {
-        return "no jeno descriptor at " + url
+        return "no Jeno descriptor at " + url
                 + " — an mjm-era release descriptor may exist under the old name; "
                 + "publish it again with jeno";
     }
 
     public static String homeHint(Path home) {
-        return home + " exists but jeno does not read it — use ~/.jeno or the XDG paths";
+        return home + " exists but Jeno does not read it — use ~/.jeno or the XDG paths";
     }
 
     public static String environmentHint(List<String> names) {
         return String.join(", ", names)
-                + " set but jeno only reads JENO_* — rename the variables";
+                + " set but Jeno only reads JENO_* — rename the variables";
     }
 
     public static Path legacyHome() {
         return Path.of(System.getProperty("user.home", ""), HOME);
     }
 
-    /** Environment variable names mjm used; jeno only reads the JENO_* family. */
+    /** Environment variable names mjm used; Jeno only reads the JENO_* family. */
     public static List<String> environment() {
         List<String> names = new ArrayList<>();
         for (String key : System.getenv().keySet()) {

@@ -8,7 +8,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 
 /**
- * jeno's entry point: one container per invocation, one command run inside it,
+ * Jeno's entry point: one container per invocation, one command run inside it,
  * a plain exit code out. Failures print their message — the resolver, decoder
  * and store all speak in next-action errors, not stack traces.
  *
@@ -41,7 +41,7 @@ public final class Jeno {
 
     public static void main(String[] args) {
         if (args.length == 1 && (args[0].equals("--version") || args[0].equals("-v"))) {
-            System.out.println(Ui.heading("jeno " + VERSION)
+            System.out.println(Ui.heading("Jeno " + VERSION)
                     + Ui.dim(" — " + TAGLINE));
             return;
         }

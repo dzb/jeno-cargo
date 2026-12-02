@@ -488,7 +488,7 @@ public final class InfoCommand implements Command {
         Repository repository = artifact.source().equals("central")
                 ? null : Repository.parse(artifact.source());
         if (repository != null && repository.layout() == Repository.Layout.JENO) {
-            System.err.println(Ui.errPrefix() + "'" + artifact.id() + "' comes from an jeno-layout repository — "
+            System.err.println(Ui.errPrefix() + "'" + artifact.id() + "' comes from a Jeno-layout repository — "
                     + "this origin has no source tree (it publishes jars only)");
             return 1;
         }

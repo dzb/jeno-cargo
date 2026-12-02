@@ -8,7 +8,7 @@ import java.nio.file.Path;
  * A {@code [repos]} entry as a value: a <em>location</em> plus a <em>layout</em>.
  *
  * <p>The structured form ({@link #of}) declares the layout directly and
- * defaults to the native jeno layout when {@code type} is omitted:
+ * defaults to the native Jeno layout when {@code type} is omitted:
  *
  * <pre>
  *   [repos.mine] url = "https://host/"       NETWORK + JENO (default)
@@ -26,7 +26,7 @@ import java.nio.file.Path;
  * enum value plus URLs here — not a new {@code startsWith} in every command.
  *
  * <p>{@link #declaration()} is the internal legacy-canonical source spelling;
- * lock v3 uses {@link #lockSource(Repository)} instead (jeno unmarked, Maven
+ * lock v3 uses {@link #lockSource(Repository)} instead (Jeno unmarked, Maven
  * marked {@code maven:}). The table-only {@code insecure} flag is a write
  * policy, not an artifact fact, so it is not part of either spelling.
  */
@@ -68,8 +68,10 @@ public record Repository(String name, Layout layout, Transport transport,
         if (declaration.startsWith(LegacyNames.REPOSITORY_PREFIX)) {
             throw new IllegalArgumentException(LegacyNames.repositoryPrefix(declaration));
         }
-        boolean jeno = declaration.startsWith("jeno:");
-        String rest = jeno ? declaration.substring("jeno:".length()) : declaration;
+        boolean maven = declaration.startsWith("maven:");
+        boolean jeno = !maven && declaration.startsWith("jeno:");
+        String rest = maven ? declaration.substring("maven:".length())
+                : jeno ? declaration.substring("jeno:".length()) : declaration;
         Layout layout = jeno ? Layout.JENO : Layout.MAVEN;
 
         if (rest.startsWith("local:")) {
@@ -110,7 +112,8 @@ public record Repository(String name, Layout layout, Transport transport,
                     ? "local:" + repository.localPath()
                     : repository.networkBase();
         }
-        return "maven:" + repository.declaration();
+        String declaration = repository.declaration();
+        return declaration.startsWith("maven:") ? declaration : "maven:" + declaration;
     }
 
     /**
@@ -120,7 +123,7 @@ public record Repository(String name, Layout layout, Transport transport,
      */
     public static String lockSourceFor(String internalSource) {
         if (internalSource.equals("central") || internalSource.equals("url")
-                || internalSource.startsWith("gh:")) {
+                || internalSource.startsWith("gh:") || internalSource.startsWith("maven:")) {
             return internalSource;
         }
         return lockSource(parse(internalSource));
@@ -148,11 +151,10 @@ public record Repository(String name, Layout layout, Transport transport,
         }
         if (source.startsWith("jeno:")) {
             throw new IllegalArgumentException(
-                    "lockfile v3 uses jeno layout by default; remove the jeno: prefix");
+                    "lockfile v3 uses Jeno layout by default; remove the jeno: prefix");
         }
         if (source.startsWith("maven:")) {
-            String location = source.substring("maven:".length());
-            Repository repository = parse(location);
+            Repository repository = parse(source);
             if (repository.layout() != Layout.MAVEN) {
                 throw new IllegalArgumentException(
                         "maven: lock source must name a Maven-layout repository");
@@ -168,7 +170,7 @@ public record Repository(String name, Layout layout, Transport transport,
     }
 
     /**
-     * Resolve a publish/release target in the command's jeno-layout context.
+     * Resolve a publish/release target in the command's Jeno-layout context.
      * Because publish/release only write the native layout, a bare https/http
      * URL (or a local: directory) means jeno layout here; Maven must be named
      * explicitly as {@code maven:<declaration>} and will be rejected by the
@@ -465,7 +467,7 @@ public record Repository(String name, Layout layout, Transport transport,
     }
     private static String twoShapes() {
         return "a repository is a location plus a layout:\n"
-                + "  [repos.<name>] url = \"https://host/…\" (or a directory)  → jeno layout by default\n"
+                + "  [repos.<name>] url = \"https://host/…\" (or a directory)  → Jeno layout by default\n"
                 + "  [repos.<name>] type = \"maven\" + url                    → Maven layout\n"
                 + "  plain http: literal private address only; public hosts need https.";
     }

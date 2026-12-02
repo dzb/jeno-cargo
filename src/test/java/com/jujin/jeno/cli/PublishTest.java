@@ -240,9 +240,11 @@ class PublishTest {
     }
 
     @Test
-    void aRepoBoundDependencyCannotPublish() throws Exception {
+    void aNetworkMavenRepositoryDependencyBecomesAnAbsoluteMavenSource() throws Exception {
         writeProject(dir);
         Files.createDirectories(dir.resolve("target/classes"));
+        Files.createDirectories(dir.resolve("target/dist"));
+        Files.writeString(dir.resolve("target/dist/demo-1.0.0.jar"), "jar bytes");
         Files.writeString(dir.resolve("jeno.toml"), """
             [project]
             name = "demo"
@@ -258,7 +260,11 @@ class PublishTest {
 
         int exit = new PublishCommand(dir).execute(List.of());
 
-        assertEquals(1, exit, "a repo-bound dependency produces an unresolvable descriptor");
+        assertEquals(0, exit);
+        String descriptor = Files.readString(dir.resolve("target/dist/demo-1.0.0.jeno.toml"));
+        assertTrue(descriptor.contains(
+                "\"com.corp:internal\" = \"maven:https://nexus.corp.internal/repository/maven/@2.1.0\""),
+                descriptor);
     }
 
     @Test

@@ -1,7 +1,7 @@
-# jeno 的自举 CI/CD(DESIGN.md §7.5)——当前树由 javac 引导后自测、自打包。
+# Jeno 的自举 CI/CD(DESIGN.md §7.5)——当前树由 javac 引导后自测、自打包。
 #
 # 两种触发,两种职责:
-#   push master   只验证:javac 引导当前树,用刚编出的 jeno 跑 lock/build/test,不发版
+#   push master   只验证:javac 引导当前树,用刚编出的 Jeno 跑 lock/build/test,不发版
 #   push tag v*   验证 + 发行:一致性门 → jeno bundle --toolchain → minisign 签名 → GitHub Release
 #
 # 版本账本是 git tags 本身:人工决定版本号(改 jeno.toml 一处,构建派生),
@@ -81,7 +81,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           if ! java -cp target/classes com.jujin.jeno.cli.Jeno --version \
-              | grep -q "jeno ${GITHUB_REF_NAME#v} "; then
+              | grep -q "Jeno ${GITHUB_REF_NAME#v} "; then
             echo "::error::Jeno.VERSION does not match jeno.toml — bump both or neither"
             exit 1
           fi
@@ -183,7 +183,7 @@ jobs:
           fi
           HOME="$SMOKE_HOME" bash "$SMOKE_HOME/install.sh"
           "$SMOKE_HOME/.jeno/bin/jeno" --version \
-            | grep -q "jeno ${GITHUB_REF_NAME#v} "
+            | grep -q "Jeno ${GITHUB_REF_NAME#v} "
           echo "smoke install from the release URL passed"
 
       - name: remove or restore the release after a failed publish

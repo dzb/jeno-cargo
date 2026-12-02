@@ -68,16 +68,16 @@ final class UberJar {
             if (header.mainClass() != null && !header.mainClass().isBlank()) {
                 attributes.put(Attributes.Name.MAIN_CLASS, header.mainClass());
             }
-            attributes.put(new Attributes.Name("Built-By"), "jeno");
+            attributes.put(new Attributes.Name("Built-By"), "Jeno");
             if (header.title() != null && !header.title().isBlank()) {
                 attributes.put(new Attributes.Name("Implementation-Title"), header.title());
             }
             if (header.version() != null && !header.version().isBlank()) {
                 attributes.put(new Attributes.Name("Implementation-Version"), header.version());
-                attributes.put(new Attributes.Name("jeno-Version"), header.version());
+                attributes.put(new Attributes.Name("Jeno-Version"), header.version());
             }
             if (!input.dependencyLabels().isEmpty()) {
-                attributes.put(new Attributes.Name("jeno-Dependencies"),
+                attributes.put(new Attributes.Name("Jeno-Dependencies"),
                         String.join(" ", input.dependencyLabels()));
             }
             // A multi-release jar only gets its META-INF/versions/* classes

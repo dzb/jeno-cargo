@@ -95,6 +95,66 @@ class StoreTest {
         }
     }
 
+    @Test
+    void configuredReadCredentialsReachTheHttpRequest() throws Exception {
+        byte[] jar = "private-jar".getBytes();
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/private.jar", exchange -> {
+            String auth = exchange.getRequestHeaders().getFirst("Authorization");
+            if (!"Bearer secret-token".equals(auth)) {
+                exchange.sendResponseHeaders(401, -1);
+                exchange.close();
+                return;
+            }
+            exchange.sendResponseHeaders(200, jar.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(jar);
+            }
+        });
+        server.start();
+        Path credentials = temp.resolve("credentials.toml");
+        Files.writeString(credentials, """
+            [hosts."localhost"]
+            token = "secret-token"
+            """);
+        System.setProperty("jeno.credentials", credentials.toString());
+        ReadAuth.reloadForTesting();
+        try {
+            String url = "http://localhost:" + server.getAddress().getPort() + "/private.jar";
+            Path stored = new ArtifactStore(temp.resolve("private-store"))
+                    .ensure(url, ArtifactStore.Kind.JAR);
+            assertEquals(ArtifactStore.sha256(jar), ArtifactStore.sha256(stored));
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.credentials");
+            ReadAuth.reloadForTesting();
+        }
+    }
+
+    @Test
+    void aSourceMirrorAnswersUnderTheLogicalUrl() throws Exception {
+        byte[] jar = "mirror-jar-bytes".getBytes();
+        HttpServer mirror = serve("/lib-a-1.0.0.jar", jar);
+        Path mirrors = temp.resolve("mirrors.toml");
+        Files.writeString(mirrors, """
+            [mirrors]
+            "https://origin.example/" = "http://localhost:%d/"
+            """.formatted(mirror.getAddress().getPort()));
+        System.setProperty("jeno.mirrors", mirrors.toString());
+        SourceMirrors.reloadForTesting();
+        try {
+            String logical = "https://origin.example/lib-a-1.0.0.jar";
+            Path stored = new ArtifactStore(temp.resolve("mirror-store"))
+                    .ensure(logical, ArtifactStore.Kind.JAR);
+            assertEquals(ArtifactStore.sha256(jar), ArtifactStore.sha256(stored));
+            assertEquals(1, requests.get(), "the mirror, not the unavailable origin, was used");
+        } finally {
+            System.clearProperty("jeno.mirrors");
+            SourceMirrors.reloadForTesting();
+            mirror.stop(0);
+        }
+    }
+
     private HttpServer serve(String path, byte[] body) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         server.createContext(path, exchange -> {

@@ -16,11 +16,11 @@
 **现行规则**:`[toolchain].jars` 显式列出 artifact id。它们是 packaging metadata,
 不参与解析、可见性或锁作用域;`bundle` 永不把它们合并进 launcher jar,
 `bundle --toolchain` 才把它们复制到 `lib/toolchain/`。id 不在锁图中时 `bundle` 直接报错。
-jeno 自己的 manifest 用这份清单标记 JUnit 工件;JUnit 仍是 MAIN 依赖,因为
+Jeno 自己的 manifest 用这份清单标记 JUnit 工件;JUnit 仍是 MAIN 依赖,因为
 `JenoTestFork` 属于生产 CLI 的编译面。
 
 **代价**:清单需要包含 toolchain 闭包中的所有 id,漏写会让该 jar 被当成运行依赖或
-从发行版中缺失。jeno 自己已经列出 JUnit/Platform/OpenTest4J/APIGuardian 全部 7 件。
+从发行版中缺失。Jeno 自己已经列出 JUnit/Platform/OpenTest4J/APIGuardian 全部 7 件。
 
 ---
 
@@ -28,19 +28,19 @@ jeno 自己的 manifest 用这份清单标记 JUnit 工件;JUnit 仍是 MAIN 依
 
 **曾经的症状**:改了 `dist` 的布局,v0.1.4 发布出来的附件**仍是旧布局**。
 
-**原因**:CI 装的是**上一个 release** 的 jeno,然后用它跑 `jeno bundle`。所以任何对 dist
+**原因**:CI 装的是**上一个 release** 的 Jeno,然后用它跑 `jeno bundle`。所以任何对 dist
 本身的修改,要等两个版本才生效——v0.1.4 的附件由 v0.1.3 打包,v0.1.3 不懂新布局。
 
 **现在的做法**(`.github/workflows/ci.yml`):
 
 ```yaml
-- name: bundle (with the freshly built jeno)
+- name: bundle (with the freshly built Jeno)
   run: |
     CP="target/classes:$(find vendor -name '*.jar' | tr '\n' ':')"
     java -cp "$CP" com.jujin.jeno.cli.Jeno bundle --toolchain
 ```
 
-**原则**:已安装的旧 jeno 只负责 `lock` 和 `test`(那里上一版确实是正确的工具——
+**原则**:已安装的旧 Jeno 只负责 `lock` 和 `test`(那里上一版确实是正确的工具——
 它验证新代码能不能被旧代码消费);**打包必须用刚编译出的代码**,否则发布的产物
 永远落后一版,而你自己在本地看不到这个问题(本地一直用新代码)。
 
@@ -97,7 +97,7 @@ manifest 结构),都要检查 CI 里那步用的是不是新代码。`--version`
 
 **当前位置**:`PublishCommand` / `ReleaseCommand`
 
-两个词在 jeno 里有明确不同的产物:
+两个词在 Jeno 里有明确不同的产物:
 
 | 命令 | 做什么 | 产出去哪 |
 |---|---|---|
@@ -133,8 +133,8 @@ manifest 结构),都要检查 CI 里那步用的是不是新代码。`--version`
 | 有 release/dist 命令吗 | ❌ | ❌ | ❌ | ❌ |
 | 构建与发布分离 | N/A | ✅ | ⚠️ | ✅(publish 默认读 `dist/*`) |
 
-**四家里没有一家有 `release` 或 `dist` 命令。** `release` 是 jeno 自造的概念。
-`uv` 的 `publish` 默认值就是 `dist/*`——和 jeno 的 `dist/` 布局一致。
+**四家里没有一家有 `release` 或 `dist` 命令。** `release` 是 Jeno 自造的概念。
+`uv` 的 `publish` 默认值就是 `dist/*`——和 Jeno 的 `dist/` 布局一致。
 
 **决定**:
 1. **删除旧的 `jeno release` 生命周期命令** —— 生命周期编排是项目 CI 的职责,不是构建工具的。
@@ -198,7 +198,7 @@ git commit ... && git push ... && git tag vX && git push --tags
 
 **结局（2026-11-22）**:已解决，`jeno build` 现在是零警告。做法是给 `vendor/` 补上真正的
 `org.apiguardian:apiguardian-api:1.1.2`（jar + 无 parent 链的独立 pom），并在 5 个 junit 件的
-独立 pom 里声明它——它们本来就该有这条依赖，裁剪时漏了。同时 jeno 自己的 `jeno.toml` 也把
+独立 pom 里声明它——它们本来就该有这条依赖，裁剪时漏了。同时 Jeno 自己的 `jeno.toml` 也把
 它列成直接依赖：严格可见性只把直接声明放进 compile classpath，传递依赖是看不见的，所以
 "让警告消失"和"遵守自己的可见性规则"是同一个动作。
 

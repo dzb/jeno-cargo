@@ -1,6 +1,7 @@
 package com.jujin.jeno.cli;
 
 import com.jujin.jeno.project.Repository;
+import com.jujin.jeno.store.ReadAuth;
 
 import java.io.IOException;
 import java.net.URI;
@@ -98,12 +99,57 @@ final class JenoUploads {
                 || "1".equals(System.getenv("JENO_ALLOW_INSECURE_TOKEN"));
     }
 
+    /** One GET that treats 404 as absence and preserves every other failure. */
+    static byte[] getIfExists(String url) throws IOException, InterruptedException {
+        return getIfExists(url, false);
+    }
+
+    /** Same, with the repository-level cleartext token opt-in. */
+    static byte[] getIfExists(String url, boolean allowInsecureToken)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(MetadataVersions.requestTimeout())
+                .GET();
+        String token = System.getenv("JENO_PUBLISH_TOKEN");
+        if (token == null || token.isBlank()) {
+            token = ReadAuth.bearerFor(url);
+        }
+        if (token != null && !token.isBlank()
+                && (!isCleartextNonLoopback(url) || allowInsecureToken
+                || "1".equals(System.getenv("JENO_ALLOW_INSECURE_TOKEN")))) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        HttpResponse<byte[]> response = HTTP.send(builder.build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() == 404) {
+            return null;
+        }
+        if (response.statusCode() != 200) {
+            throw new IOException(url + " answered " + response.statusCode());
+        }
+        return response.body();
+    }
+
     /** One GET; the release read-back check. */
     static byte[] get(String url) throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = HTTP.send(
-                HttpRequest.newBuilder(URI.create(url))
-                        .timeout(MetadataVersions.requestTimeout())
-                        .GET().build(),
+        return get(url, false);
+    }
+
+    /** Same, with the repository-level cleartext token opt-in. */
+    static byte[] get(String url, boolean allowInsecureToken) throws IOException, InterruptedException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(MetadataVersions.requestTimeout())
+                .GET();
+        String token = System.getenv("JENO_PUBLISH_TOKEN");
+        if (token == null || token.isBlank()) {
+            token = ReadAuth.bearerFor(url);
+        }
+        if (token != null && !token.isBlank()
+                && (!isCleartextNonLoopback(url) || allowInsecureToken
+                || "1".equals(System.getenv("JENO_ALLOW_INSECURE_TOKEN")))) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        HttpResponse<byte[]> response = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {
             throw new IOException(url + " answered " + response.statusCode());

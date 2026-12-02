@@ -199,6 +199,28 @@ class ProjectReaderTest {
     }
 
     @Test
+    void anAbsoluteMavenSourceCarriesTheRepositoryAsAFact() {
+        JenoProject project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:private-lib" = "maven:https://nexus.example/repo/@1.2.3"
+            """);
+
+        var requirement = project.requirements().getFirst();
+        assertEquals(Species.CENTRAL, requirement.species());
+        assertEquals("com.example", requirement.group());
+        assertEquals("private-lib", requirement.artifactId());
+        assertEquals("1.2.3", requirement.version());
+        assertNull(requirement.repository());
+        assertEquals("maven:https://nexus.example/repo/", requirement.repositoryUrl());
+        assertEquals("maven:https://nexus.example/repo/com.example:private-lib",
+                requirement.identity());
+    }
+
+    @Test
     void absoluteNativeSourceErrorsNameTheBadPart() {
         ProjectException version = assertThrows(ProjectException.class,
                 () -> ProjectReader.parse("""

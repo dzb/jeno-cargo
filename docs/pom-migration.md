@@ -1,6 +1,6 @@
 # POM 迁移真机记录（3 个真实工程）
 
-**基线**：jeno `0.2.17`（迁移前）与修复后的源码构建；JDK 25；2026-11-23。
+**基线**：Jeno `0.2.17`（迁移前）与修复后的源码构建；JDK 25；2026-11-23。
 **样本**：`git archive HEAD` 复制到 `/tmp/jeno-pom-migration/<name>`，原仓库未被修改。
 **注意**：这是迁移工具的真机证据，不是 CI 门禁；网络只用于复制仓库（不含依赖下载）。
 
@@ -48,7 +48,7 @@ note: build plugins are not migrated (org.noear:solon-maven-plugin, …:maven-as
 | packaging | jar | jar | jar |
 | build plugins | `solon-maven-plugin`、`maven-assembly-plugin`（parent） | `maven-compiler-plugin`、`maven-surefire-plugin` | `notice-maven-plugin` |
 | test include/exclude | surefire 默认 | surefire 配置（未迁移） | surefire 默认 |
-| 备注 | 3 个依赖版本是 `${project.version}`；`jansi/jline` 属性在远端 | 3 个 freeway 依赖是 `2.0.1-SNAPSHOT` → jeno 拒绝 snapshot | 项目版本 `4.2.0-SNAPSHOT`；多个依赖版本属性在远端 |
+| 备注 | 3 个依赖版本是 `${project.version}`；`jansi/jline` 属性在远端 | 3 个 freeway 依赖是 `2.0.1-SNAPSHOT` → Jeno 拒绝 snapshot | 项目版本 `4.2.0-SNAPSHOT`；多个依赖版本属性在远端 |
 
 ## 不可表达项（按实际触发）
 
@@ -65,7 +65,7 @@ note: build plugins are not migrated (org.noear:solon-maven-plugin, …:maven-as
 | snapshot 依赖 | point-web 的 `freeway-* 2.0.1-SNAPSHOT` | 设计拒绝 | note；pin 已发布版本 |
 | unresolved property | `jansi.version`、`jline.version`、`snack4.version`、`jackson.version` | 远端可读时由 parent 提供；仍缺则不可表达 | 合并后仍缺的只记 note；手工填版本 |
 | `${project.version}`（本地 parent DM） | point-web 的兄弟模块 | **已修复** | 读取每个模块时用其自身 version 解析 DM |
-| test include/exclude | surefire 配置 | 不可表达 | 由 build plugins note 覆盖；jeno 用 `[test]` 过滤器手工重写 |
+| test include/exclude | surefire 配置 | 不可表达 | 由 build plugins note 覆盖；Jeno 用 `[test]` 过滤器手工重写 |
 
 ## 远端 parent（`1aa2837` 新增）
 

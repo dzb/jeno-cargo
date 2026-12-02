@@ -42,7 +42,7 @@ public final class Paths {
             legacy.add("locks");
         }
         if (!legacy.isEmpty()) {
-            System.err.println("jeno: still using the old ~/.jeno " + String.join(" and ", legacy)
+            System.err.println("Jeno: still using the old ~/.jeno " + String.join(" and ", legacy)
                     + " — run `jeno cache purge` once (alias: clean) to move store/sources to the XDG "
                     + "location (locks move after the old directory is removed)");
         }

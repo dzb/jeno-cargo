@@ -1,0 +1,46 @@
+package com.jujin.jeno.store;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class SourceMirrorsTest {
+
+    @TempDir
+    Path dir;
+
+    @AfterEach
+    void reset() {
+        System.clearProperty("jeno.mirrors");
+        SourceMirrors.reloadForTesting();
+    }
+
+    @Test
+    void theLongestPrefixWinsAndListsPreserveFallbackOrder() throws Exception {
+        Path mirrors = dir.resolve("mirrors.toml");
+        Files.writeString(mirrors, """
+            [mirrors]
+            "https://origin.example/" = "https://mirror.example/"
+            "https://origin.example/freeway/" = ["https://freeway-mirror.example/", "https://freeway-mirror-2.example/"]
+            """);
+        System.setProperty("jeno.mirrors", mirrors.toString());
+        SourceMirrors.reloadForTesting();
+
+        assertEquals(List.of("https://mirror.example/lib/1/lib-1.jar"),
+                SourceMirrors.candidates("https://origin.example/lib/1/lib-1.jar"));
+        assertEquals(List.of(
+                        "https://freeway-mirror.example/lib/1/lib-1.jar",
+                        "https://freeway-mirror-2.example/lib/1/lib-1.jar"),
+                SourceMirrors.candidates("https://origin.example/freeway/lib/1/lib-1.jar"));
+        assertEquals(List.of("https://unrelated.example/lib/1/lib-1.jar"),
+                SourceMirrors.candidates("https://unrelated.example/lib/1/lib-1.jar"));
+        assertEquals(List.of("file:vendor/lib/1/lib-1.jar"),
+                SourceMirrors.candidates("file:vendor/lib/1/lib-1.jar"));
+    }
+}

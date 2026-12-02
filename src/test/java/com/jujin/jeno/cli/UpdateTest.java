@@ -77,7 +77,7 @@ class UpdateTest {
         }
 
         String output = buffer.toString(StandardCharsets.UTF_8);
-        assertTrue(output.contains("upgraded to jeno "),
+        assertTrue(output.contains("upgraded to Jeno "),
                 "the message names the product: " + output);
         assertFalse(output.contains("upgraded to mj "),
                 "and never the previous name: " + output);

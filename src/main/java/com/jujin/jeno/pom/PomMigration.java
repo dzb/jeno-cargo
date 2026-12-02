@@ -375,7 +375,7 @@ public final class PomMigration {
         if (!modules.isEmpty()) {
             addNote(notes, "this pom declares modules (" + String.join(", ", modules)
                     + ") — migrate each module separately, or write jeno.ws.toml and run"
-                    + " this again inside each module; jeno does not recurse");
+                    + " this again inside each module; Jeno does not recurse");
         }
         noteUnrepresentable(project, notes);
 
@@ -405,17 +405,17 @@ public final class PomMigration {
                 continue;
             }
             if (depVersion.endsWith("-SNAPSHOT")) {
-                addNote(notes, id + " is a snapshot — jeno rejects snapshots; pin a released"
+                addNote(notes, id + " is a snapshot — Jeno rejects snapshots; pin a released"
                         + " version");
                 continue;
             }
             if ("system".equals(scope)) {
-                addNote(notes, id + " has scope system (a local jar path) — jeno has no"
+                addNote(notes, id + " has scope system (a local jar path) — Jeno has no"
                         + " equivalent; publish it to a repository, or use a URL dependency");
                 continue;
             }
             if ("import".equals(scope)) {
-                addNote(notes, id + " has scope import (a BOM) — jeno resolves poms directly;"
+                addNote(notes, id + " has scope import (a BOM) — Jeno resolves poms directly;"
                         + " declare the libraries it pins instead");
                 continue;
             }
@@ -426,7 +426,7 @@ public final class PomMigration {
             }
             if ((type != null && !type.equals("jar")) || classifier != null) {
                 addNote(notes, id + " uses type=" + type + " classifier=" + classifier
-                        + " — jeno resolves plain jars only; that artifact is skipped");
+                        + " — Jeno resolves plain jars only; that artifact is skipped");
                 continue;
             }
             if ("provided".equals(scope)) {
@@ -481,7 +481,7 @@ public final class PomMigration {
                         + plugin.text("artifactId"));
             }
             addNote(notes, "build plugins are not migrated (" + String.join(", ", names)
-                    + ") — run them before jeno build, or replace them with jeno commands");
+                    + ") — run them before jeno build, or replace them with Jeno commands");
         }
         PomXml.Node repositories = project.first("repositories");
         if (repositories != null && !repositories.all("repository").isEmpty()) {
@@ -491,12 +491,12 @@ public final class PomMigration {
         }
         PomXml.Node pluginRepositories = project.first("pluginRepositories");
         if (pluginRepositories != null && !pluginRepositories.all("pluginRepository").isEmpty()) {
-            addNote(notes, "pluginRepositories are not copied — jeno has no plugin resolution;"
+            addNote(notes, "pluginRepositories are not copied — Jeno has no plugin resolution;"
                     + " use [repos] only for libraries");
         }
         PomXml.Node profiles = project.first("profiles");
         if (profiles != null && !profiles.all("profile").isEmpty()) {
-            addNote(notes, "profiles are not migrated — jeno has no profile activation; choose"
+            addNote(notes, "profiles are not migrated — Jeno has no profile activation; choose"
                     + " one set of values or use [overrides]/environment-specific manifests");
         }
     }

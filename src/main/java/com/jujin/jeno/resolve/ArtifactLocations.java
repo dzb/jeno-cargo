@@ -16,9 +16,10 @@ import java.util.Map;
  * {@code file:vendor/com/…/x.jar} — relative to the project root, so the lock
  * does not bind one checkout's absolute path. Reading expands it against the
  * project root again ({@link #localPath}); {@code file:///abs/…} rows stay
- * readable for locks written before this rule. Only paths outside the project
- * root (for example {@code local:/opt/repo}) are written absolute, because a
- * relative form would not describe them.
+ * readable for locks written before this rule. A local repository outside the
+ * project root is written relative too when the filesystem can express it
+ * ({@code file:../vendor/…}); only a cross-filesystem/cross-drive path needs
+ * the absolute fallback.
  */
 public final class ArtifactLocations {
 
@@ -264,16 +265,31 @@ public final class ArtifactLocations {
     }
 
     /**
-     * The lock representation of a file on disk: {@code file:vendor/…} when it
-     * sits inside the project (portable), the absolute {@code file:///…} form
-     * when it does not (no relative form could describe it).
+     * The lock representation of a file on disk: a relative {@code file:…}
+     * from the project root whenever the filesystem can express the relative
+     * path (including {@code ../vendor/…}), and the absolute {@code file:///…}
+     * form only when it cannot (for example a different Windows drive).
      */
     static String lockUrl(Path artifact, Path root) {
         Path normalized = artifact.toAbsolutePath().normalize();
-        if (normalized.startsWith(root)) {
-            return "file:" + root.relativize(normalized).toString().replace('\\', '/');
+        Path absoluteRoot = root.toAbsolutePath().normalize();
+        try {
+            Path relative = absoluteRoot.relativize(normalized);
+            // One level outside the project is the useful multi-module case
+            // (../vendor). A totally unrelated absolute repository such as
+            // /home/dev/.m2 is not made portable by a long ../../ chain; keep
+            // that absolute.
+            Path parent = absoluteRoot.getParent();
+            if (relative.startsWith("..")
+                    && (parent == null || !normalized.startsWith(parent))) {
+                return normalized.toUri().toString();
+            }
+            return "file:" + relative.toString().replace('\\', '/');
+        } catch (IllegalArgumentException e) {
+            // Different filesystem roots (Windows drives) cannot be described
+            // by one relative path. Unix roots can.
+            return normalized.toUri().toString();
         }
-        return normalized.toUri().toString();
     }
 
     /** The absolute URL a lock row points at, expanded against this project. */

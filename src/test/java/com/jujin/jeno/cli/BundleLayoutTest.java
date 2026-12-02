@@ -255,7 +255,7 @@ class DistLayoutTest {
     private static String labels(Path jar) throws Exception {
         try (var file = new java.util.jar.JarFile(jar.toFile())) {
             return String.valueOf(file.getManifest().getMainAttributes()
-                    .getValue("jeno-Dependencies"));
+                    .getValue("Jeno-Dependencies"));
         }
     }
 

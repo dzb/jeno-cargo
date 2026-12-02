@@ -73,7 +73,7 @@ class RepositoryDeclarationTest {
             """);
         useRoot(mavenProject);
         locks.refresh(mavenProject);
-        assertEquals("local:../maven-vendor",
+        assertEquals("maven:local:../maven-vendor",
                 LockFileFirst.source(mavenProject));
 
         // jeno + directory: a descriptor on disk

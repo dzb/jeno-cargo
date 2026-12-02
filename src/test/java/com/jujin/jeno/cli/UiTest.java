@@ -70,8 +70,8 @@ class UiTest {
         assertFalse(Ui.enabled());
         assertEquals("built", Ui.ok("built"));
         assertEquals("failed", Ui.fail("failed"));
-        assertEquals("jeno: missing", Ui.error("missing"));
-        assertEquals("jeno: ", Ui.errPrefix());
+        assertEquals("Jeno: missing", Ui.error("missing"));
+        assertEquals("Jeno: ", Ui.errPrefix());
         assertEquals("ok: present", Ui.check("present"));
         assertEquals("", Ui.duration(System.nanoTime() - 2_000_000L));
         assertEquals("error: broken", Ui.cross("broken"));

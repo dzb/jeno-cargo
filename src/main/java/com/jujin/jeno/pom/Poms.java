@@ -441,7 +441,7 @@ public final class Poms {
         }
         if (version.startsWith("[") || version.startsWith("(")) {
             throw new PomException(named + " uses version range '" + version
-                    + "' — version ranges are not supported; jeno pins exact versions");
+                    + "' — version ranges are not supported; Jeno pins exact versions");
         }
         if (version.endsWith("-SNAPSHOT")) {
             throw new PomException(named + " uses snapshot version '" + version

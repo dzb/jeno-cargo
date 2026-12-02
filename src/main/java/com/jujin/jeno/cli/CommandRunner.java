@@ -74,7 +74,7 @@ public final class CommandRunner {
             if (json) {
                 CommandCatalog.printVersion();
             } else {
-                System.out.println(Ui.heading("jeno " + Jeno.VERSION)
+                System.out.println(Ui.heading("Jeno " + Jeno.VERSION)
                         + Ui.dim(" — " + Jeno.TAGLINE));
             }
             return 0;
@@ -311,7 +311,7 @@ public final class CommandRunner {
             column = Math.max(column, label(command).length() + 2);
         }
 
-        System.out.println(Ui.heading("jeno " + Jeno.VERSION)
+        System.out.println(Ui.heading("Jeno " + Jeno.VERSION)
                 + Ui.dim(" — " + Jeno.TAGLINE));
         System.out.println();
         System.out.println(Ui.dim("usage:") + " jeno <command> [args]");
@@ -341,7 +341,7 @@ public final class CommandRunner {
         System.out.println("  " + pad("-h, --help", column)
                 + Ui.dim("print this help, or one command's help"));
         System.out.println("  " + pad("-v, --version", column)
-                + Ui.dim("print the jeno version"));
+                + Ui.dim("print the Jeno version"));
         System.out.println("  " + pad("-o, --offline", column)
                 + Ui.dim("refuse all network access; remote publish/release targets, "
                 + "update/outdated/audit are rejected; local targets remain allowed"));

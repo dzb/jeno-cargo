@@ -189,8 +189,8 @@ class JenoLocalRepositoryTest {
         assertEquals(0, result.exit(), result.out() + result.err());
         LockedArtifact fromA = only(ma);
         LockedArtifact fromB = only(mb);
-        assertTrue(fromA.url().contains("/a/vendor/lib/1.0.0/"), fromA.url());
-        assertTrue(fromB.url().contains("/b/vendor/lib/2.0.0/"), fromB.url());
+        assertEquals("file:../vendor/lib/1.0.0/lib-1.0.0.jar", fromA.url());
+        assertEquals("file:../vendor/lib/2.0.0/lib-2.0.0.jar", fromB.url());
         assertEquals(Files.readString(a.resolve("vendor/lib/1.0.0/lib-1.0.0.sha256")).strip(),
                 fromA.sha256());
         assertEquals(Files.readString(b.resolve("vendor/lib/2.0.0/lib-2.0.0.sha256")).strip(),
@@ -234,7 +234,7 @@ class JenoLocalRepositoryTest {
 
         locks.refresh(project);
 
-        assertEquals("local:../maven-vendor", only(project).source());
+        assertEquals("maven:local:../maven-vendor", only(project).source());
     }
 
     // ------------------------------------------------------------------

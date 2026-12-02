@@ -11,10 +11,11 @@ import com.jujin.jeno.resolve.Scope;
  * is MAIN, so pre-{@code [deps-dev]} lockfiles read unchanged).
  *
  * <p>{@link #source()} is the normalized internal canonical spelling, not
- * necessarily the text in a v3 lock file. Lock v3 writes the jeno layout
- * unmarked and Maven as {@code maven:...}, while this field keeps the older
- * internal spelling so all in-process comparisons and resolver identities stay
- * stable. Commands that display a source use {@code Repository.displaySource}.
+ * necessarily the text in a v3 lock file. Lock v3 writes the Jeno layout
+ * unmarked and Maven as {@code maven:...}; internally this field may use the
+ * legacy {@code jeno:} spelling or the canonical {@code maven:} spelling so
+ * in-process comparisons and resolver identities stay stable. Commands that
+ * display a source use {@code Repository.displaySource}.
  */
 public record LockedArtifact(
         String id,

@@ -1,0 +1,48 @@
+package com.jujin.jeno.store;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+class ReadAuthTest {
+
+    @TempDir
+    Path dir;
+
+    @AfterEach
+    void reset() {
+        System.clearProperty("jeno.credentials");
+        ReadAuth.reloadForTesting();
+    }
+
+    @Test
+    void credentialsAreSelectedByHostAndNeverSentOverPublicCleartext() throws Exception {
+        Path credentials = dir.resolve("credentials.toml");
+        Files.writeString(credentials, """
+            [hosts."nexus.example"]
+            token = "secret-token"
+
+            [hosts."127.0.0.1"]
+            token = "loopback-token"
+            """);
+        System.setProperty("jeno.credentials", credentials.toString());
+        ReadAuth.reloadForTesting();
+
+        assertEquals("secret-token",
+                ReadAuth.tokenFor("https://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"));
+        assertEquals("secret-token",
+                ReadAuth.bearerFor("https://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"));
+        assertEquals("loopback-token",
+                ReadAuth.bearerFor("http://127.0.0.1:8080/repository/lib/1.0.0/lib-1.0.0.jar"));
+        assertNull(ReadAuth.bearerFor("http://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"),
+                "a read token must not cross public cleartext without explicit opt-in");
+        assertNull(ReadAuth.bearerFor("https://other.example/lib/1.0.0/lib-1.0.0.jar"),
+                "credentials are bound to the configured host");
+    }
+}

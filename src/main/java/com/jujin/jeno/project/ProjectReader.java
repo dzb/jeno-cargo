@@ -22,8 +22,9 @@ import java.util.regex.Pattern;
  * <p>Value shapes decide the species (see {@link Requirement}): a bare
  * version is Central (the key must be {@code group:artifact}), a
  * {@code gh:} shorthand is a GitHub release (semver tag,
- * {@code v} optional), a {@code https://…jar} URL is a bare leaf. The same
- * extraction serves descriptor files via {@link DescriptorReader}.
+ * {@code v} optional), {@code maven:https://…/@version} is an absolute Maven
+ * source, and a {@code https://…jar} URL is a bare leaf. The same extraction
+ * serves descriptor files via {@link DescriptorReader}.
  */
 public final class ProjectReader {
 
@@ -423,7 +424,7 @@ public final class ProjectReader {
                     + "[repos." + name + "] = \"" + legacy + "\" — string repository "
                     + "declarations were removed; write a structured table instead:\n"
                     + "  [repos." + name + "]\n"
-                    + "  type = \"maven\"   # omit type for the default jeno layout\n"
+                    + "  type = \"maven\"   # omit type for the default Jeno layout\n"
                     + "  url = \"…\"");
         }
         if (!(value instanceof Map<?, ?> table)) {
@@ -514,7 +515,7 @@ public final class ProjectReader {
             Matcher tagMatcher = TAG.matcher(tag);
             if (!tagMatcher.matches()) {
                 throw new ProjectException("[" + where + "] '" + key + "' uses tag '" + tag
-                        + "' — a jeno-native tag is an optional v plus semver (v1.2.3, 1.2.3-rc1)");
+                        + "' — a Jeno-native tag is an optional v plus semver (v1.2.3, 1.2.3-rc1)");
             }
             if (!OWNER.matcher(owner).matches() || !OWNER.matcher(repo).matches()) {
                 throw new ProjectException("[" + where + "] '" + key
@@ -528,6 +529,10 @@ public final class ProjectReader {
             throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
                     + "\"' — " + LegacyNames.repositoryPrefix(raw));
         }
+        if (raw.startsWith("maven:")) {
+            return absoluteMaven(key, raw, where);
+        }
+
         if (raw.startsWith("https://") || raw.startsWith("http://")) {
             if (raw.endsWith(".jar")) {
                 if (!raw.startsWith("https://")) {
@@ -609,9 +614,55 @@ public final class ProjectReader {
     }
 
     /**
+     * Parse the descriptor-safe absolute Maven form:
+     * {@code maven:https://nexus.example/repository/@1.2.3}. The key remains
+     * the Maven coordinate ({@code group:artifact}), while the repository URL
+     * is a portable fact rather than a local alias. Local Maven sources are
+     * rejected in this form for the same replayability reason as local native
+     * sources; consumers with a local path must declare a repository alias.
+     */
+    private static Requirement absoluteMaven(String key, String raw, String where) {
+        if (!COORDINATE.matcher(key).matches() || key.indexOf(':') != key.lastIndexOf(':')) {
+            throw new ProjectException("[" + where + "] '" + key
+                    + "' — an absolute Maven dependency's key must be group:artifact");
+        }
+        String location = raw.substring("maven:".length());
+        int at = location.lastIndexOf('@');
+        if (at <= location.indexOf("://") + 2) {
+            throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
+                    + "\"' — absolute Maven source needs a version after the final @");
+        }
+        String base = location.substring(0, at);
+        String version = location.substring(at + 1).strip();
+        Matcher tag = TAG.matcher(version);
+        if (!tag.matches()) {
+            throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
+                    + "\"' — absolute Maven source version must be semver after the final @");
+        }
+        Repository repository;
+        try {
+            repository = Repository.parse("maven:" + base);
+        } catch (IllegalArgumentException e) {
+            throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
+                    + "\"' — the part before @ must be an absolute Maven repository URL: "
+                    + e.getMessage());
+        }
+        if (repository.layout() != Repository.Layout.MAVEN
+                || repository.transport() != Repository.Transport.NETWORK) {
+            throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
+                    + "\"' — absolute Maven source must be a network Maven repository "
+                    + "(maven:https://…/@version or private maven:http://…/@version)");
+        }
+        int colon = key.indexOf(':');
+        return new Requirement(key, Species.CENTRAL, key.substring(0, colon),
+                key.substring(colon + 1), tag.group(1), null,
+                repository.declaration(), null, null, null, null, null);
+    }
+
+    /**
      * Parse the descriptor-safe absolute native form:
      * {@code https://repo.example/base/@1.2.3}. The last {@code @} separates the
-     * repository base from the version; the URL before it is a jeno repository,
+     * repository base from the version; the URL before it is a Jeno repository,
      * never a literal jar URL. Local sources are intentionally not accepted in
      * this form because a published descriptor must be replayable on another
      * machine.
@@ -634,12 +685,12 @@ public final class ProjectReader {
             repository = Repository.parse("jeno:" + base);
         } catch (IllegalArgumentException e) {
             throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
-                    + "\"' — the part before @ must be an absolute jeno repository URL: "
+                    + "\"' — the part before @ must be an absolute Jeno repository URL: "
                     + e.getMessage());
         }
         if (repository.layout() != Repository.Layout.JENO || repository.isLocal()) {
             throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
-                    + "\"' — absolute native source must be a network jeno repository "
+                    + "\"' — absolute native source must be a network Jeno repository "
                     + "(https://…/@version or private http://…/@version)");
         }
         return nativeInNamedRepository(key, tag.group(1), null,
@@ -659,18 +710,18 @@ public final class ProjectReader {
                                                        String where) {
         if (key.contains(":")) {
             throw new ProjectException("[" + where + "] '" + key + "' — a dependency from a "
-                    + "jeno-native repository is addressed by its artifact name "
+                    + "Jeno-native repository is addressed by its artifact name "
                     + "(no group:artifact)");
         }
         if (!NAME.matcher(key).matches()) {
             throw new ProjectException("[" + where + "] dependency name '" + key
-                    + "' must match [a-z][a-z0-9-]* for a jeno-native repository");
+                    + "' must match [a-z][a-z0-9-]* for a Jeno-native repository");
         }
         String stripped = version == null ? "" : version.strip();
         Matcher tag = TAG.matcher(stripped);
         if (!tag.matches()) {
             throw new ProjectException("[" + where + "] '" + key + "' uses version '"
-                    + stripped + "' — a jeno-native repository holds semver releases "
+                    + stripped + "' — a Jeno-native repository holds semver releases "
                     + "(1.2.3, 1.2.3-rc1)");
         }
         return new Requirement(key, Species.NAMED, null, null, tag.group(1),
@@ -684,7 +735,7 @@ public final class ProjectReader {
         }
         if (version.startsWith("[") || version.startsWith("(")) {
             throw new ProjectException("[" + where + "] '" + key
-                    + "' — version ranges are not supported; jeno pins exact versions");
+                    + "' — version ranges are not supported; Jeno pins exact versions");
         }
         if (version.endsWith("-SNAPSHOT")) {
             throw new ProjectException("[" + where + "] '" + key

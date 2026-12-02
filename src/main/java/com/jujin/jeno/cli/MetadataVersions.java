@@ -1,6 +1,8 @@
 package com.jujin.jeno.cli;
 
 import com.jujin.jeno.resolve.ArtifactLocations;
+import com.jujin.jeno.store.ReadAuth;
+import com.jujin.jeno.store.SourceMirrors;
 
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamReader;
@@ -122,21 +124,30 @@ final class MetadataVersions {
                 throw new IllegalStateException("cannot read " + url, e);
             }
         }
-        try {
-            HttpResponse<String> response = HTTP.send(
-                    HttpRequest.newBuilder(URI.create(url))
-                            .timeout(requestTimeout())
-                            .GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200) {
-                throw new IllegalStateException(url + " answered " + response.statusCode());
+        IllegalStateException last = null;
+        for (String candidate : SourceMirrors.candidates(url)) {
+            try {
+                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(candidate))
+                        .timeout(requestTimeout())
+                        .GET();
+                String token = ReadAuth.bearerFor(candidate);
+                if (token != null) {
+                    request.header("Authorization", "Bearer " + token);
+                }
+                HttpResponse<String> response = HTTP.send(request.build(),
+                        HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 200) {
+                    return response.body();
+                }
+                last = new IllegalStateException(candidate + " answered " + response.statusCode());
+            } catch (IOException e) {
+                last = new IllegalStateException("cannot fetch " + candidate
+                        + " — " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted fetching " + candidate, e);
             }
-            return response.body();
-        } catch (IOException e) {
-            throw new IllegalStateException("cannot fetch " + url + " — " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted fetching " + url, e);
         }
+        throw last == null ? new IllegalStateException("cannot fetch " + url) : last;
     }
 }

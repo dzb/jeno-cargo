@@ -1,6 +1,6 @@
 # Agent workflows
 
-jeno is designed so an agent can discover capabilities first, then run
+Jeno is designed so an agent can discover capabilities first, then run
 non-interactive commands and parse one stable document per invocation.
 
 ## Discovery
@@ -97,9 +97,9 @@ A descriptor may carry an absolute native source:
 "freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 ```
 
-The final `@version` is the semver selector; the URL before it is the jeno
+The final `@version` is the semver selector; the URL before it is the Jeno
 repository base. A bare version remains a sibling of the descriptor's actual
-repository. This lets a library published in one jeno repository depend on an
+repository. This lets a library published in one Jeno repository depend on an
 artifact in another without copying the other artifact into the same vendor
 repository.
 
@@ -116,21 +116,21 @@ fields stay stable for existing consumers. Human output marks API edges as
 - `publish --dry-run` and `release --dry-run` do not write target/dist, sign,
   create a remote target, or contact the network.
 - `--offline` permits local/no-target publishing and rejects `gh:` / remote
-  jeno targets with `OFFLINE_FORBIDDEN` before any network request.
+  Jeno targets with `OFFLINE_FORBIDDEN` before any network request.
 - Plain HTTP is accepted only for literal private-network addresses
   (`192.168/10/172.16`, loopback, IPv6 ULA/link-local). Non-loopback HTTP emits
   a `PLAIN_HTTP_INSECURE` warning; public hosts require HTTPS. A
   `JENO_PUBLISH_TOKEN` is never sent over cleartext LAN unless the named
-  jeno repository declares `insecure = true`, or the process-wide
+  Jeno repository declares `insecure = true`, or the process-wide
   `JENO_ALLOW_INSECURE_TOKEN=1` escape hatch is explicitly set. Prefer the
   repository-local opt-in; `jeno publish mine` / `jeno release mine` resolve a
   declared `[repos.mine]` target with its policy.
 - `add --json <name> --repo <repo>` is named-repository discovery and returns
   versions without changing the project.
-- In structured `[repos.<name>]` tables, omitted `type` means the native jeno
+- In structured `[repos.<name>]` tables, omitted `type` means the native Jeno
   layout. Maven repositories must say `type = "maven"`. Old string repository
   declarations were removed.
-- Current locks are v3: jeno sources are bare URLs/`local:` paths and Maven
+- Current locks are v3: Jeno sources are bare URLs/`local:` paths and Maven
   sources are `maven:...`. Old lock versions are read-only migration input;
   `jeno lock` rewrites them to v3, whose text never contains `jeno:`.
 - A no-value `add --json` without `--repo` returns `JSON_DISCOVERY_UNSUPPORTED`;
@@ -160,5 +160,5 @@ jeno --json verify
 jeno --json package
 ```
 
-Treat JUnit XML as the test-report artifact and jeno JSON as the orchestration
+Treat JUnit XML as the test-report artifact and Jeno JSON as the orchestration
 contract. Never combine both on stdout.

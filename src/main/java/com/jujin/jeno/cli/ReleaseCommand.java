@@ -28,7 +28,7 @@ import java.util.List;
  * <p>Without a target it prepares {@code target/dist/release/} and prints the
  * upload checklist. With {@code gh:}, {@code https://…},
  * {@code http://<private-ip>/} (LAN only), {@code local:<dir>}, or a
- * declared jeno repository name it uploads the installer, a bootstrap {@code install.sh},
+ * declared Jeno repository name it uploads the installer, a bootstrap {@code install.sh},
  * a checksum and {@code release.json}, then reads the installer back and
  * compares its sha256 — a publish that cannot be verified is not done.
  */
@@ -55,8 +55,8 @@ public final class ReleaseCommand implements Command {
 
     @Override
     public String summary() {
-        return "publish a bundled installer to gh:, a jeno URL/directory, or a "
-                + "declared jeno repository";
+        return "publish a bundled installer to gh:, a Jeno URL/directory, or a "
+                + "declared Jeno repository";
     }
 
     @Override
@@ -679,7 +679,7 @@ public final class ReleaseCommand implements Command {
         try {
             byte[] readBack = plan.repository.isLocal()
                     ? Files.readAllBytes(localReleaseTar(plan))
-                    : JenoUploads.get(plan.installerUrl);
+                    : JenoUploads.get(plan.installerUrl, plan.repository.insecure());
             String actual = ArtifactStore.sha256(readBack);
             if (!actual.equals(sha)) {
                 System.err.println(Ui.errPrefix() + "release verification failed for " + plan.installerUrl
@@ -691,7 +691,7 @@ public final class ReleaseCommand implements Command {
                         .resolve(tar.getFileName() + ".minisig");
                 ReleaseSigner.verify(tar, signature, signing.publicKey());
                 if (!plan.repository.isLocal()) {
-                    byte[] remoteSignature = JenoUploads.get(plan.installerUrl + ".minisig");
+                    byte[] remoteSignature = JenoUploads.get(plan.installerUrl + ".minisig", plan.repository.insecure());
                     Path temp = Files.createTempFile("jeno-remote-", ".minisig");
                     try {
                         Files.write(temp, remoteSignature);
@@ -702,10 +702,10 @@ public final class ReleaseCommand implements Command {
                 }
             }
             if (!plan.repository.isLocal()) {
-                JenoUploads.get(plan.auxiliaryUrls.get(0));
-                JenoUploads.get(plan.auxiliaryUrls.get(2));
-                JenoUploads.get(plan.auxiliaryUrls.get(7));
-                JenoUploads.get(plan.windowsUrl);
+                JenoUploads.get(plan.auxiliaryUrls.get(0), plan.repository.insecure());
+                JenoUploads.get(plan.auxiliaryUrls.get(2), plan.repository.insecure());
+                JenoUploads.get(plan.auxiliaryUrls.get(7), plan.repository.insecure());
+                JenoUploads.get(plan.windowsUrl, plan.repository.insecure());
             }
         } catch (IOException | InterruptedException e) {
             System.err.println(Ui.errPrefix() + "release verification failed — " + e.getMessage());
@@ -736,7 +736,7 @@ public final class ReleaseCommand implements Command {
             var body = JsonUtils.object();
             body.put("tag_name", tag);
             body.put("name", tag);
-            body.put("body", notes == null ? "released with jeno release" : notes);
+            body.put("body", notes == null ? "released with Jeno release" : notes);
             releaseId = GitHubReleases.create(origin, owner, repo, tag, token,
                     body.toString());
             tarDownload = null;

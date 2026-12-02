@@ -102,7 +102,7 @@ class InitWorkspaceTest {
         assertFalse(Files.exists(dir.resolve("jeno.ws.toml")));
         assertTrue(result.err().contains("found legacy mjm.toml in: old-module"),
                 result.err());
-        assertTrue(result.err().contains("jeno does not read mjm.toml"), result.err());
+        assertTrue(result.err().contains("Jeno does not read mjm.toml"), result.err());
     }
 
     @Test
@@ -118,7 +118,7 @@ class InitWorkspaceTest {
 
         assertEquals(1, result.exit());
         assertTrue(result.err().contains("has mjm.toml, not jeno.toml"), result.err());
-        assertTrue(result.err().contains("jeno does not read the old name"), result.err());
+        assertTrue(result.err().contains("Jeno does not read the old name"), result.err());
     }
 
     @Test

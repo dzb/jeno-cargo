@@ -1,4 +1,4 @@
-# RELEASE.md — jeno 的发行手册（自举闭环操作面）
+# RELEASE.md — Jeno 的发行手册（自举闭环操作面）
 
 设计见 [DESIGN.md §7.5](DESIGN.md)。本文件是操作手册。
 
@@ -8,7 +8,7 @@
 开发者                      GitHub Actions                        用户
 ──────                      ──────────────                        ────
 1. 改进 → master ──────→   javac 直接编这棵树
-   (只验证,不发版)          用刚编出来的 jeno 跑 lock/build/test
+   (只验证,不发版)          用刚编出来的 Jeno 跑 lock/build/test
                             ────── 绿了就好,没有 tag、没有 release ──────
 
 2. 想发版时 ───────────→   push tag v* ──────→ 一致性门 → jeno bundle --toolchain
@@ -55,7 +55,7 @@ java -cp "$CP" com.jujin.jeno.cli.Jeno test
 git commit -am "release: v$VERSION" && git push origin master
 
 # 4. 打 annotated tag —— tag message 会成为 release body
-git tag -a "v$VERSION" -m "jeno $VERSION" && git push origin "v$VERSION"
+git tag -a "v$VERSION" -m "Jeno $VERSION" && git push origin "v$VERSION"
 ```
 
 tag 落地后的 CI 顺序：一致性门 → `jeno bundle --toolchain` → `jeno release
@@ -78,7 +78,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/d
 
 ## 发布签名（minisign）
 
-jeno 自己的发行由 `jeno release` 签名；用户应用用同一命令的签名链，互不影响。
+Jeno 自己的发行由 `jeno release` 签名；用户应用用同一命令的签名链，互不影响。
 
 **密钥**：仓库 secret `JENO_MINISIGN_KEY`，内容是 **unencrypted minisign secret key 的 base64**
 （`minisign -G -W` 生成，`base64 -w0` 编码；不要提交、不要打印）。本机备份在
@@ -126,8 +126,8 @@ JENO_GITHUB_TOKEN=... JENO_MINISIGN_KEY="$HOME/.jeno-signing/jeno.key" \
 ## 已知边界
 
 - `jeno publish` 与本管线无关：它是“把库发布给消费方”的三件套命令；
-  jeno 自身的工具发行走 `jeno release`，两个语义不混用。
+  Jeno 自身的工具发行走 `jeno release`，两个语义不混用。
 - `jeno upgrade` 与 Windows 安装器只校验 sha256；不验 minisign（Windows 无 minisign）。
 - Windows `install.ps1` 的后续项：安装后清理 `lib` 中不属于本次版本的主 jar；User PATH 的读取、
   去重与卸载改为规范化比较（去尾随 `\`、忽略大小写）。本轮为保持 Windows 真机验证字节一致，暂不改。
-- Central 仍是 Maven 通道；GitHub Pages 是 jeno 通道，二者字节可能不同。
+- Central 仍是 Maven 通道；GitHub Pages 是 Jeno 通道，二者字节可能不同。

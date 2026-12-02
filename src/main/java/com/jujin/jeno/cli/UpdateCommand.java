@@ -159,12 +159,12 @@ public final class UpdateCommand implements Command {
             if (json) {
                 emitResult(json, latestVersion, updateAvailable, true, false, false);
             } else if (latestVersion.equals(Jeno.VERSION)) {
-                System.out.println("jeno " + Jeno.VERSION + " — already at the latest version");
+                System.out.println("Jeno " + Jeno.VERSION + " — already at the latest version");
             } else if (updateAvailable) {
-                System.out.println("jeno " + Jeno.VERSION + " → " + latestVersion
+                System.out.println("Jeno " + Jeno.VERSION + " → " + latestVersion
                         + " — update available");
             } else {
-                System.out.println("jeno " + Jeno.VERSION + " — latest release is " + latestVersion);
+                System.out.println("Jeno " + Jeno.VERSION + " — latest release is " + latestVersion);
             }
             return 0;
         }
@@ -173,7 +173,7 @@ public final class UpdateCommand implements Command {
             if (json) {
                 emitResult(json, latestVersion, false, false, false, false);
             } else {
-                System.out.println("jeno " + Jeno.VERSION + " — already at the latest version");
+                System.out.println("Jeno " + Jeno.VERSION + " — already at the latest version");
             }
             return 0;
         }
@@ -181,7 +181,7 @@ public final class UpdateCommand implements Command {
         if (asset == null) {
             String message = legacyLayout
                     ? "release " + latest + " uses the old jeno-bin-* asset name — "
-                        + "this release predates the jeno layout; install it manually once, "
+                        + "this release predates the Jeno layout; install it manually once, "
                         + "then upgrade again"
                     : "release " + latest + " is missing "
                         + String.join(", ", missingAssets(releaseMap, latestVersion))
@@ -248,8 +248,8 @@ public final class UpdateCommand implements Command {
                     System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
                     return 1;
                 }
-                System.out.println("upgraded to jeno " + latestVersion
-                        + " — takes effect on the next jeno invocation");
+                System.out.println("upgraded to Jeno " + latestVersion
+                        + " — takes effect on the next Jeno invocation");
                 return 0;
             }
 
@@ -298,7 +298,7 @@ public final class UpdateCommand implements Command {
             }
 
             // The new package calls its POSIX installer install.sh. A package
-            // with only install.sh predates the jeno layout and needs one manual
+            // with only install.sh predates the Jeno layout and needs one manual
             // install (documented in RELEASE.md).
             Path installScript = tempDir.resolve("jeno-" + latestVersion + "/install.sh");
             try (Stream<Path> stream = Files.walk(tempDir, 2)) {
@@ -309,7 +309,7 @@ public final class UpdateCommand implements Command {
             }
             if (!Files.isRegularFile(installScript)) {
                 System.err.println(Ui.errPrefix() + "release " + latestVersion
-                        + " has no install.sh — it predates the jeno layout; "
+                        + " has no install.sh — it predates the Jeno layout; "
                         + "install that release manually once, then upgrade again");
                 return 1;
             }
@@ -320,8 +320,8 @@ public final class UpdateCommand implements Command {
                 System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
                 return 1;
             }
-            System.out.println("upgraded to jeno " + latestVersion
-                    + " — takes effect on the next jeno invocation");
+            System.out.println("upgraded to Jeno " + latestVersion
+                    + " — takes effect on the next Jeno invocation");
             return 0;
         } catch (IOException | InterruptedException e) {
             System.err.println(Ui.errPrefix() + "upgrade failed: " + e.getMessage());

@@ -4,6 +4,7 @@ import com.jujin.jeno.pom.PomSource;
 import com.jujin.jeno.project.DescriptorSource;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.store.StoreException;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -999,6 +1000,69 @@ class ResolverTest {
                 graph.artifacts().stream()
                         .map(ResolvedGraph.ResolvedArtifact::id)
                         .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void absoluteMavenSourcesResolveAndPropagateTheirRepositoryBase() {
+        java.util.concurrent.atomic.AtomicReference<String> seen = new java.util.concurrent.atomic.AtomicReference<>();
+        PomSource poms = (group, artifact, version, repositoryBase) -> {
+            seen.set(repositoryBase);
+            if (group.equals("com.example") && artifact.equals("child")
+                    && version.equals("1.0.0")) {
+                return pom("com.example", "child", "1.0.0", "");
+            }
+            if (!group.equals("com.example") || !artifact.equals("private-lib")
+                    || !version.equals("1.2.3")) {
+                return null;
+            }
+            return pom("com.example", "private-lib", "1.2.3", """
+                <dependencies>
+                  <dependency>
+                    <groupId>com.example</groupId>
+                    <artifactId>child</artifactId>
+                    <version>1.0.0</version>
+                  </dependency>
+                </dependencies>
+                """);
+        };
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:private-lib" = "maven:https://nexus.example/repo/@1.2.3"
+            """), poms, url -> null);
+
+        assertEquals("https://nexus.example/repo/", seen.get());
+        var lib = artifact(graph, "com.example:private-lib");
+        assertEquals("maven:https://nexus.example/repo/", lib.source());
+        assertTrue(lib.jarUrl().startsWith(
+                "https://nexus.example/repo/com/example/private-lib/1.2.3/"));
+    }
+
+    @Test
+    void aDescriptorFetchFailureKeepsItsHttpStatus() {
+        ResolveException error = assertThrows(ResolveException.class,
+                () -> Resolver.resolve(project("""
+                    [project]
+                    name = "demo"
+                    version = "0.1.0"
+
+                    [repos.private]
+                    type = "jeno"
+                    url = "https://private.example/"
+
+                    [deps]
+                    widget = "private:1.0.0"
+                    """), pomSource(), url -> {
+                        throw new StoreException("https://private.example/widget/1.0.0/"
+                                + "widget-1.0.0.jeno.toml answered 401", 401);
+                    }));
+
+        assertTrue(error.getMessage().contains("401"), error.getMessage());
+        assertFalse(error.getMessage().contains("mjm-era"), error.getMessage());
+        assertFalse(error.getMessage().contains("no descriptor at"), error.getMessage());
     }
 
     @Test

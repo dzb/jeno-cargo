@@ -151,7 +151,7 @@ public final class CacheCommand implements Command {
             return 0;
         }
         if (Ui.enabled()) {
-            System.out.println(Ui.heading("jeno local paths"));
+            System.out.println(Ui.heading("Jeno local paths"));
         }
         System.out.println(Ui.dim("store   ") + Paths.store());
         System.out.println(Ui.dim("sources ") + Paths.sources());
@@ -177,7 +177,7 @@ public final class CacheCommand implements Command {
             return 0;
         }
         if (Ui.enabled()) {
-            System.out.println(Ui.heading("jeno local sizes"));
+            System.out.println(Ui.heading("Jeno local sizes"));
         }
         System.out.println(Ui.dim("store   ") + human(store));
         System.out.println(Ui.dim("sources ") + human(sources));

@@ -80,14 +80,14 @@ final class Ui {
         return enabled() ? YELLOW + "! " + text + RESET : text;
     }
 
-    /** A next-action error; pipes keep the historical {@code jeno: } prefix. */
+    /** A next-action error; pipes keep the historical {@code Jeno: } prefix. */
     static String error(String text) {
-        return enabled() ? RED + "error: " + text + RESET : "jeno: " + text;
+        return enabled() ? RED + "error: " + text + RESET : "Jeno: " + text;
     }
 
     /** The prefix for an error whose body is built separately. */
     static String errPrefix() {
-        return enabled() ? RED + "error:" + RESET + " " : "jeno: ";
+        return enabled() ? RED + "error:" + RESET + " " : "Jeno: ";
     }
 
     /** A doctor-style positive check: {@code ✓ text} or {@code ok: text}. */

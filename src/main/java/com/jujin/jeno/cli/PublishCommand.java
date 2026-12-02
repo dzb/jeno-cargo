@@ -38,7 +38,7 @@ import java.util.List;
  *
  * <p>publish only writes the native jeno layout, so a bare https/local target
  * means that layout. Maven is an explicit exception ({@code maven:<declaration>})
- * and is refused: jeno writes no POM. Reading Maven repositories stays
+ * and is refused: Jeno writes no POM. Reading Maven repositories stays
  * supported; only publishing to one is not.
  *
  * <p>Authentication: {@code JENO_GITHUB_TOKEN} for gh: targets, and
@@ -64,24 +64,28 @@ public final class PublishCommand implements Command {
 
     @Override
     public String summary() {
-        return "write the release triple and upload it to gh:, a jeno URL/directory, "
-                + "or a declared jeno repository";
+        return "write the release triple and upload it to gh:, a Jeno URL/directory, "
+                + "or a declared Jeno repository";
     }
 
     @Override
     public String help() {
         return """
-               targets jeno can read back: gh:<owner>/<repo>, https://host/,
+               targets Jeno can read back: gh:<owner>/<repo>, https://host/,
                http://<private-ip>/, local:<dir>, or the name of a declared
                [repos.<name>] with type = "jeno"; no target only prepares
                target/dist/. --dry-run validates the plan without writing target/dist
                or uploading. plain http is for literal private addresses only
                (LAN); public hosts need https. a Maven-layout target (a declared
                Maven repository, or
-               maven:<declaration>) is refused: jeno writes no POM.
-               dependencies from another jeno repository are written into the
+               maven:<declaration>) is refused: Jeno writes no POM.
+               dependencies from another Jeno repository are written into the
                descriptor as absolute https://repo.example/@version facts;
-               same-repository dependencies remain bare sibling versions.
+               network Maven dependencies become absolute
+               maven:https://repo.example/@version facts; same-repository
+               native dependencies remain bare sibling versions.
+               a published name@version is immutable: exact retries are idempotent,
+               different bytes for an existing version are refused.
                """ + "\n" + RepositoryHelp.INSECURE_TOKEN;
     }
     @Override
@@ -246,7 +250,7 @@ public final class PublishCommand implements Command {
             }
             if (publishTarget.layout() == Repository.Layout.MAVEN) {
                 System.err.println(Ui.errPrefix() + "cannot publish to a Maven-layout target — "
-                        + "jeno writes no POM, so neither jeno nor Maven can read it back; "
+                        + "Jeno writes no POM, so neither Jeno nor Maven can read it back; "
                         + "use gh:<owner>/<repo>, https://host/, "
                         + "http://<private-ip>/ (or local:<dir>), or a declared "
                         + "type = \"jeno\" repository");
@@ -292,8 +296,8 @@ public final class PublishCommand implements Command {
                 // be replayable on a machine that does not have this checkout.
                 if (sourceRepository.transport() != Repository.Transport.NETWORK) {
                     System.err.println(Ui.errPrefix() + "'" + requirement.id()
-                            + "' is a local jeno source (" + source + ") — a descriptor "
-                            + "cannot carry a filesystem path; publish it to a network jeno "
+                            + "' is a local Jeno source (" + source + ") — a descriptor "
+                            + "cannot carry a filesystem path; publish it to a network Jeno "
                             + "repository or keep it in the same repository as the artifact");
                     return 1;
                 }
@@ -301,18 +305,36 @@ public final class PublishCommand implements Command {
                 // emit an absolute source when it is not a sibling of the target.
                 continue;
             }
-            if (requirement.repository() == null) {
-                continue;
+            if (requirement.repository() != null) {
+                Repository declared = project.repos().get(requirement.repository());
+                if (requirement.species() == Species.CENTRAL
+                        && declared != null
+                        && declared.layout() == Repository.Layout.MAVEN
+                        && declared.transport() == Repository.Transport.NETWORK) {
+                    // Serialize the repository's network base as an absolute
+                    // Maven source below; the local alias is a rule, not a fact.
+                    continue;
+                }
+                String where = declared == null
+                        ? "unknown" : ArtifactLocations.canonicalLocation(declared);
+                System.err.println(Ui.errPrefix() + "'" + requirement.id()
+                        + "' belongs to Maven repository '" + requirement.repository() + "' ("
+                        + where + ") — a descriptor can carry only a network Maven source; "
+                        + "move the dependency to a network repository, Central, or a "
+                        + "Jeno-native source");
+                return 1;
             }
-            // A named Maven repository cannot be serialized into a descriptor
-            // without exporting a repository alias. Keep the old safety refusal.
-            Repository declared = project.repos().get(requirement.repository());
-            String where = declared == null ? "unknown" : ArtifactLocations.canonicalLocation(declared);
-            System.err.println(Ui.errPrefix() + "'" + requirement.id()
-                    + "' belongs to Maven repository '" + requirement.repository() + "' ("
-                    + where + ") — a descriptor cannot carry that repository alias. Move the "
-                    + "dependency to Central or publish a jeno-native source");
-            return 1;
+            if (requirement.species() == Species.CENTRAL && requirement.repositoryUrl() != null) {
+                Repository source = Repository.parse(requirement.repositoryUrl());
+                if (source.layout() == Repository.Layout.MAVEN
+                        && source.transport() == Repository.Transport.NETWORK) {
+                    continue;
+                }
+                System.err.println(Ui.errPrefix() + "'" + requirement.id()
+                        + "' has a non-network Maven source (" + requirement.repositoryUrl()
+                        + ") — a descriptor can carry only a network Maven source");
+                return 1;
+            }
         }
 
         if (!Files.isDirectory(projectDir.resolve("target/dist"))
@@ -362,7 +384,7 @@ public final class PublishCommand implements Command {
         System.out.println("  " + dist.resolve(shaName));
 
         if (args.isEmpty()) {
-            System.out.println("upload the three files to a GitHub release or a jeno-native "
+            System.out.println("upload the three files to a GitHub release or a Jeno-native "
                     + "repository, then tell a teammate:");
             System.out.println("  jeno add \"" + name + "\" gh:<owner>/" + name + "@v" + version);
             System.out.println("  (or publish https://host/ — or"
@@ -396,6 +418,45 @@ public final class PublishCommand implements Command {
     // ------------------------------------------------------------------
 
     /**
+     * A published remote native coordinate is immutable. Exact byte-identical
+     * retries are harmless; a different jar/descriptor/sha256 for the same
+     * name@version must get a new version. Local targets are deliberate
+     * development staging repositories and remain replaceable.
+     */
+    private int refuseOverwrite(Repository repository, JenoProject project,
+                                Path dist, List<String> fileNames) {
+        String root = repository.networkBase();
+        String directory = project.name() + "/" + project.version() + "/";
+        for (String fileName : fileNames) {
+            String url = root + directory + fileName;
+            try {
+                byte[] existing = JenoUploads.getIfExists(url, repository.insecure());
+                if (existing != null) {
+                    byte[] replacement = Files.readAllBytes(dist.resolve(fileName));
+                    if (!java.util.Arrays.equals(existing, replacement)) {
+                        return overwriteError(project, fileName, url);
+                    }
+                }
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                System.err.println(Ui.errPrefix() + "cannot check existing " + url
+                        + " — " + e.getMessage());
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    private static int overwriteError(JenoProject project, String fileName, String where) {
+        System.err.println(Ui.errPrefix() + "refusing to overwrite " + project.name() + "@"
+                + project.version() + " " + fileName + " at " + where
+                + " — a published coordinate is immutable; bump the version");
+        return 1;
+    }
+
+    /**
      * Publishes the triple to an jeno-layout repository over HTTP:
      * {@code <base>/<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}}.
      * The same two-level layout {@code [repos]} reads for an {@code jeno:}
@@ -418,6 +479,11 @@ public final class PublishCommand implements Command {
      */
     private int uploadToJenoRepository(Repository repository, JenoProject project, Path dist,
                                       String jarName, String descriptorName, String shaName) {
+        int overwrite = refuseOverwrite(repository, project, dist,
+                List.of(jarName, descriptorName, shaName));
+        if (overwrite != 0) {
+            return overwrite;
+        }
         String target = repository.location();
         String root = repository.networkBase();
         String directory = project.name() + "/" + project.version() + "/";
@@ -434,14 +500,14 @@ public final class PublishCommand implements Command {
                 JenoUploads.put(url, contentType(file), bytes, repository.insecure());
             } catch (IOException | InterruptedException e) {
                 System.err.println(Ui.errPrefix() + "PUT " + url + " failed — " + e.getMessage());
-                System.err.println("  jeno uploads to the final artifact URL with HTTP PUT because "
-                        + "the jeno layout is deterministic and retries must be idempotent.");
+                System.err.println("  Jeno uploads to the final artifact URL with HTTP PUT because "
+                        + "the Jeno layout is deterministic and retries must be idempotent.");
                 System.err.println("  the host must accept HTTP PUT (WebDAV/object-store style); "
                         + "a POST-only upload form is not enough.");
                 return 1;
             }
             try {
-                byte[] readBack = JenoUploads.get(url);
+                byte[] readBack = JenoUploads.get(url, repository.insecure());
                 if (!java.util.Arrays.equals(bytes, readBack)) {
                     System.err.println(Ui.errPrefix() + "uploaded " + url
                             + " but read-back returned different bytes — the repository is not "
@@ -453,8 +519,8 @@ public final class PublishCommand implements Command {
             } catch (IOException | InterruptedException e) {
                 System.err.println(Ui.errPrefix() + "uploaded " + url
                         + " but could not read it back — " + e.getMessage());
-                System.err.println("  an jeno repository must be anonymously readable; fix the "
-                        + "read path and re-run publish");
+                System.err.println("  a Jeno repository must be readable; configure read "
+                        + "credentials or fix the read path, then re-run publish");
                 return 1;
             }
             System.out.println("  " + Ui.ok("PUT " + url + " (verified)"));
@@ -585,7 +651,7 @@ public final class PublishCommand implements Command {
                 repository = Repository.resolveJenoTarget(project, target);
                 if (repository.layout() == Repository.Layout.MAVEN) {
                     throw new IllegalStateException("cannot publish to a Maven-layout target — "
-                            + "jeno writes no POM; use gh:<owner>/<repo>, https://host/, "
+                            + "Jeno writes no POM; use gh:<owner>/<repo>, https://host/, "
                             + "or local:<dir>");
                 }
                 network = !repository.isLocal();
@@ -748,7 +814,7 @@ public final class PublishCommand implements Command {
         try {
             releaseId = GitHubReleases.create(origin, owner, repo, tag, token,
                     "{\"tag_name\":\"" + tag + "\",\"name\":\"" + tag
-                            + "\",\"body\":\"released with jeno publish\"}");
+                            + "\",\"body\":\"released with Jeno publish\"}");
         } catch (IOException | InterruptedException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -825,7 +891,7 @@ public final class PublishCommand implements Command {
     private static String requirementValue(JenoProject project, Requirement requirement,
                                            boolean sibling) {
         return switch (requirement.species()) {
-            case CENTRAL -> requirement.version();
+            case CENTRAL -> centralDescriptorValue(project, requirement);
             case GH -> requirement.origin() + "@" + requirement.tag();
             case URL -> requirement.url();
             case NAMED -> sibling
@@ -833,6 +899,22 @@ public final class PublishCommand implements Command {
                     : nativeDescriptorValue(namedSource(project, requirement),
                             requirement.version());
         };
+    }
+
+    private static String centralDescriptorValue(JenoProject project, Requirement requirement) {
+        if (requirement.repositoryUrl() != null) {
+            return requirement.repositoryUrl() + "@" + requirement.version();
+        }
+        if (requirement.repository() != null) {
+            Repository repository = project.repos().get(requirement.repository());
+            if (repository == null || repository.layout() != Repository.Layout.MAVEN
+                    || repository.transport() != Repository.Transport.NETWORK) {
+                throw new IllegalStateException("only network Maven repositories can be "
+                        + "serialized: " + requirement.repository());
+            }
+            return "maven:" + repository.networkBase() + "@" + requirement.version();
+        }
+        return requirement.version();
     }
 
     /** Resolve a native requirement's canonical source for descriptor generation. */
@@ -850,11 +932,7 @@ public final class PublishCommand implements Command {
                 + "' has no repository source");
     }
 
-    /**
-     * Descriptor value for an absolute native dependency. The repository alias
-     * (if any) is deliberately not serialized; the canonical URL is the fact.
-     */
-    /** The structured [repos] hint for a jeno-native repository. */
+    /** The structured [repos] hint for a Jeno-native repository. */
     private static void printConsumeHint(Repository repository, JenoProject project) {
         String location = repository.location();
         System.out.println("  [repos.mine]");
@@ -867,7 +945,7 @@ public final class PublishCommand implements Command {
         if (repository.layout() != Repository.Layout.JENO
                 || repository.transport() != Repository.Transport.NETWORK) {
             throw new IllegalStateException(
-                    "only network jeno sources can be serialized: " + source);
+                    "only network Jeno sources can be serialized: " + source);
         }
         return repository.networkBase() + "@" + version;
     }

@@ -1,12 +1,12 @@
-## jeno — a modern cargo for Java
+## Jeno — a modern cargo for Java
 
 [![Latest release](https://img.shields.io/github/v/release/dzb/jeno-cargo?label=release)](https://github.com/dzb/jeno-cargo/releases/latest) [![JDK](https://img.shields.io/badge/JDK-25%2B-orange)](https://jdk.java.net/25/) ![runtime deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
 A package manager and build tool for Java, built to replace Maven for the
 Freeway ecosystem — and then to outgrow that role.
 
-jeno is **self-hosting**: once a javac bootstrap compiles the current tree,
-jeno locks, builds, tests, packages and publishes that same tree. Every release
+Jeno is **self-hosting**: once a javac bootstrap compiles the current tree,
+Jeno locks, builds, tests, packages and publishes that same tree. Every release
 you download exercised the build tool from the code being released, not a
 previous binary that could hide a build-system change.
 
@@ -34,9 +34,9 @@ user PATH; `jeno upgrade` verifies sha256 before installing.
 ## Why not Maven
 
 Maven solved dependency management for a generation, and its model has three
-costs jeno refuses to inherit:
+costs Jeno refuses to inherit:
 
-| Maven | jeno |
+| Maven | Jeno |
 |---|---|
 | XML descriptors, mutable and inheritance-heavy | TOML, closed schema, no property interpolation |
 | Central is *the* registry | any URL that serves bytes is a registry |
@@ -44,7 +44,7 @@ costs jeno refuses to inherit:
 | version ranges and silent conflict resolution | exact versions; conflicts are errors with paths |
 | transitive dependencies quietly on the compile path | **strict visibility**: declared deps compile, plus only explicitly exported `[deps-api]` edges |
 
-The last one is the core.**jeno compiles against exactly what you declared.**
+The last one is the core.**Jeno compiles against exactly what you declared.**
 Anything transitive is runtime-only. If you import a class you did not
 declare, the build fails — by construction, not by convention. That one rule
 eliminates the entire class of `NoSuchMethodError` archaeology.
@@ -54,14 +54,14 @@ eliminates the entire class of `NoSuchMethodError` archaeology.
 ### 1. Semantic-aware MVS, not version ranges
 
 Every dependency is pinned to an exact version. When two paths demand the same
-artifact, jeno resolves per id:
+artifact, Jeno resolves per id:
 
 - **same major** → take the max (Maven's ordering)
 - **different majors** → **hard conflict**, with both introduction paths named
 - non-semver versions (calendar versions, `30.0-jre`) → plain max-wins
 
 The reasoning: silently taking the max across a major version boundary is
-exactly how a program compiles cleanly and dies at runtime. jeno refuses to be
+exactly how a program compiles cleanly and dies at runtime. Jeno refuses to be
 an accomplice. The exits are named: align the versions, or pin one in
 `[overrides]`.
 
@@ -116,7 +116,7 @@ the compile classpath; ordinary transitive implementation dependencies stay
 runtime-only. Maven POMs do not encode this distinction, so POM dependencies are
 never guessed as exported API.
 
-A native dependency from another jeno repository can be absolute, so a published
+A native dependency from another Jeno repository can be absolute, so a published
 descriptor does not need the publisher's local `[repos]` alias:
 
 ```toml
@@ -124,12 +124,25 @@ descriptor does not need the publisher's local `[repos]` alias:
 "freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 ```
 
-The final `@version` is a semver selector; the URL before it is the jeno
+The final `@version` is a semver selector; the URL before it is the Jeno
 repository base. The old bare version form remains a sibling of the descriptor's
 actual repository and is what makes a repository mirrorable. The `.jar` URL form
 is still a bare leaf, not this native-source form.
 
-In jeno's own manifest JUnit is a main dependency because `JenoTestFork` (part of
+A dependency hosted in a private Maven repository can use the same portable
+absolute-source idea without putting credentials or a repository alias in the
+descriptor:
+
+```toml
+[deps]
+"com.acme:private-lib" = "maven:https://nexus.example/repository/@1.2.3"
+```
+
+The key remains `group:artifact`; the URL is a network Maven base. `maven:local:`
+is intentionally rejected in a descriptor because a published dependency must be
+replayable on another machine.
+
+In Jeno's own manifest JUnit is a main dependency because `JenoTestFork` (part of
 the production CLI surface) compiles against the JUnit Platform API. Packaging
 metadata in `[toolchain]` marks those same artifacts as test machinery, so
 `jeno bundle --toolchain` ships them under `lib/toolchain/` instead of merging
@@ -156,7 +169,7 @@ jeno init --pom                # translate pom.xml; local/Central parents and BO
 
 The translation is a **reviewed migration, not an import**: properties are
 resolved into literal versions, `<scope>test</scope>` lands in `[deps-dev]`,
-`dependencyManagement` supplies missing versions, and anything jeno cannot
+`dependencyManagement` supplies missing versions, and anything Jeno cannot
 express — snapshots, classifiers, `system`/`import` scopes, unresolved
 properties — is **printed as a note instead of silently dropped**. The
 generated file is validated before it is written.
@@ -186,7 +199,7 @@ acme:widget@1.2.0
 fetch the tree: jeno info "acme:widget" --source
 ```
 
-`--source` unpacks the source tree at the **exact tag the lockfile pins**. jeno
+`--source` unpacks the source tree at the **exact tag the lockfile pins**. Jeno
 never publishes a `-sources.jar`: Go and Cargo never split source from
 artifact, and a sources jar is a patch for Java's binary-first distribution,
 not a capability. What matters is that source is *addressable* — and the
@@ -195,7 +208,19 @@ binary-first ecosystem, still fall back to the publisher's own sources jar.)
 
 ## Publishing: no registry
 
-There is no jeno registry, and no center it knows about. **A repository is a URL.**
+There is no Jeno registry, and no center it knows about. **A repository is a URL.**
+
+Native artifact names are globally unique within one resolved closure: two
+different sources cannot both provide `common`. The native layout intentionally
+has no group namespace; split or rename artifacts before depending on both.
+Native descriptors also carry hard dependencies only (no Maven-style exclusions,
+optional flags, or platform classifiers), so a conflicting native transitive
+must be changed at its source rather than excluded by the consumer.
+
+A published remote `name@version` is immutable: re-uploading byte-identical files
+is an idempotent no-op, but different bytes under the same version are refused.
+Bump the version instead of replacing a coordinate that existing locks pin. A
+`local:` target is a development vendor/staging directory and remains replaceable.
 
 Publishing is uploading three files where a URL can reach them:
 
@@ -206,34 +231,66 @@ mylib-1.2.0.sha256
 ```
 
 The layout is [SPEC.md](SPEC.md) §7; an explicitly Maven-layout target is
-refused because jeno writes no POM.
+refused because Jeno writes no POM.
 
 | Where | Consumed as | How it is published |
 |---|---|---|
 | GitHub Releases | `gh:owner/repo@v1.2.3` | `jeno publish gh:owner/repo` |
 | ~~Gitee Releases~~ | 已移除:附件匿名下载需令牌,违反零配置;用裸 URL 或自建主机 | — |
-| **your own host** — jeno layout (default) | `[repos.mine]` `url = "https://my.host/"` (or a literal private-network `http://192.168.x.x/`, with a warning) + `"lib" = "mine:1.2.3"` | `jeno publish mine` (or the full URL) — two levels, no `group` needed |
-| **your own host** — Maven layout (explicit) | `[repos.corp]` `type = "maven"`, `url = "https://nexus.corp/"` + `"com.corp:lib" = "corp:1.2.3"` | readable by jeno, but **not a publish target**: jeno writes no POM. Publish the layout with your own tooling, or use the jeno layout |
+| **your own host** — Jeno layout (default) | `[repos.mine]` `url = "https://my.host/"` (or a literal private-network `http://192.168.x.x/`, with a warning) + `"lib" = "mine:1.2.3"` | `jeno publish mine` (or the full URL) — two levels, no `group` needed |
+| **your own host** — Maven layout (explicit) | `[repos.corp]` `type = "maven"`, `url = "https://nexus.corp/"` + `"com.corp:lib" = "corp:1.2.3"` | readable by Jeno, but **not a publish target**: Jeno writes no POM. Publish the layout with your own tooling, or use the Jeno layout |
 | a local directory | `[repos.vend]` `url = "vendor"` | `jeno publish local:vendor` (writes the triple in place) |
 | any static server | a bare `https://…/x.jar` leaf | upload the jar your way (a leaf carries no descriptor, so it is not a `publish` target) |
 
-The jeno-native layout is the default and the shortest one: `jeno publish mine`,
+The Jeno-native layout is the default and the shortest one: `jeno publish mine`,
 where `[repos.mine]` declares its URL (and may omit `type`), writes
 `<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}` and needs no `[project].group`
-on either side. An explicitly Maven-layout target is **refused**: jeno generates no POM, so
-neither jeno nor Maven could read the triple back. Maven repositories remain
+on either side. An explicitly Maven-layout target is **refused**: Jeno generates no POM, so
+neither Jeno nor Maven could read the triple back. Maven repositories remain
 readable (`[repos.<name>] type = "maven"`); publishing into one needs a POM generator,
-which jeno does not have. A dependency names its repository in the value
+which Jeno does not have. A dependency names its repository in the value
 (`corp:1.2.3`); repository-group tables such as `[deps.corp]` are no longer
 accepted.
 
 When upgrading an existing manifest, add `type = "maven"` to structured
 `[repos.<name>]` entries that are Maven. Omitting `type` now means the native
-jeno layout. Old string repository declarations were removed; only structured
+Jeno layout. Old string repository declarations were removed; only structured
 `[repos.<name>]` tables are accepted.
 `gh` is a reserved name — the `gh:` prefix wins, so a repository cannot take it.
-`JENO_PUBLISH_TOKEN` adds a bearer token when the jeno-layout host wants one.
-A bare network/local publish target is interpreted as the default jeno layout;
+`JENO_PUBLISH_TOKEN` adds a bearer token when the Jeno-layout host wants one.
+Read credentials are separate and never belong in a manifest or lock. Configure
+them per host in `${XDG_CONFIG_HOME:-~/.config}/jeno/credentials.toml`:
+
+```toml
+[hosts."nexus.example"]
+token-env = "NEXUS_TOKEN"
+
+[hosts."github.com"]
+token-env = "JENO_GITHUB_TOKEN"
+```
+
+`token-env` keeps the secret in the environment; a literal `token` is accepted
+for local tooling. The same table authenticates descriptor, jar, POM, index and
+version-metadata reads, including private GitHub Release assets. The file is
+machine configuration, not a reproducible artifact fact, so it is not copied to
+descriptors or `jeno.lock`.
+
+A source mirror can be configured without editing descriptors:
+
+```toml
+# ${XDG_CONFIG_HOME:-~/.config}/jeno/mirrors.toml
+[mirrors]
+"https://origin.example/" = "https://mirror.example/"
+"https://federated.example/freeway/" = ["https://mirror-a.example/freeway/", "https://mirror-b.example/freeway/"]
+```
+
+The logical URL still enters `jeno.lock`; only the download endpoints are
+rewritten. A string value is one mirror, an array is an ordered fallback list.
+The longest matching prefix wins. This applies to descriptors, jars, POMs,
+indexes, version metadata and GitHub Release assets, and is never written into
+a published descriptor or lock.
+
+A bare network/local publish target is interpreted as the default Jeno layout;
 Maven must be declared explicitly with `type = "maven"` (or `maven:<declaration>`
 for a write target, which publish then refuses because it writes no POM).
 For a private-network cleartext repository, bind the exception to that repository:
@@ -263,8 +320,8 @@ internally consistent (a package-only jar is skipped as not prepared; a partial
 triple or a bundle directory without `SHA256SUMS` still fails). It never
 resolves, downloads or modifies project files.
 
-Publishing accepts only targets jeno can read back — a GitHub release, an jeno
-layout over HTTPS, or an jeno layout on disk. GitHub gets native upload because
+Publishing accepts only targets Jeno can read back — a GitHub release, a Jeno
+layout over HTTPS, or a Jeno layout on disk. GitHub gets native upload because
 its release API is stable and public; everything else is the three files over a
 plain PUT followed by a GET read-back of every file.
 
@@ -284,8 +341,9 @@ leaf.
 
 Because a repository is just a URL, moving a library — from GitHub to your own
 server, from a company registry to a mirror — changes one `[repos.<name>]`
-entry. No
-account migration, no re-publishing under a new namespace.
+entry. If a published descriptor contains an absolute cross-repository source,
+add a machine-level `mirrors.toml` mapping for that source as described above;
+no account migration and no re-publishing under a new namespace are required.
 
 Determinism does not depend on the host. `jeno.lock` pins **two** digests per
 artifact — the bytes and the metadata. A release asset can be deleted,
@@ -295,8 +353,8 @@ correct, and a mismatch is a hard failure.
 Lock format v3 makes the native layout the default in the `source` field:
 
 ```toml
-source = "https://dzb.github.io/freeway/"       # jeno layout
-source = "local:../vendor"                      # jeno layout, local transport
+source = "https://dzb.github.io/freeway/"       # Jeno layout
+source = "local:../vendor"                      # Jeno layout, local transport
 source = "maven:https://nexus.corp/repository/" # Maven layout
 source = "maven:local:../maven-vendor"          # Maven layout, local transport
 ```
@@ -308,7 +366,7 @@ spelling.
 
 ## Self-hosting
 
-jeno builds jeno, and freeway (the framework jeno is built on) is built by jeno too.
+Jeno builds itself, and freeway (the framework Jeno is built on) is built by Jeno too.
 
 ```
         ┌──────────────────────────────────────────────┐
@@ -316,7 +374,7 @@ jeno builds jeno, and freeway (the framework jeno is built on) is built by jeno 
         └──────────────────────────────────────────────┘
 ```
 
-The lifecycle is explicit steps, and that is deliberate: **jeno has no release
+The lifecycle is explicit steps, and that is deliberate: **Jeno has no release
 lifecycle command.** `jeno release` exists, but it only uploads an installer that
 `jeno bundle` already produced — it never builds, tests or bundles implicitly.
 Deciding when to run those steps, what to name the release, and where to upload
@@ -324,7 +382,7 @@ it remains a project's CI job.
 
 ```bash
 jeno lock && jeno build && jeno test   # verify the code under test
-jeno bundle --toolchain              # assemble jeno's installable distribution
+jeno bundle --toolchain              # assemble Jeno's installable distribution
 gh release create vX.Y.Z ...        # the CI decides to publish
 ```
 
@@ -359,7 +417,7 @@ jeno-<version>/
 └── SHA256SUMS
 ```
 
-One jar. freeway is jeno's skeleton, not a dependency a user could swap — so it
+One jar. freeway is Jeno's skeleton, not a dependency a user could swap — so it
 is merged in, not shipped beside. The test toolchain is separate because a
 production run never loads a single byte of it.
 
@@ -373,7 +431,7 @@ in `[toolchain].jars` ship only with `bundle --toolchain`, under
 `lib/toolchain/`. `jeno upgrade` (alias `jeno update`) upgrades in place and
 takes effect on the next invocation.
 
-jeno's own release tarball is signed: each release carries
+Jeno's own release tarball is signed: each release carries
 `jeno-{version}.tar.gz.minisig`, `install.sh.minisig`, `install.ps1.minisig`
 and `minisign.pub`. Verify manually before
 installing:
@@ -415,9 +473,9 @@ jeno release http://192.168.1.39:8080/upload/  # literal private IP only
 curl -fsSL https://host/app/install.sh | bash
 ```
 
-### Named jeno repository discovery
+### Named Jeno repository discovery
 
-A named jeno-native repository may publish a per-artifact version index:
+A named Jeno-native repository may publish a per-artifact version index:
 
 ```text
 <base>/<name>/index.jeno.toml
@@ -447,7 +505,7 @@ jeno add widget --repo mine
 jeno outdated
 ```
 
-`outdated` reads `<base>/<name>/index.jeno.toml` for named jeno artifacts. If
+`outdated` reads `<base>/<name>/index.jeno.toml` for named Jeno artifacts. If
 the index is missing, the row is reported as `not checked`; build and lock never
 fail because an index is absent. Global cross-repository search remains a
 separate catalog feature and is intentionally not implied by this index.
@@ -477,7 +535,7 @@ check the key fingerprint from this README or the release tag out of band — a
 signature proves the artifact came from that key, not that the host is honest.
 
 Unknown arguments are usage errors (exit 2), never silently ignored. `--` ends
-jeno's own options: after it, arguments belong to the command — for `run`, to the
+Jeno's own options: after it, arguments belong to the command — for `run`, to the
 program (`jeno run app.Main -- --offline` passes `--offline` through).
 
 `--locked` is a run-level release switch: it disables workspace
@@ -635,7 +693,7 @@ Mutation commands report the actual project change:
 
 `init --json` reports `mode=project|pom|workspace`, the written file, whether it
 overwrote an existing file, project identity or workspace module list.
-`add --json <name> --repo <repo>` is discover mode for a named jeno repository:
+`add --json <name> --repo <repo>` is discover mode for a named Jeno repository:
 it returns `{mode:"discover",repository,name,versions[],lockUpdated:false}` and
 never edits the manifest. Without `--repo`, a no-value `add --json` still returns
 `JSON_DISCOVERY_UNSUPPORTED`; pass an explicit version for the mutation contract.
@@ -686,7 +744,7 @@ installer, generated files, signing mode, and would-upload URLs. Neither writes
 request.
 
 `--offline` is target-aware for the publish path: no target and
-`local:` targets are allowed; `gh:` and remote jeno targets return structured
+`local:` targets are allowed; `gh:` and remote Jeno targets return structured
 `OFFLINE_FORBIDDEN` before upload. Remote release targets follow the same rule.
 
 The current JSON commands are `tree`, `outdated`, `audit`, `doctor`, `verify`,
@@ -720,7 +778,7 @@ one edit; an existing `dist/` is no longer read and `publish` tells you so.
 
 ### Migrating from old project names
 
-Current jeno only reads `jeno.toml`, `jeno.lock`, and `jeno.ws.toml`. It does **not**
+Current Jeno only reads `jeno.toml`, `jeno.lock`, and `jeno.ws.toml`. It does **not**
 fall back to files from the previous name. Diagnose a checkout with:
 
 ```bash
@@ -757,14 +815,14 @@ The file format is [SPEC.md](SPEC.md) §5; the design record, including why
 |---|---|
 | [SPEC.md](SPEC.md) | the contract: file formats, CLI, artifact layout; wins on conflict |
 | [DESIGN.md](DESIGN.md) | the reasons: decisions, alternatives, architecture, budget |
-| [RELEASE.md](RELEASE.md) | how jeno itself is released (pipeline details) |
+| [RELEASE.md](RELEASE.md) | how Jeno itself is released (pipeline details) |
 | [REMINDS.md](REMINDS.md) | deliberate tradeoffs, with cost and re-decision trigger |
 | [docs/comparison.md](docs/comparison.md) | historical survey of other package managers |
 | [docs/history-0.2.md](docs/history-0.2.md) | release-by-release history |
 
 ## Design notes
 
-jeno is built on four rules, visible throughout
+Jeno is built on four rules, visible throughout
 [DESIGN.md](DESIGN.md):
 
 - **Zero runtime dependencies** beyond the Freeway framework it is built on —
@@ -786,12 +844,12 @@ make someone re-decide.
 
 ## Status
 
-**Self-hosting end to end.** jeno builds, tests, packages, publishes and
+**Self-hosting end to end.** Jeno builds, tests, packages, publishes and
 upgrades itself, and builds every freeway module in CI. The test suite is green
 on every push that touches code — the badge above tracks the release. JUnit XML
 reports and local multi-module workspaces are implemented; the remaining known
 gaps are tracked in [REMINDS.md](REMINDS.md) and the release notes. A
-repository-local `index.jeno.toml` now covers named jeno version discovery;
+repository-local `index.jeno.toml` now covers named Jeno version discovery;
 a global cross-repository catalog remains deliberately deferred until there is
 an ecosystem worth indexing.
 

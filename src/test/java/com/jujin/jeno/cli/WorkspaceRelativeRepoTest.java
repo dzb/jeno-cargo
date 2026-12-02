@@ -103,10 +103,10 @@ class WorkspaceRelativeRepoTest {
         LockedArtifact lib = locked.stream()
                 .filter(artifact -> artifact.id().equals("org.example:lib"))
                 .findFirst().orElseThrow();
-        assertEquals("local:../vendor", lib.source(),
-                "the declaration is kept as the module wrote it");
-        assertTrue(lib.url().contains("/libs/vendor/org/example/lib/1.0.0/lib-1.0.0.jar"),
-                "the URL points at libs/b/../vendor, not at the workspace root: " + lib.url());
+        assertEquals("maven:local:../vendor", lib.source(),
+                "the internal source keeps the explicit Maven layout");
+        assertTrue(lib.url().equals("file:../vendor/org/example/lib/1.0.0/lib-1.0.0.jar"),
+                "the URL points at libs/b/../vendor, relative to the module root: " + lib.url());
         assertTrue(Files.exists(b.resolve("jeno.lock")), "b's own lock was written");
         assertTrue(Files.exists(a.resolve("jeno.lock")), "and a's was too");
     }

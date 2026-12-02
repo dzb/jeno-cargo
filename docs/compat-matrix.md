@@ -1,6 +1,6 @@
 # Maven Central 兼容矩阵（真机证据）
 
-**基线**：jeno `0.3.2` · JDK 25 · Maven Central · `[limits] max-depth = 20` · 2026-11-24
+**基线**：Jeno `0.3.2` · JDK 25 · Maven Central · `[limits] max-depth = 20` · 2026-11-24
 **方法**：每个库一个独立临时项目，先 `jeno lock`，再用一个只引用该库公开类型的
 `compat.Main` 跑 `jeno build`。本次使用 `v0.3.2` tag 的临时 worktree，从 tag 源码 bootstrap 出二进制，
 并使用全新的 XDG cache/state；不是 CI 门禁，这是某个时点的真机快照。

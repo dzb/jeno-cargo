@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A Maven-layout target is refused: jeno writes no POM, so neither jeno nor
+ * A Maven-layout target is refused: Jeno writes no POM, so neither Jeno nor
  * Maven could read the triple back. Nothing is uploaded, nothing is rewritten.
  */
 class PublishToHostTest {
@@ -137,7 +137,48 @@ class PublishToHostTest {
 
             assertEquals(1, result.exit(), "an unreadable repository is not a publish");
             assertTrue(result.err().contains("could not read it back"), result.err());
-            assertTrue(result.err().contains("anonymously readable"), result.err());
+            assertTrue(result.err().contains("must be readable"), result.err());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void aRemoteJenoVersionCannotBeRepublishedWithDifferentBytes() throws Exception {
+        Map<String, byte[]> repository = new ConcurrentHashMap<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            if ("PUT".equals(exchange.getRequestMethod())) {
+                repository.put(path, exchange.getRequestBody().readAllBytes());
+                exchange.sendResponseHeaders(201, -1);
+            } else if (repository.containsKey(path)) {
+                byte[] body = repository.get(path);
+                exchange.sendResponseHeaders(200, body.length);
+                try (var out = exchange.getResponseBody()) {
+                    out.write(body);
+                }
+            } else {
+                exchange.sendResponseHeaders(404, -1);
+            }
+            exchange.close();
+        });
+        server.start();
+        String base = "http://localhost:" + server.getAddress().getPort() + "/repo/";
+
+        try {
+            project();
+            ArtifactStore store = new ArtifactStore(dir.resolve("store"));
+            assertEquals(0, new BuildCommand(store, dir).execute(List.of()));
+            assertEquals(0, new PackageCommand(store, dir).execute(List.of()));
+            assertEquals(0, publish(base).exit());
+
+            Path jar = dir.resolve("target/dist/widget-1.2.0.jar");
+            Files.writeString(jar, "changed bytes after the first publish");
+            Result second = publish(base);
+
+            assertEquals(1, second.exit(), second.out() + second.err());
+            assertTrue(second.err().contains("published coordinate is immutable"), second.err());
         } finally {
             server.stop(0);
         }

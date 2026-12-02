@@ -22,9 +22,9 @@ package com.jujin.jeno.project;
  * jar and its {@code -sources}/{@code -native} sibling never collide), the
  * declared key for named jeno, GitHub native, and URL requirements.
  *
- * @param repositoryUrl canonical jeno repository declaration for a
- *                      descriptor-absolute native requirement; null when only a
- *                      manifest alias is present
+ * @param repositoryUrl canonical internal source for a descriptor-absolute
+ *                      native requirement or an absolute Maven requirement;
+ *                      null when only a manifest alias is present
  * @param classifier null for a plain jar; e.g. {@code linux-x86_64},
  *                   {@code sources}. It is part of the artifact's identity and
  *                   of its download URL ({@code artifact-version-classifier.jar})
@@ -72,9 +72,13 @@ public record Requirement(
      */
     public String identity() {
         return switch (species) {
-            case CENTRAL -> repository == null
-                    ? "central:" + id
-                    : "repo:" + repository + "/" + id;
+            case CENTRAL -> repositoryUrl != null
+                    ? (repositoryUrl.startsWith("maven:")
+                        ? repositoryUrl : "maven:" + repositoryUrl)
+                        + (repositoryUrl.endsWith("/") ? "" : "/") + id
+                    : repository == null
+                        ? "central:" + id
+                        : "repo:" + repository + "/" + id;
             case GH -> "gh:" + owner + "/" + repo;
             case NAMED -> {
                 String source = repositoryUrl != null ? repositoryUrl : repository;

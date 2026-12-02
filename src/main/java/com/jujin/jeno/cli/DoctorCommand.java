@@ -39,7 +39,7 @@ public final class DoctorCommand implements Command {
 
     @Override
     public String summary() {
-        return "check manifest/lock names, workspace modules, and local jeno paths";
+        return "check manifest/lock names, workspace modules, and local Jeno paths";
     }
 
     @Override

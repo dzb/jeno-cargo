@@ -135,7 +135,7 @@ public final class JenoTestFork {
             try {
                 TestReports.write(resultsDir, cases);
             } catch (IOException e) {
-                System.err.println("jeno: cannot write test reports to " + resultsDir
+                System.err.println("Jeno: cannot write test reports to " + resultsDir
                         + " — " + e.getMessage());
             }
         }

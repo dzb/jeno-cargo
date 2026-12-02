@@ -89,7 +89,7 @@ class PublishLocalSiblingTest {
         Result result = publish(project, "local:" + other);
 
         assertEquals(1, result.exit());
-        assertTrue(result.err().contains("local jeno source"), result.err());
+        assertTrue(result.err().contains("local Jeno source"), result.err());
         assertTrue(result.err().contains("cannot carry a filesystem path"), result.err());
         assertFalse(Files.exists(other.resolve("widget")), "nothing was written");
     }

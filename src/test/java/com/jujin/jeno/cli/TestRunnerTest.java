@@ -207,7 +207,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
         String message = errors.toString(StandardCharsets.UTF_8);
         assertEquals(1, exit);
-        assertTrue(message.contains("jeno: target/classes is missing — run jeno build first"),
+        assertTrue(message.contains("Jeno: target/classes is missing — run jeno build first"),
                 "the next action, like package/bundle/publish/run give: " + message);
         assertFalse(message.contains("符号") || message.contains("symbol"),
                 "no javac symbol error instead of the instruction: " + message);

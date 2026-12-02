@@ -4,7 +4,7 @@
 每条给三样:事故是什么、当时错在哪、以后怎么判。
 
 这些教训来自 0.1.x → 0.2.13 这一段(见 `docs/history-0.2.md`),但适用面比那一段宽。
-以下事故发生在 mjm 时代，工具现名 jeno；文中旧路径/旧命令按当时名称记录。
+以下事故发生在 mjm 时代，工具现名 Jeno；文中旧路径/旧命令按当时名称记录。
 
 ---
 
@@ -25,7 +25,7 @@ HTTP/2 在 GitHub 附件重定向上 EOF(loopback 服务器只讲 HTTP/1.1,协�
 
 ## 2. 错误信息指的方向,比它的措辞重要
 
-**事故**:对空仓库发布,gitee 返回 422 + `Repository is empty.`,jeno 报的是
+**事故**:对空仓库发布,gitee 返回 422 + `Repository is empty.`,Jeno 报的是
 `release v0.1.0 already exists … but could not be looked up`。这句话让我去查
 "release 是不是真的存在",而真实原因是仓库一个 commit 都没有。
 
@@ -80,7 +80,7 @@ HTTP/2 在 GitHub 附件重定向上 EOF(loopback 服务器只讲 HTTP/1.1,协�
 
 ## 7. 改名要一次改干净,并留一条 grep 门
 
-**事故**:`mj` → `jeno` 改名漏了约 20 处**用户可见**文案,包括 `mj add …` 这种让人照抄
+**事故**:`mj` → `Jeno` 改名漏了约 20 处**用户可见**文案,包括 `mj add …` 这种让人照抄
 就 command not found 的指令,以及 `delete ~/.mj/store` 这种删错目录的恢复指引。
 后来 `jeno.work.toml` → `jeno.ws.toml` 也走了一遍同样的流程。
 
@@ -99,7 +99,7 @@ HTTP/2 在 GitHub 附件重定向上 EOF(loopback 服务器只讲 HTTP/1.1,协�
 
 ## 9. 审计报告也会错,先看它引用的那句话在文档里的位置
 
-**事故**:我按审计意见准备给 plain jar 补 `jeno-Dependencies`、给 `publish` 加本地字节提示。
+**事故**:我按审计意见准备给 plain jar 补 `Jeno-Dependencies`、给 `publish` 加本地字节提示。
 复核后发现:DESIGN 那句在 **uber-jar 段落**里(普通 package 从未被声称会写),
 而 `publish` 上传的普通 jar 本来就不含依赖字节——两处都是审计误读段落归属,不是实现漏了。
 

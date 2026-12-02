@@ -260,7 +260,7 @@ public final class PackageCommand implements Command {
                 if (mainClass != null) {
                     attrs.put(java.util.jar.Attributes.Name.MAIN_CLASS, mainClass);
                 }
-                attrs.put(new java.util.jar.Attributes.Name("Built-By"), "jeno");
+                attrs.put(new java.util.jar.Attributes.Name("Built-By"), "Jeno");
                 attrs.put(new java.util.jar.Attributes.Name("Implementation-Title"), name);
                 attrs.put(new java.util.jar.Attributes.Name("Implementation-Version"), version);
                 out.putNextEntry(ZipEntries.entry("META-INF/MANIFEST.MF"));
