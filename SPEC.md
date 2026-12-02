@@ -820,7 +820,8 @@ HTTP 上传为 PUT,并以 GET 回读三件套做逐字节校验;目标主机必�
 PUT 端点,读路径使用 host 级读凭证(§6.6)。非 loopback 的明文 HTTP 会提示流量与
 token 未加密。远端 Native 发布坐标 `name@version` 不可变:完全相同字节的重试是幂等的,
 不同字节的同一版本必须拒绝,要求 bump version;不能静默替换既有 lock 所钉定的内容。
-`local:` 目标是开发态 vendor/staging 目录,允许覆盖。
+`local:` 目标是开发态 vendor/staging 目录,允许覆盖。`--dry-run` 不访问目标仓库,只做
+本地/语义 plan 校验;远端 immutable 检查由真实 publish 执行。
 
 ### 7.1.1 `index.jeno.toml`（named Jeno repository 的版本发现）
 

@@ -434,35 +434,44 @@ public final class PublishCommand implements Command {
      */
     private int refuseOverwrite(Repository repository, JenoProject project,
                                 Path dist, List<String> fileNames) {
+        java.util.Map<String, byte[]> replacements = new java.util.LinkedHashMap<>();
+        try {
+            for (String fileName : fileNames) {
+                replacements.put(fileName, Files.readAllBytes(dist.resolve(fileName)));
+            }
+        } catch (IOException e) {
+            System.err.println(Ui.errPrefix() + "cannot read publish payload — " + e.getMessage());
+            return 1;
+        }
+        String problem = overwriteProblem(repository, project, replacements);
+        if (problem != null) {
+            System.err.println(Ui.errPrefix() + problem);
+            return 1;
+        }
+        return 0;
+    }
+
+    private static String overwriteProblem(Repository repository, JenoProject project,
+                                             java.util.Map<String, byte[]> replacements) {
         String root = repository.networkBase();
         String directory = project.name() + "/" + project.version() + "/";
-        for (String fileName : fileNames) {
-            String url = root + directory + fileName;
+        for (java.util.Map.Entry<String, byte[]> entry : replacements.entrySet()) {
+            String url = root + directory + entry.getKey();
             try {
                 byte[] existing = JenoUploads.getIfExists(url, repository.insecure());
-                if (existing != null) {
-                    byte[] replacement = Files.readAllBytes(dist.resolve(fileName));
-                    if (!java.util.Arrays.equals(existing, replacement)) {
-                        return overwriteError(project, fileName, url);
-                    }
+                if (existing != null && !java.util.Arrays.equals(existing, entry.getValue())) {
+                    return "refusing to overwrite " + project.name() + "@" + project.version()
+                            + " " + entry.getKey() + " at " + url
+                            + " — a published coordinate is immutable; bump the version";
                 }
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
-                System.err.println(Ui.errPrefix() + "cannot check existing " + url
-                        + " — " + e.getMessage());
-                return 1;
+                return "cannot check existing " + url + " — " + e.getMessage();
             }
         }
-        return 0;
-    }
-
-    private static int overwriteError(JenoProject project, String fileName, String where) {
-        System.err.println(Ui.errPrefix() + "refusing to overwrite " + project.name() + "@"
-                + project.version() + " " + fileName + " at " + where
-                + " — a published coordinate is immutable; bump the version");
-        return 1;
+        return null;
     }
 
     /**
@@ -681,7 +690,6 @@ public final class PublishCommand implements Command {
         if (!Files.isRegularFile(jar)) {
             throw new IllegalStateException(jar + " is missing — run jeno package first");
         }
-
         List<PlannedArtifact> artifacts = new ArrayList<>();
         artifacts.add(plannedArtifact("jar", jar, target, project, repository, false, false));
         Path descriptor = dist.resolve(descriptorName);

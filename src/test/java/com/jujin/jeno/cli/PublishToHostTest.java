@@ -199,7 +199,7 @@ class PublishToHostTest {
 
     // ------------------------------------------------------------------
 
-    private Result publish(String target) {
+    private Result publish(String... args) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -208,7 +208,7 @@ class PublishToHostTest {
         try {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-            exit = new PublishCommand(dir).execute(List.of(target));
+            exit = new PublishCommand(dir).execute(List.of(args));
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

@@ -221,6 +221,8 @@ A published remote `name@version` is immutable: re-uploading byte-identical file
 is an idempotent no-op, but different bytes under the same version are refused.
 Bump the version instead of replacing a coordinate that existing locks pin. A
 `local:` target is a development vendor/staging directory and remains replaceable.
+`--dry-run` is side-effect-free and does not contact the target; remote
+immutability is enforced by the real publish.
 
 Publishing is uploading three files where a URL can reach them:
 
