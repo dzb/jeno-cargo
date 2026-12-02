@@ -86,6 +86,11 @@ class PublishLocalSiblingTest {
         publishArtifact(other, "gadget", "0.9.0");
         Path project = producer();
 
+        Result dryRun = publish(project, "--dry-run", "local:" + other);
+        assertEquals(1, dryRun.exit(), dryRun.out() + dryRun.err());
+        assertTrue(dryRun.err().contains("local Jeno source"), dryRun.err());
+        assertFalse(Files.exists(other.resolve("widget")), "dry-run wrote nothing");
+
         Result result = publish(project, "local:" + other);
 
         assertEquals(1, result.exit());
@@ -151,7 +156,7 @@ class PublishLocalSiblingTest {
                 ArtifactStore.sha256(jar) + "\n");
     }
 
-    private static Result publish(Path project, String target) {
+    private static Result publish(Path project, String... args) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -160,7 +165,7 @@ class PublishLocalSiblingTest {
         try {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-            exit = new PublishCommand(project).execute(List.of(target));
+            exit = new PublishCommand(project).execute(List.of(args));
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

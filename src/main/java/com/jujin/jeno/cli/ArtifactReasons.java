@@ -24,6 +24,9 @@ final class ArtifactReasons {
         if (source.startsWith("gh:")) {
             return "native-release";
         }
+        if (source.equals("central")) {
+            return "central";
+        }
         if (source.equals("url")) {
             return "bare-url";
         }

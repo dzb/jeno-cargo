@@ -275,67 +275,12 @@ public final class PublishCommand implements Command {
         // descriptor.
         String publishBase = publishTarget != null && publishTarget.isJenoLayout()
                 ? ArtifactLocations.canonicalLocation(publishTarget) : null;
-        java.util.Set<String> siblings = new java.util.HashSet<>();
-        for (Requirement requirement : project.requirements()) {
-            if (requirement.species() == Species.NAMED) {
-                String source = namedSource(project, requirement);
-                Repository sourceRepository;
-                try {
-                    sourceRepository = Repository.parse(source);
-                } catch (IllegalArgumentException e) {
-                    System.err.println(Ui.errPrefix() + "cannot resolve source of '"
-                            + requirement.id() + "' (" + source + ") — " + e.getMessage());
-                    return 1;
-                }
-                if (publishBase != null
-                        && publishBase.equals(ArtifactLocations.canonicalLocation(sourceRepository))) {
-                    siblings.add(requirement.id());
-                    continue;
-                }
-                // A local source cannot travel in a descriptor: a descriptor must
-                // be replayable on a machine that does not have this checkout.
-                if (sourceRepository.transport() != Repository.Transport.NETWORK) {
-                    System.err.println(Ui.errPrefix() + "'" + requirement.id()
-                            + "' is a local Jeno source (" + source + ") — a descriptor "
-                            + "cannot carry a filesystem path; publish it to a network Jeno "
-                            + "repository or keep it in the same repository as the artifact");
-                    return 1;
-                }
-                // Network native sources are portable facts. descriptor() will
-                // emit an absolute source when it is not a sibling of the target.
-                continue;
-            }
-            if (requirement.repository() != null) {
-                Repository declared = project.repos().get(requirement.repository());
-                if (requirement.species() == Species.CENTRAL
-                        && declared != null
-                        && declared.layout() == Repository.Layout.MAVEN
-                        && declared.transport() == Repository.Transport.NETWORK) {
-                    // Serialize the repository's network base as an absolute
-                    // Maven source below; the local alias is a rule, not a fact.
-                    continue;
-                }
-                String where = declared == null
-                        ? "unknown" : ArtifactLocations.canonicalLocation(declared);
-                System.err.println(Ui.errPrefix() + "'" + requirement.id()
-                        + "' belongs to Maven repository '" + requirement.repository() + "' ("
-                        + where + ") — a descriptor can carry only a network Maven source; "
-                        + "move the dependency to a network repository, Central, or a "
-                        + "Jeno-native source");
-                return 1;
-            }
-            if (requirement.species() == Species.CENTRAL && requirement.repositoryUrl() != null) {
-                Repository source = Repository.parse(requirement.repositoryUrl());
-                if (source.layout() == Repository.Layout.MAVEN
-                        && source.transport() == Repository.Transport.NETWORK) {
-                    continue;
-                }
-                System.err.println(Ui.errPrefix() + "'" + requirement.id()
-                        + "' has a non-network Maven source (" + requirement.repositoryUrl()
-                        + ") — a descriptor can carry only a network Maven source");
-                return 1;
-            }
+        DependencyPlan dependencyPlan = dependencyPlan(project, publishBase);
+        if (dependencyPlan.error() != null) {
+            System.err.println(Ui.errPrefix() + dependencyPlan.error());
+            return 1;
         }
+        java.util.Set<String> siblings = dependencyPlan.siblings();
 
         if (!Files.isDirectory(projectDir.resolve("target/dist"))
                 && DistOutput.legacyPresent(projectDir)) {
@@ -416,6 +361,70 @@ public final class PublishCommand implements Command {
     // ------------------------------------------------------------------
     // jeno-layout uploads — HTTP PUT or a local directory
     // ------------------------------------------------------------------
+
+    /**
+     * Descriptor-transportable dependency check shared by real publish and its
+     * dry-run/JSON planning path. Keep those paths from disagreeing about
+     * whether a manifest can become a published fact.
+     */
+    private record DependencyPlan(String error, java.util.Set<String> siblings) {}
+
+    private static DependencyPlan dependencyPlan(JenoProject project, String publishBase) {
+        java.util.Set<String> siblings = new java.util.HashSet<>();
+        for (Requirement requirement : project.requirements()) {
+            if (requirement.species() == Species.NAMED) {
+                String source = namedSource(project, requirement);
+                Repository sourceRepository;
+                try {
+                    sourceRepository = Repository.parse(source);
+                } catch (IllegalArgumentException e) {
+                    return new DependencyPlan("cannot resolve source of '" + requirement.id()
+                            + "' (" + source + ") — " + e.getMessage(), java.util.Set.of());
+                }
+                if (publishBase != null
+                        && publishBase.equals(ArtifactLocations.canonicalLocation(sourceRepository))) {
+                    siblings.add(requirement.id());
+                    continue;
+                }
+                if (sourceRepository.transport() != Repository.Transport.NETWORK) {
+                    return new DependencyPlan("'" + requirement.id()
+                            + "' is a local Jeno source (" + source + ") — a descriptor "
+                            + "cannot carry a filesystem path; publish it to a network Jeno "
+                            + "repository or keep it in the same repository as the artifact",
+                            java.util.Set.of());
+                }
+                continue;
+            }
+            if (requirement.repository() != null) {
+                Repository declared = project.repos().get(requirement.repository());
+                if (requirement.species() == Species.CENTRAL
+                        && declared != null
+                        && declared.layout() == Repository.Layout.MAVEN
+                        && declared.transport() == Repository.Transport.NETWORK) {
+                    continue;
+                }
+                String where = declared == null
+                        ? "unknown" : ArtifactLocations.canonicalLocation(declared);
+                return new DependencyPlan("'" + requirement.id()
+                        + "' belongs to Maven repository '" + requirement.repository() + "' ("
+                        + where + ") — a descriptor can carry only a network Maven source; "
+                        + "move the dependency to a network repository, Central, or a "
+                        + "Jeno-native source", java.util.Set.of());
+            }
+            if (requirement.species() == Species.CENTRAL && requirement.repositoryUrl() != null) {
+                Repository source = Repository.parse(requirement.repositoryUrl());
+                if (source.layout() == Repository.Layout.MAVEN
+                        && source.transport() == Repository.Transport.NETWORK) {
+                    continue;
+                }
+                return new DependencyPlan("'" + requirement.id()
+                        + "' has a non-network Maven source (" + requirement.repositoryUrl()
+                        + ") — a descriptor can carry only a network Maven source",
+                        java.util.Set.of());
+            }
+        }
+        return new DependencyPlan(null, java.util.Set.copyOf(siblings));
+    }
 
     /**
      * A published remote native coordinate is immutable. Exact byte-identical
@@ -656,6 +665,12 @@ public final class PublishCommand implements Command {
                 }
                 network = !repository.isLocal();
             }
+        }
+        String publishBase = repository != null && repository.isJenoLayout()
+                ? ArtifactLocations.canonicalLocation(repository) : null;
+        DependencyPlan dependencyPlan = dependencyPlan(project, publishBase);
+        if (dependencyPlan.error() != null) {
+            throw new IllegalStateException(dependencyPlan.error());
         }
 
         String jarName = project.name() + "-" + project.version() + ".jar";
