@@ -64,31 +64,4 @@ public record Requirement(
         return species == Species.GH ? "gh:" + owner + "/" + repo : null;
     }
 
-    /**
-     * The canonical source identity used by the resolver to reject aliases.
-     * Two requirements with the same id but different identities are a hard
-     * conflict; two different ids with the same identity are also rejected.
-     * The exact spelling is internal but stable enough for error messages.
-     */
-    public String identity() {
-        return switch (species) {
-            case CENTRAL -> repositoryUrl != null
-                    ? (repositoryUrl.startsWith("maven:")
-                        ? repositoryUrl : "maven:" + repositoryUrl)
-                        + (repositoryUrl.endsWith("/") ? "" : "/") + id
-                    : repository == null
-                        ? "central:" + id
-                        : "repo:" + repository + "/" + id;
-            case GH -> "gh:" + owner + "/" + repo;
-            case NAMED -> {
-                String source = repositoryUrl != null ? repositoryUrl : repository;
-                if (source == null) {
-                    throw new IllegalStateException(
-                            "native requirement '" + id + "' has no repository source");
-                }
-                yield "named:" + (source.endsWith("/") ? source : source + "/") + id;
-            }
-            case URL -> "url:" + url;
-        };
-    }
 }

@@ -131,8 +131,6 @@ class DescriptorReaderTest {
         Requirement requirement = descriptor.requirements().get(0);
         assertEquals(Species.NAMED, requirement.species());
         assertEquals("jeno:https://mirror.example/freeway/", requirement.repositoryUrl());
-        assertEquals("named:jeno:https://mirror.example/freeway/freeway-db",
-                requirement.identity());
     }
 
     @Test

@@ -128,6 +128,25 @@ class AuditCommandTest {
     }
 
     @Test
+    void aNamedMavenRepositoryUsesTheSameCoordinateAuditPath() throws Exception {
+        lock("""
+            [[artifacts]]
+            id = "com.example:vulnerable"
+            version = "1.2.3"
+            source = "maven:https://nexus.example/repository/"
+            url = "https://nexus.example/repository/com/example/vulnerable/1.2.3/vulnerable-1.2.3.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("e".repeat(64)));
+        vulnerable.add("com.example:vulnerable");
+
+        Result result = audit("--json");
+
+        assertEquals(1, result.exit(), result.out());
+        assertTrue(queries.contains("com.example:vulnerable"), queries.toString());
+    }
+
+    @Test
     void devArtifactsAreScannedOnlyWithTheFlag() throws Exception {
         lock(central("com.example:main-lib", "1.0.0"),
                 central("com.example:dev-lib", "1.0.0", true));

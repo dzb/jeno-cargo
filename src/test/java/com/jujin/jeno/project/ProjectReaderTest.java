@@ -190,8 +190,6 @@ class ProjectReaderTest {
         assertNull(commons.repository(), "an absolute source has no consumer-local alias");
         assertEquals("jeno:https://dzb.github.io/freeway/", commons.repositoryUrl());
         assertEquals("2.0.2", commons.version());
-        assertEquals("named:jeno:https://dzb.github.io/freeway/freeway-commons",
-                commons.identity());
 
         Requirement db = project.requirements().get(1);
         assertEquals("jeno:http://192.168.1.39:8080/repo/", db.repositoryUrl());
@@ -237,8 +235,6 @@ class ProjectReaderTest {
         assertEquals("1.2.3", requirement.version());
         assertNull(requirement.repository());
         assertEquals("maven:https://nexus.example/repo/", requirement.repositoryUrl());
-        assertEquals("maven:https://nexus.example/repo/com.example:private-lib",
-                requirement.identity());
     }
 
     @Test

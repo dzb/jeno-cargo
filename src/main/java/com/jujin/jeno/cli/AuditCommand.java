@@ -429,9 +429,21 @@ public final class AuditCommand implements Command {
     // classification
     // ------------------------------------------------------------------
 
-    /** OSV's Maven ecosystem is keyed by {@code group:artifact}; nothing else fits. */
+    /** OSV's Maven ecosystem is keyed by {@code group:artifact}; the source layout
+     * does not change that coordinate. Named/private Maven repositories are
+     * therefore queried by the same coordinate as Central. */
     private static boolean isMavenCoordinate(LockedArtifact artifact) {
-        return artifact.source().equals("central") && artifact.id().contains(":");
+        if (!artifact.id().contains(":")) {
+            return false;
+        }
+        if (artifact.source().equals("central")) {
+            return true;
+        }
+        try {
+            return Repository.parse(artifact.source()).layout() == Repository.Layout.MAVEN;
+        } catch (IllegalArgumentException unknownSource) {
+            return false;
+        }
     }
 
     // ------------------------------------------------------------------
