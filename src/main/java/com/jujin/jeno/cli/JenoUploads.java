@@ -72,6 +72,13 @@ final class JenoUploads {
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
         if (token != null && !token.isBlank()) {
             builder.header("Authorization", "Bearer " + token);
+        } else {
+            // A private Maven/Jeno host may use Basic auth. credentials.toml
+            // supplies the optional fallback when JENO_PUBLISH_TOKEN is absent.
+            String authorization = ReadAuth.authorizationFor(url, allowInsecureToken);
+            if (authorization != null) {
+                builder.header("Authorization", authorization);
+            }
         }
         HttpResponse<String> response = HTTP.send(builder.build(),
                 HttpResponse.BodyHandlers.ofString());

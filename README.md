@@ -278,7 +278,8 @@ password-env = "ARTIFACTORY_PASSWORD"
 for local tooling. A host key may include `:port` (for example
 `[hosts."nexus.example:8443"]`) to scope a token to one endpoint. The same table
 authenticates descriptor, jar, POM, index and version-metadata reads, including
-private GitHub Release assets. The file is machine configuration, not a
+private GitHub Release assets; when `JENO_PUBLISH_TOKEN` is absent it is also the
+fallback for authenticated PUT/readback. The file is machine configuration, not a
 reproducible artifact fact, so it is not copied to descriptors or `jeno.lock`.
 
 A source mirror can be configured without editing descriptors:

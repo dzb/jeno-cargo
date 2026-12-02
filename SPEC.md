@@ -769,7 +769,8 @@ HTTP jeno-layout 发布固定使用 **PUT**,不是 POST:
 `[hosts."nexus.example"] token-env = "NEXUS_TOKEN"`(也接受本地工具用的 literal `token`;
 host key 可写 `host:port` 以把 token 限定到单一端口)。也支持 HTTP Basic:
 `username-env` + `password-env`(或 literal `username`/`password`)。Bearer 与 Basic 不能
-混用。凭证不进入 manifest、descriptor 或 lock。非 loopback 的明文 HTTP 默认不发读 token;
+混用。`JENO_PUBLISH_TOKEN` 存在时优先用于写;否则 host 凭证也可作为 PUT/readback fallback。
+凭证不进入 manifest、descriptor 或 lock。非 loopback 的明文 HTTP 默认不发读 token;
 需要显式设置 `JENO_ALLOW_INSECURE_READ_TOKEN=1`。
 
 **source mirror**:`${XDG_CONFIG_HOME:-~/.config}/jeno/mirrors.toml` 的 `[mirrors]`
