@@ -166,7 +166,7 @@ class ReleaseCommandTest {
     void jsonDryRunIsOneDocumentAndWritesNothing() throws Exception {
         Path repo = dir.resolve("never-json");
 
-        Result result = runRaw("--json", "--dry-run", "--allow-unsigned",
+        Result result = runRaw("--json", "--dry-run",
                 "local:" + repo);
 
         assertEquals(0, result.exit(), result.err());
@@ -185,7 +185,7 @@ class ReleaseCommandTest {
     void jsonDryRunMissingTarCarriesDryRunTrue() throws Exception {
         Files.delete(dir.resolve("target/dist/app-1.0.0.tar.gz"));
 
-        Result result = runRaw("--json", "--dry-run", "--allow-unsigned");
+        Result result = runRaw("--json", "--dry-run");
 
         assertEquals(1, result.exit());
         var json = JsonUtils.parseObject(result.out());
@@ -196,7 +196,7 @@ class ReleaseCommandTest {
 
     @Test
     void jsonPrivateLanDryRunCarriesThePlainHttpWarning() throws Exception {
-        Result result = runRaw("--json", "--dry-run", "--allow-unsigned",
+        Result result = runRaw("--json", "--dry-run",
                 "http://192.168.1.39:18080/upload/");
 
         assertEquals(0, result.exit(), result.err());
@@ -210,7 +210,7 @@ class ReleaseCommandTest {
 
     @Test
     void jsonReleaseReportsPreparedFilesWithoutATarget() throws Exception {
-        Result result = runRaw("--json", "--allow-unsigned");
+        Result result = runRaw("--json");
 
         assertEquals(0, result.exit(), result.err());
         assertTrue(Files.exists(dir.resolve("target/dist/release/install.sh")));
@@ -224,7 +224,7 @@ class ReleaseCommandTest {
     void jsonRemoteReleaseUnderOfflineIsRefusedBeforeUpload() throws Exception {
         ArtifactStore.goOffline();
         try {
-            Result result = runRaw("--json", "--allow-unsigned", "gh:owner/repo");
+            Result result = runRaw("--json", "gh:owner/repo");
 
             assertEquals(2, result.exit());
             var json = JsonUtils.parseObject(result.out());
@@ -260,7 +260,7 @@ class ReleaseCommandTest {
         String base = "http://localhost:" + server.getAddress().getPort() + "/repo/";
         fakeSigner();
 
-        Result result = runRaw(base);
+        Result result = runRaw("--sign", base);
 
         assertEquals(0, result.exit(), result.out() + result.err());
         assertTrue(files.containsKey("/repo/app/1.0.0/release/app-1.0.0.tar.gz"));
@@ -311,7 +311,7 @@ class ReleaseCommandTest {
 
         Path notes = dir.resolve("notes.md");
         Files.writeString(notes, "# notes from the tag\n\nrelease notes text\n");
-        Result result = runRaw("gh:owner/repo", "--notes-file", notes.toString());
+        Result result = runRaw("--sign", "gh:owner/repo", "--notes-file", notes.toString());
 
         assertEquals(0, result.exit(), result.out() + result.err());
         assertTrue(createBody.toString().contains("release notes text"), createBody.toString());
@@ -373,7 +373,7 @@ class ReleaseCommandTest {
         System.clearProperty("jeno.minisign.pubkey");
         Path repo = dir.resolve("derived-key");
 
-        Result result = runRaw("local:" + repo);
+        Result result = runRaw("--sign", "local:" + repo);
 
         assertEquals(0, result.exit(), result.out() + result.err());
         Path pub = repo.resolve("app/1.0.0/minisign.pub");
@@ -387,7 +387,7 @@ class ReleaseCommandTest {
         fakeSigner();
         Path repo = dir.resolve("signed");
 
-        Result result = runRaw("local:" + repo);
+        Result result = runRaw("--sign", "local:" + repo);
 
         assertEquals(0, result.exit(), result.out() + result.err());
         Path release = repo.resolve("app/1.0.0/release");
@@ -409,16 +409,43 @@ class ReleaseCommandTest {
     }
 
     @Test
-    void aMissingKeyIsRefusedUnlessUnsignedIsExplicit() throws Exception {
-        Result refused = runRaw();
+    void releasesAreUnsignedByDefaultAndSigningRequiresAKey() throws Exception {
+        Result unsigned = runRaw();
 
-        assertEquals(1, refused.exit());
-        assertTrue(refused.err().contains("JENO_MINISIGN_KEY is not set"), refused.err());
-
-        Result allowed = run("--allow-unsigned");
-        assertEquals(0, allowed.exit(), allowed.out() + allowed.err());
+        assertEquals(0, unsigned.exit(), unsigned.out() + unsigned.err());
         String bootstrap = Files.readString(dir.resolve("target/dist/release/install.sh"));
         assertTrue(bootstrap.contains("unsigned"), bootstrap);
+        assertFalse(Files.exists(dir.resolve("target/dist/release/minisign.pub")));
+
+        Result signed = runRaw("--sign");
+
+        assertEquals(1, signed.exit(), signed.out() + signed.err());
+        assertTrue(signed.err().contains("--sign requires JENO_MINISIGN_KEY"), signed.err());
+    }
+
+    @Test
+    void aConfiguredKeyDoesNotSignUnlessRequested() throws Exception {
+        fakeSigner();
+        Path unsignedRepo = dir.resolve("unsigned-default");
+        Result unsigned = runRaw("local:" + unsignedRepo);
+        assertEquals(0, unsigned.exit(), unsigned.out() + unsigned.err());
+        var unsignedJson = JsonUtils.parseObject(Files.readString(
+                unsignedRepo.resolve("app/1.0.0/release/release.json")));
+        assertEquals(false, unsignedJson.getBoolean("signed"));
+        assertFalse(Files.exists(unsignedRepo.resolve("app/1.0.0/release/minisign.pub")));
+
+        Path signedRepo = dir.resolve("signed-opt-in");
+        Result signed = runRaw("--sign", "local:" + signedRepo);
+        assertEquals(0, signed.exit(), signed.out() + signed.err());
+        var signedJson = JsonUtils.parseObject(Files.readString(
+                signedRepo.resolve("app/1.0.0/release/release.json")));
+        assertEquals(true, signedJson.getBoolean("signed"));
+        assertTrue(Files.exists(signedRepo.resolve("app/1.0.0/release/minisign.pub")));
+
+        Result unsignedAgain = runRaw("local:" + signedRepo);
+        assertEquals(0, unsignedAgain.exit(), unsignedAgain.out() + unsignedAgain.err());
+        assertFalse(Files.exists(signedRepo.resolve("app/1.0.0/release/minisign.pub")));
+        assertFalse(Files.exists(signedRepo.resolve("app/minisign.pub")));
         assertFalse(Files.exists(dir.resolve("target/dist/release/minisign.pub")));
     }
 
@@ -431,7 +458,7 @@ class ReleaseCommandTest {
         System.setProperty("jeno.minisign.bin", bin.toString());
         Path repo = dir.resolve("never");
 
-        Result result = runRaw("local:" + repo);
+        Result result = runRaw("--sign", "local:" + repo);
 
         assertEquals(1, result.exit());
         assertTrue(result.err().contains("signing"), result.err());
@@ -449,9 +476,7 @@ class ReleaseCommandTest {
     }
 
     private Result run(String... args) {
-        List<String> withUnsigned = new java.util.ArrayList<>(List.of(args));
-        withUnsigned.add("--allow-unsigned");
-        return runRaw(withUnsigned.toArray(String[]::new));
+        return runRaw(args);
     }
 
     private Result runRaw(String... args) {

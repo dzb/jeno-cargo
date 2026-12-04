@@ -536,8 +536,8 @@ separate catalog feature and is intentionally not implied by this index.
 
 ### Signing a release
 
-`jeno release` signs the installer with [minisign](https://jedisct1.github.io/minisign/)
-unless you explicitly opt out:
+`jeno release` is unsigned by default. Pass `--sign` to opt into
+[minisign](https://jedisct1.github.io/minisign/) signing:
 
 ```bash
 minisign -G                         # interactive: encrypted key + .pub
@@ -545,16 +545,17 @@ minisign -G -W                      # CI/automation: unencrypted key (treat it a
 export JENO_MINISIGN_KEY=~/.minisign/minisign.key
 export JENO_MINISIGN_PUBKEY=~/.minisign/minisign.pub   # optional; derived if omitted
 jeno bundle
-jeno release https://my.host/
-# LAN: jeno release http://192.168.1.39:8080/upload/   (plain http, private IP only)
+jeno release https://my.host/                         # unsigned
+jeno release --sign https://my.host/                  # signed; requires the key
+# LAN: jeno release http://192.168.1.39:8080/upload/ (plain http, private IP only)
 ```
 
-`JENO_MINISIGN` points at the binary (default `minisign`). Every release carries
-`<tar>.minisig`, `install.sh.minisig`, `install.ps1.minisig`, `release.json.minisig` and `minisign.pub`;
-the bootstrap embeds the public key, verifies the tar's signature after the
-sha256 check, and refuses to install if minisign is missing or the signature is
-wrong. Unsigned releases need `--allow-unsigned`, print a warning, and their
-bootstrap only checks sha256. A host can still alter the installer and key together:
+`JENO_MINISIGN` points at the binary (default `minisign`). Only `--sign` releases
+carry `<tar>.minisig`, `install.sh.minisig`, `install.ps1.minisig`,
+`release.json.minisig` and `minisign.pub`; their bootstrap embeds the public key,
+verifies the tar's signature after the sha256 check, and refuses to install if
+minisign is missing or the signature is wrong. Unsigned releases check sha256
+and print a warning. A host can still alter the installer and key together:
 check the key fingerprint from this README or the release tag out of band — a
 signature proves the artifact came from that key, not that the host is honest.
 
@@ -759,7 +760,7 @@ Publishing and releasing have side-effect-free dry-run plans:
 
 ```bash
 jeno --json publish --dry-run local:../repo
-jeno --json release --dry-run --allow-unsigned local:../releases
+jeno --json release --dry-run local:../releases
 ```
 
 `publish --dry-run` reports the existing jar plus the descriptor/checksum it

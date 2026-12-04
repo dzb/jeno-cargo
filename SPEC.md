@@ -506,7 +506,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不解析依赖、不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
 | `jeno publish [target\|repo-name] [--json] [--dry-run]` | 写三件套;target 可接受 `gh:`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字(先按 `[repos.<name>]` 解析，§6.6)。命令上下文只能写 Jeno layout;Maven target 必须显式写成 `maven:<declaration>` 并会被拒绝。named 私有 http 仓库可写 `insecure = true` 显式允许 token。Jeno 布局逐文件 PUT 后立即 GET 回读,三个文件的字节必须完全一致,否则 exit 1;`--dry-run` 不写 descriptor/sha256、不创建目标、不上传 |
 | `jeno upgrade` / `jeno update`(alias) | 自升级(同一实现):只认 `jeno-<version>.tar.gz` + `.sha256`,下载后先校验 sha256;Windows 执行 release 的 `install.ps1`,POSIX 解压后执行包内 `install.sh` |
-| `jeno release [target\|repo-name] [--json] [--dry-run] [--allow-unsigned] [--notes-file <path>]` | 发布 `jeno bundle` 产生的安装包(默认用 minisign 签名,`--allow-unsigned` 才允许无签名):`gh:<owner>/<repo>`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字;无 target 只准备 `target/dist/release/` 并打印上传清单。**不隐式 build/test/bundle**;发布后回读并校验 tar 的 sha256(§7.3) |
+| `jeno release [target\|repo-name] [--json] [--dry-run] [--sign] [--notes-file <path>]` | 发布 `jeno bundle` 产生的安装包;**默认不签名**,只有 `--sign` 才要求 minisign key 并生成签名:`gh:<owner>/<repo>`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字;无 target 只准备 `target/dist/release/` 并打印上传清单。**不隐式 build/test/bundle**;发布后回读并校验 tar 的 sha256(§7.3) |
 
 ### 6.2 参数约定
 
@@ -669,7 +669,7 @@ artifacts[],uploaded,verified}`。artifact 为
 `{kind,path,sha256?,bytes,url?,wouldWrite,wouldUpload,uploaded}`。
 dry-run 不写 `target/dist/`、不创建远端目标、不 PUT、不 GET。
 
-`release --json [target|repo-name] [--dry-run] [--allow-unsigned]` 输出
+`release --json [target|repo-name] [--dry-run] [--sign]` 输出
 `{dryRun,target?,project,jdk,signing:{signed,publicKey?},installerUrl,
 bootstrapUrl?,files[],wouldUpload[],uploaded,verified}`。
 dry-run 不写 `target/dist/release/`、不签名文件、不创建远端目标、不上传。
@@ -939,10 +939,11 @@ https://host/           <base>/<name>/<version>/release/
 local:<dir>             同一目录结构,file: 写入,无网络
 ```
 
-**签名**:`JENO_MINISIGN_KEY`(secret key,必需除非 `--allow-unsigned`)、`JENO_MINISIGN_PUBKEY`(可选,
-缺失时用 `minisign -R` 派生)、`JENO_MINISIGN`(二进制)。tar、`install.sh`、`install.ps1`、`release.json` 各生成
-`<file>.minisig`,并上传 `minisign.pub`;`release.json` 增加 `signed`、`minisign.publicKey`、
-`signatures`。签名失败 → exit 1,不上传。无签名只能显式 `--allow-unsigned`。
+**签名**:默认不签名;`--sign` 才要求 `JENO_MINISIGN_KEY`(secret key),
+`JENO_MINISIGN_PUBKEY`(可选,缺失时用 `minisign -R` 派生)和 `JENO_MINISIGN`(二进制)。
+签名模式对 tar、`install.sh`、`install.ps1`、`release.json` 各生成 `<file>.minisig`,并上传
+`minisign.pub`;`release.json` 增加 `signed`、`minisign.publicKey`、`signatures`。
+签名失败 → exit 1,不上传;无签名发布仍校验 tar 的 sha256 并在 installer 中警告。
 
 POSIX bootstrap `install.sh` 下载 tar(curl,缺则 wget)→ 校验 sha256(`sha256sum` 或 `shasum -a 256`)→
 (签名 release)要求 `minisign`,下载 `<tar>.minisig` 并用内嵌公钥 `minisign -V` 验签,缺失/失败即退出 →

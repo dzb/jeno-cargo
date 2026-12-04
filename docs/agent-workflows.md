@@ -58,8 +58,8 @@ jeno --json build
 jeno --json test
 jeno --json bundle
 jeno --json verify
-jeno --json release --dry-run --allow-unsigned local:../releases
-jeno --json release --allow-unsigned local:../releases
+jeno --json release --dry-run local:../releases
+jeno --json release local:../releases
 ```
 
 Use `result.artifacts` from `bundle` for the directory and tar.gz paths and

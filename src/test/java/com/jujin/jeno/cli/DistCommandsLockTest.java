@@ -69,7 +69,7 @@ class DistCommandsLockTest {
         assertEquals(0, new BundleCommand(store, dir).execute(List.of()));
 
         assertWaitsThenRuns(() -> new ReleaseCommand(dir)
-                .execute(List.of("--allow-unsigned")));
+                .execute(List.of()));
         assertTrue(Files.exists(dir.resolve("target/dist/release/install.sh")),
                 "release prepared its files after the wait");
     }

@@ -107,7 +107,7 @@ class CommandCatalogTest {
         Map<String, Object> release = commands.get("release");
         assertEquals(true, release.get("supportsDryRun"));
         assertEquals(List.of("target", "remote"), asList(release.get("writes")));
-        assertEquals("requires-signature", release.get("confirmation"));
+        assertEquals("none", release.get("confirmation"));
     }
 
     @Test

@@ -90,7 +90,7 @@ exec /usr/bin/curl --resolve github.com:443:140.82.113.3 --http1.1 -4 "$@"
 密钥临时生成在 `/tmp/jeno-sig`（`minisign -G -W`），未写入仓库；安装用干净 HOME。
 
 ```text
-$ JENO_MINISIGN_KEY=/tmp/jeno-sig/minisign.key   JENO_MINISIGN_PUBKEY=/tmp/jeno-sig/minisign.pub   JENO_MINISIGN=/tmp/minisign-pkg/root/usr/bin/minisign   jeno release local:/tmp/jeno-sig/repo
+$ JENO_MINISIGN_KEY=/tmp/jeno-sig/minisign.key   JENO_MINISIGN_PUBKEY=/tmp/jeno-sig/minisign.pub   JENO_MINISIGN=/tmp/minisign-pkg/root/usr/bin/minisign   jeno release --sign local:/tmp/jeno-sig/repo
 released local:/tmp/jeno-sig/repo; installer:
   curl -fsSL file:///tmp/jeno-sig/repo/sigapp/install.sh | bash
 ```
@@ -100,8 +100,8 @@ released local:/tmp/jeno-sig/repo; installer:
 clean HOME 安装（PATH 含 minisign）成功，launcher 输出 `signed-app-ok`；篡改 `.minisig` 后 bootstrap
 在 `minisign -V` 处退出 2，未创建安装目录。
 
-`--allow-unsigned`（无 key）：打印 `warning: releasing unsigned`，bootstrap 只校验 sha256 并再次警告，
-安装仍成功。无 key 且未加 flag：exit 1，目标目录未创建。
+默认不签名（无 key）：bootstrap 只校验 sha256 并再次警告，安装仍成功。传入 `--sign` 但没有 key：
+exit 1，目标目录未创建。
 
 完整日志：`logs/g246-signed-local.log`、`logs/g246-signed-install.log`。
 

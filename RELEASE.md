@@ -12,7 +12,7 @@
                             ────── 绿了就好,没有 tag、没有 release ──────
 
 2. 想发版时 ───────────→   push tag v* ──────→ 一致性门 → jeno bundle --toolchain
-   ├ 改 jeno.toml 的 version                       → tag notes → jeno release gh:dzb/jeno-cargo
+   ├ 改 jeno.toml 的 version                       → tag notes → jeno release --sign gh:dzb/jeno-cargo
    ├ git commit                                    → smoke install from release URL
    └ git tag v{version} && git push origin v{version}
 ```
@@ -25,7 +25,7 @@
 `release.json`、`minisign.pub` 和对应 `.minisig`。`setup.sh` 不再是资产名。
 
 **CI 不装上一个 release 来构建**：javac 引导把“代码在测的树”和“构建发行物的树”合成一棵；
-tag 段用同一份 freshly-built classes 执行 `jeno bundle` 与 `jeno release`。
+tag 段用同一份 freshly-built classes 执行 `jeno bundle` 与 `jeno release --sign`。
 
 ## 版本模型：人决定，写一处
 
@@ -58,9 +58,10 @@ git commit -am "release: v$VERSION" && git push origin master
 git tag -a "v$VERSION" -m "Jeno $VERSION" && git push origin "v$VERSION"
 ```
 
-tag 落地后的 CI 顺序：一致性门 → `jeno bundle --toolchain` → `jeno release
+tag 落地后的 CI 顺序：一致性门 → `jeno bundle --toolchain` → `jeno release --sign
 gh:dzb/jeno-cargo --notes-file <tag contents>` → 从 release URL smoke 安装。`jeno release`
 负责创建/替换 release 并上传全部资产；不再由手工 `gh release create` 拼装。
+官方发行必须显式 `--sign`；普通用户项目默认 unsigned。
 
 ## 兼容决定：0.3.0 → 新布局需手动安装一次
 
@@ -78,7 +79,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://github.com/d
 
 ## 发布签名（minisign）
 
-Jeno 自己的发行由 `jeno release` 签名；用户应用用同一命令的签名链，互不影响。
+Jeno 自己的发行固定用 `jeno release --sign`；用户应用默认 unsigned，只有显式 `--sign`
+才进入同一 minisign 签名链，互不影响。
 
 **密钥**：仓库 secret `JENO_MINISIGN_KEY`，内容是 **unencrypted minisign secret key 的 base64**
 （`minisign -G -W` 生成，`base64 -w0` 编码；不要提交、不要打印）。本机备份在
@@ -86,8 +88,9 @@ Jeno 自己的发行由 `jeno release` 签名；用户应用用同一命令的�
 `~/.mjm-signing/mjm.key` 可直接搬到新目录后继续使用；当前 key id 为
 `569454149E4DE132`。公钥由 CI 用 `minisign -R` 从 secret 派生，不单独存 secret。
 
-`jeno release` 对 tar、`install.sh`、`install.ps1`、`release.json` 生成 `.minisig`，
-并上传 `minisign.pub`。CI 发布后从 release 下载并验签；失败 exit 1。
+`jeno release --sign` 对 tar、`install.sh`、`install.ps1`、`release.json` 生成 `.minisig`，
+并上传 `minisign.pub`。CI 发布后从 release 下载并验签；失败 exit 1。未传 `--sign` 的
+用户项目发布不生成这些文件。
 
 **用户手工验签**：
 
@@ -117,7 +120,7 @@ java -cp "target/classes:$VJARS" com.jujin.jeno.cli.Jeno bundle --toolchain
 VERSION={ver}
 git tag -l --format='%(contents)' "v$VERSION" > notes.md
 JENO_GITHUB_TOKEN=... JENO_MINISIGN_KEY="$HOME/.jeno-signing/jeno.key" \
-  java -cp "target/classes:$VJARS" com.jujin.jeno.cli.Jeno release \
+  java -cp "target/classes:$VJARS" com.jujin.jeno.cli.Jeno release --sign \
   gh:dzb/jeno-cargo --notes-file notes.md
 ```
 

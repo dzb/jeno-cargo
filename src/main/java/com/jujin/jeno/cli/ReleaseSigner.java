@@ -11,10 +11,10 @@ import java.util.List;
  * {@code release.json}. The secret key is never printed and never copied into
  * the repository; jeno only invokes the user's minisign binary.
  *
- * <p>Environment: {@code JENO_MINISIGN_KEY} (secret key path, required unless
- * {@code --allow-unsigned}), {@code JENO_MINISIGN_PUBKEY} (public key path,
- * optional — derived with {@code minisign -R} when absent) and
- * {@code JENO_MINISIGN} (binary, default {@code minisign}).
+ * <p>Signing is opt-in: {@code jeno release} is unsigned by default, while
+ * {@code --sign} requires {@code JENO_MINISIGN_KEY}. {@code JENO_MINISIGN_PUBKEY}
+ * is optional and is derived with {@code minisign -R} when absent;
+ * {@code JENO_MINISIGN} names the binary (default {@code minisign}).
  */
 final class ReleaseSigner {
 
@@ -34,23 +34,22 @@ final class ReleaseSigner {
 
     /**
      * Decides whether this release is signed and obtains the public key. This
-     * runs before any file is written so a missing key fails early; with no key
-     * an unsigned release is allowed only by explicit request.
+     * runs before any file is written so a missing key fails early when signing
+     * was requested. Without {@code --sign}, releases are unsigned and any key
+     * in the environment is ignored.
      */
-    static Preview prepare(boolean allowUnsigned) {
+    static Preview prepare(boolean sign) {
+        if (!sign) {
+            return new Preview(false, null);
+        }
         String key = setting("JENO_MINISIGN_KEY", "jeno.minisign.key");
         String binary = setting("JENO_MINISIGN", "jeno.minisign.bin");
         if (binary == null) {
             binary = "minisign";
         }
         if (key == null || key.isBlank()) {
-            if (!allowUnsigned) {
-                throw new SigningException("JENO_MINISIGN_KEY is not set — sign the release"
-                        + " (see README) or pass --allow-unsigned");
-            }
-            System.err.println("warning: releasing unsigned — no key, no signature;"
-                    + " users cannot verify provenance");
-            return new Preview(false, null);
+            throw new SigningException("--sign requires JENO_MINISIGN_KEY (and a working"
+                    + " minisign binary); omit --sign for an unsigned release");
         }
         Path keyFile = Path.of(key);
         if (!Files.isRegularFile(keyFile)) {

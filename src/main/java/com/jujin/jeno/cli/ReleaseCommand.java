@@ -50,7 +50,7 @@ public final class ReleaseCommand implements Command {
 
     @Override
     public String usage() {
-        return "[target|repo-name] [--dry-run] [--allow-unsigned] [--notes-file <path>]";
+        return "[target|repo-name] [--dry-run] [--sign] [--notes-file <path>]";
     }
 
     @Override
@@ -63,8 +63,8 @@ public final class ReleaseCommand implements Command {
     public String help() {
         return """
                needs target/dist/<name>-<version>.tar.gz (run jeno bundle first);
-               signed with minisign by default: set JENO_MINISIGN_KEY, and optionally
-               JENO_MINISIGN_PUBKEY/JENO_MINISIGN; --allow-unsigned is the explicit opt-out.
+               unsigned by default; --sign requires JENO_MINISIGN_KEY and optionally
+               JENO_MINISIGN_PUBKEY/JENO_MINISIGN to sign the installer with minisign.
                targets: gh:<owner>/<repo>, https://host/, http://<private-ip>/
                (literal LAN address only; public hosts need https), local:<dir>,
                or the name of a declared [repos.<name>] with type = "jeno".
@@ -94,7 +94,6 @@ public final class ReleaseCommand implements Command {
                         CommandCapabilities.WriteScope.REMOTE)
                 .workspace(CommandCapabilities.WorkspaceMode.MODULE)
                 .dryRun()
-                .confirmation(CommandCapabilities.Confirmation.REQUIRES_SIGNATURE)
                 .build();
     }
 
@@ -145,7 +144,7 @@ public final class ReleaseCommand implements Command {
 
         ReleasePlan plan;
         try {
-            plan = planRelease(moduleDir, parsed.target(), parsed.allowUnsigned(), json);
+            plan = planRelease(moduleDir, parsed.target(), parsed.sign(), json);
         } catch (RuntimeException e) {
             return error(json, dryRun, 1, "RELEASE_PLAN_FAILED", e.getMessage());
         }
@@ -162,7 +161,7 @@ public final class ReleaseCommand implements Command {
             if (captured.exitCode() != 0) {
                 return error(json, dryRun, captured.exitCode(), "RELEASE_FAILED", captured.message());
             }
-            plan = planRelease(moduleDir, parsed.target(), parsed.allowUnsigned(), json);
+            plan = planRelease(moduleDir, parsed.target(), parsed.sign(), json);
         }
 
         if (json) {
@@ -195,7 +194,7 @@ public final class ReleaseCommand implements Command {
 
     private int release(Parsed parsed) {
         String target = parsed.target();
-        boolean allowUnsigned = parsed.allowUnsigned();
+        boolean sign = parsed.sign();
 
         JenoProject project;
         try {
@@ -227,7 +226,7 @@ public final class ReleaseCommand implements Command {
 
         ReleaseSigner.Preview signing;
         try {
-            signing = ReleaseSigner.prepare(allowUnsigned);
+            signing = ReleaseSigner.prepare(sign);
         } catch (ReleaseSigner.SigningException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -260,6 +259,9 @@ public final class ReleaseCommand implements Command {
         try {
             Files.createDirectories(releaseDir);
             String tarName = tar.getFileName().toString();
+            if (!signing.signed()) {
+                clearSignatures(releaseDir, tarName);
+            }
             Path shaFile = releaseDir.resolve(tarName + ".sha256");
             Path setup = releaseDir.resolve("install.sh");
             Path install = releaseDir.resolve("install.ps1");
@@ -324,7 +326,7 @@ public final class ReleaseCommand implements Command {
                 : publishToRepository(plan, tar, files, sha, signing);
     }
 
-    private record Parsed(String target, boolean allowUnsigned, Path notesFile) {
+    private record Parsed(String target, boolean sign, Path notesFile) {
         boolean offlineConflict(ReleasePlan plan) {
             if (!ArtifactStore.isOffline() || plan.plan().target == null) {
                 return false;
@@ -334,15 +336,15 @@ public final class ReleaseCommand implements Command {
     }
 
     private static Parsed parse(List<String> args) {
-        boolean allowUnsigned = false;
+        boolean sign = false;
         String target = null;
         Path notesFile = null;
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
             if (arg.equals("--dry-run")) {
                 // accepted here for the wrapper; planning already knows
-            } else if (arg.equals("--allow-unsigned")) {
-                allowUnsigned = true;
+            } else if (arg.equals("--sign")) {
+                sign = true;
             } else if (arg.equals("--notes-file")) {
                 if (++i >= args.size() || args.get(i).isBlank()) {
                     throw new IllegalArgumentException("--notes-file needs a path");
@@ -350,14 +352,14 @@ public final class ReleaseCommand implements Command {
                 notesFile = Path.of(args.get(i));
             } else if (arg.startsWith("-")) {
                 throw new IllegalArgumentException("release takes [target|repo-name], --dry-run,"
-                        + " --allow-unsigned and --notes-file — got '" + arg + "'");
+                        + " --sign and --notes-file — got '" + arg + "'");
             } else if (target == null) {
                 target = arg;
             } else {
                 throw new IllegalArgumentException("release takes at most one target — got '" + arg + "'");
             }
         }
-        Parsed parsed = new Parsed(target, allowUnsigned, notesFile);
+        Parsed parsed = new Parsed(target, sign, notesFile);
         validateNotes(parsed);
         return parsed;
     }
@@ -387,14 +389,14 @@ public final class ReleaseCommand implements Command {
     // JSON / dry-run planning
     // ------------------------------------------------------------------
 
-    private ReleasePlan planRelease(Path moduleDir, String target, boolean allowUnsigned,
+    private ReleasePlan planRelease(Path moduleDir, String target, boolean sign,
                                     boolean json) {
         if (!json) {
-            return releasePlan(moduleDir, target, allowUnsigned);
+            return releasePlan(moduleDir, target, sign);
         }
         ReleasePlan[] holder = new ReleasePlan[1];
         JsonCapture.run(() -> {
-            holder[0] = releasePlan(moduleDir, target, allowUnsigned);
+            holder[0] = releasePlan(moduleDir, target, sign);
             return 0;
         });
         return holder[0];
@@ -408,7 +410,7 @@ public final class ReleaseCommand implements Command {
     private record PlannedReleaseFile(String kind, Path path, boolean wouldWrite,
                                       String sha256, long bytes) {}
 
-    private ReleasePlan releasePlan(Path moduleDir, String target, boolean allowUnsigned) {
+    private ReleasePlan releasePlan(Path moduleDir, String target, boolean sign) {
         JenoProject project;
         try {
             project = ProjectReader.parse(Files.readString(moduleDir.resolve("jeno.toml")));
@@ -426,7 +428,7 @@ public final class ReleaseCommand implements Command {
         String sha = ArtifactStore.sha256(tar);
         ReleaseSigner.Preview signing;
         try {
-            signing = ReleaseSigner.prepare(allowUnsigned);
+            signing = ReleaseSigner.prepare(sign);
         } catch (ReleaseSigner.SigningException e) {
             throw new IllegalStateException(e.getMessage());
         }
@@ -614,6 +616,14 @@ public final class ReleaseCommand implements Command {
     // upload + read-back
     // ------------------------------------------------------------------
 
+    /** Remove signatures left by an earlier signed run of the same output. */
+    private static void clearSignatures(Path directory, String tarName) throws IOException {
+        for (String name : List.of("install.sh.minisig", "install.ps1.minisig",
+                "release.json.minisig", tarName + ".minisig", "minisign.pub")) {
+            Files.deleteIfExists(directory.resolve(name));
+        }
+    }
+
     private int publishToRepository(Plan plan, Path tar, List<Path> files, String sha,
                                     ReleaseSigner.Preview signing) {
         List<String> urls = new ArrayList<>();
@@ -623,6 +633,11 @@ public final class ReleaseCommand implements Command {
             if (plan.repository.isLocal()) {
                 Path versioned = localDirectory(plan).resolve("release");
                 Files.createDirectories(versioned);
+                if (!signing.signed()) {
+                    clearSignatures(versioned, tar.getFileName().toString());
+                    Files.deleteIfExists(localDirectory(plan).resolve("minisign.pub"));
+                    Files.deleteIfExists(localDirectory(plan).getParent().resolve("minisign.pub"));
+                }
                 writeAtomically(versioned.resolve(tar.getFileName()), Files.readAllBytes(tar));
                 for (Path file : files) {
                     writeAtomically(versioned.resolve(file.getFileName()),
