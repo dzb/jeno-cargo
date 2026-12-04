@@ -147,9 +147,10 @@ descriptor:
 "com.acme:private-lib" = "maven:https://nexus.example/repository/@1.2.3"
 ```
 
-The key remains `group:artifact`; the URL is a network Maven base. `maven:local:`
-is intentionally rejected in a descriptor because a published dependency must be
-replayable on another machine.
+The key remains Maven's `group:artifact` for a Maven source; the URL is a network
+Maven base. `maven:local:` is intentionally rejected in a descriptor because a
+published dependency must be replayable on another machine. This is read-side
+compatibility only: Jeno never publishes Maven coordinates or POMs.
 
 In Jeno's own manifest JUnit is a main dependency because `JenoTestFork` (part of
 the production CLI surface) compiles against the JUnit Platform API. Packaging

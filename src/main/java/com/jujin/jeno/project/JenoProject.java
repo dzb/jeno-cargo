@@ -10,8 +10,8 @@ import java.util.Set;
  * Everything downstream (resolver, lockfile, build) consumes this record and
  * never re-reads the file.
  *
- * @param group           the {@code [project].group} namespace ({@code jujin8},
- *                        {@code com.jujin8.jeno}, …); null when unscoped. It is
+ * @param group           the {@code [project].group} native namespace ({@code jujin8},
+ *                        {@code com.jujin8}, …); null when unscoped. It is
  *                        the logical native namespace: a scoped artifact is
  *                        addressed as {@code group/name}, and physical
  *                        repositories use the group path plus the short name.

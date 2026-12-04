@@ -58,7 +58,7 @@ string-array  = "[" ws basic-string *( "," ws basic-string ) [","] ws "]"
 | 字段 | 类型 | 必填 | 规则 |
 |---|---|---|---|
 | `name` | 字符串 | 是 | `^[a-z][a-z0-9-]*$`(用作 Jeno 原生发布的 artifact 名) |
-| `group` | 字符串 | 否 | native namespace,也可承接 Maven groupId 的心智;不强制反向域名,`jujin8` 与 `com.jujin8.freeway` 都合法。设置后 native 坐标是 `group/name`:group 进入仓库路径、descriptor 坐标和 lock id;未设置时保留裸名坐标。点号在物理路径中转为目录分隔符 |
+| `group` | 字符串 | 否 | Jeno native namespace,不承载 Maven groupId 语义;不强制反向域名,`jujin8` 与 `com.jujin8.freeway` 都合法。设置后 native 坐标是 `group/name`:group 进入仓库路径、descriptor 坐标和 lock id;未设置时保留裸名坐标。点号在物理路径中转为目录分隔符。Jeno 只发布 native 布局,不生成 Maven 坐标或 POM |
 | `version` | 字符串 | 是 | Jeno 原生发布时必须 semver(§2.4) |
 | `main` | 字符串 | 否 | 主类全名。`jeno run` 缺参时的入口;`jeno package` 写进 MANIFEST 的 `Main-Class`;`jeno bundle` 写进 launcher |
 | `summary` | 字符串 | 否 | 一句话说明。写入发布描述符,由 `jeno info` 展示 |

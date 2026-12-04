@@ -100,7 +100,7 @@ Jeno 又用严格可见性约束用户项目的依赖边界——**这个工具�
 | D35 | descriptor 支持 absolute Maven source | 私有 Maven 依赖不能让 native library 无法发布。增加 `maven:https://<base>/@<version>`:key 仍是 `group:artifact`,URL 是可重放的 Maven base;`maven:local:` 拒绝进入 descriptor。resolver 用同一 base 取 POM/jar,并让 POM transitive 继承 source,避免“Central 或 mirror”二选一 |
 | D36 | 远端 native 发布不可变,local target 是 staging | 远程 `name@version` 重发布不同字节会破坏已有 lock;完全相同重试幂等,不同字节必须 bump version。`local:<dir>` 是开发态 vendor/staging,允许重写。 |
 | D37 | 项目外 local 仓库优先相对锁 URL | `../vendor` 这类同文件系统路径写成 `file:../vendor/…`;只有跨文件系统/跨盘才绝对化。这样多模块根 vendor 的 committed lock 不再绑定某台机器的 checkout 路径 |
-| D38 | `[project].group` 是 native namespace | group 不强制反向域名,`jujin8` 与 `com.jujin8.freeway` 都合法。设置后 native 坐标是 `group/name`,group 进入仓库路径、descriptor dependency key、lock id、workspace module id 和 resolver graph id;点号在物理路径中转目录。未设置时保留裸名兼容路径。这样 Maven 迁移可以直接复用 group,同时避免 Maven 同名短名冲突;source 仍是独立的物理事实。 |
+| D38 | `[project].group` 是 native namespace | group 不强制反向域名,`jujin8` 与 `com.jujin8.freeway` 都合法。设置后 native 坐标是 `group/name`,group 进入仓库路径、descriptor dependency key、lock id、workspace module id 和 resolver graph id;点号在物理路径中转目录。未设置时保留裸名兼容路径。它不是 Maven groupId 的兼容字段:Jeno 只发布 native 布局,不生成 Maven 坐标或 POM。source 仍是独立的物理事实。 |
 
 ---
 
@@ -292,7 +292,7 @@ IoC 接缝(未来扩展点,不引入插件机制):
 > ※ 已快照:其中部分事实已被后续推翻(`gitee:` 通道已删除、交付物从 `target/{name}-{version}.jar` 迁到 `target/dist/`),当前状态看 SPEC §6 与 `jeno --help`;此处保留完成当天的原记录,不重写历史。
 
 - **M1a** ✅ 完成(2026-11-21):freeway-commons `toml` 包(SPEC §1 文法,40 测试)+ boot 配置级联接入 `.toml`;freeway 全仓 7 模块测试绿
-- **M1b** ✅ 完成(2026-11-21):Jeno 骨架(groupId `com.jujin8.jeno`,JDK 25,依赖 freeway-commons)+ pom 解码器(`Poms`/`PomXml`/模型,23 测试)——parent 链递归、属性插值 fixpoint(`${revision}` 支持)、DM/BOM 合并、依赖过滤(compile/runtime、非 optional)、子集拒绝(ranges/snapshots/打包类型/坐标不一致/循环父链/DOCTYPE)全部落地
+- **M1b** ✅ 完成(2026-11-21):Jeno 骨架(Java package `com.jujin8.jeno`,JDK 25,依赖 freeway-commons)+ pom 解码器(`Poms`/`PomXml`/模型,23 测试)——parent 链递归、属性插值 fixpoint(`${revision}` 支持)、DM/BOM 合并、依赖过滤(compile/runtime、非 optional)、子集拒绝(ranges/snapshots/打包类型/坐标不一致/循环父链/DOCTYPE)全部落地
 - **M2** ✅ 完成(2026-11-21):解析器全量落地——jeno.toml 封闭 schema(`ProjectReader`,值形态定物种、坐标/https/深度预算规则全校验)、描述符(`DescriptorReader`,facts-only、name/version 一致性、retract 禁自撤)、语义感知 MVS(同 major 取最大、跨 major 硬冲突、overrides 先行、retract 剔除)、exclusions 按路径生效(同库不同排除集各自展开子树)、深度预算(最长路径 + 依赖环 = 硬错误)、`LockFile` 序列化(双钉,digest 走 `DigestSource` 接缝,M3 下载层填充)——63 测试全绿
 - **M3** ✅ 完成(2026-11-21):store(`ArtifactStore`——JDK HttpClient 下载、内容寻址 `<sha256>.<ext>`、URL 级文件锁防并发、555 只读、file:// 即本地直取)+ lockfile 回读(`LockFileReader`,封闭 schema、sha64 校验、重复 id 拒绝)+ CLI(`JenoModule`/`CommandRunner`/`lock`/`build`/`run`,Freeway IoC 装配、命令为 deferred contributions、ToolProvider 进程内 javac)——**验收达成:Jeno 用自己的 jeno.lock 编译并运行了自己**(vendor 自举,36 源文件,80 测试全绿)
 - **M4** ✅ 完成(2026-11-21):`jeno publish` V1(生成 dist/ 三件套——jar、描述符、sha256——repo-bound 依赖拒绝发布,目标清单打印 gh:/gitee: 的精确 release URL)'+ host 覆盖(`-Djeno.github.host`,内网镜像与测试通道,URL 形状不变)+ **gh: 消费链端到端测试**(模拟 GitHub release layout 的 loopback 服务器:描述符→jar→传递描述符→store→lock 双钉);publish 原生上传顺延至 V1.1(需真实凭证验证)
