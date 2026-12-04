@@ -60,14 +60,14 @@ class WorkspaceSubstitutionTest {
                             java.nio.file.Path.of("run-proof.txt"), core.Core.message());
                 }
             }
-            """, "\"com.example:core\" = \"1.0.0\"", null);
+            """, "\"com.example/core\" = \"local:1.0.0\"", null);
         writeLock(core, "");
         writeLock(web, """
             [[artifacts]]
-            id = "com.example:core"
+            id = "com.example/core"
             version = "1.0.0"
-            source = "central"
-            url = "https://repo.maven.apache.org/maven2/core/core/1.0.0/core-1.0.0.jar"
+            source = "local:../../vendor"
+            url = "file:../../vendor/com/example/core/1.0.0/core-1.0.0.jar"
             sha256 = "%s"
             depth = 1
             """.formatted("c".repeat(64)));
@@ -133,7 +133,7 @@ class WorkspaceSubstitutionTest {
 
         String errors = run(web, new BuildCommand(store, web));
 
-        assertTrue(errors.contains("com.example:core: local 1.2.1, locked 1.0.0"), errors);
+        assertTrue(errors.contains("com.example/core: local 1.2.1, locked 1.0.0"), errors);
     }
 
     @Test
@@ -144,10 +144,10 @@ class WorkspaceSubstitutionTest {
         Files.write(jar, bytes);
         writeLock(web, """
             [[artifacts]]
-            id = "com.example:core"
+            id = "com.example/core"
             version = "1.0.0"
-            source = "central"
-            url = "https://repo.maven.apache.org/maven2/core/core/1.0.0/core-1.0.0.jar"
+            source = "local:../../vendor"
+            url = "file:../../vendor/com/example/core/1.0.0/core-1.0.0.jar"
             sha256 = "%s"
             depth = 1
             """.formatted(digest(bytes)));
@@ -169,10 +169,10 @@ class WorkspaceSubstitutionTest {
         Files.write(jar, bytes);
         writeLock(web, """
             [[artifacts]]
-            id = "com.example:core"
+            id = "com.example/core"
             version = "1.0.0"
-            source = "central"
-            url = "https://repo.maven.apache.org/maven2/core/core/1.0.0/core-1.0.0.jar"
+            source = "local:../../vendor"
+            url = "file:../../vendor/com/example/core/1.0.0/core-1.0.0.jar"
             sha256 = "%s"
             depth = 1
             """.formatted(digest(bytes)));
@@ -216,7 +216,13 @@ class WorkspaceSubstitutionTest {
             """.formatted(name, version,
                 group == null ? "" : "group = \"" + group + "\"\n",
                 name.equals("web") ? "main = \"web.Main\"\n" : "",
-                dependency == null ? "" : "\n[deps]\n" + dependency));
+                dependency == null ? "" : """
+                    [repos.local]
+                    type = "jeno"
+                    url = "../../vendor"
+
+                    [deps]
+                    """ + dependency));
         String packageName = name.equals("core") ? "core" : "web";
         String className = name.equals("core") ? "Core" : "Main";
         Files.createDirectories(dir.resolve("src/main/java/" + packageName));

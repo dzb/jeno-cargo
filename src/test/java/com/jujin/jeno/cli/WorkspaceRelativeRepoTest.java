@@ -62,11 +62,11 @@ class WorkspaceRelativeRepoTest {
             """);
         module(a, "a", "com.example", """
             [repos.v]
-            type = "maven"
+            type = "jeno"
             url = "../vendor-a"
 
             [deps]
-            "com.example:b" = "v:0.1.0"
+            "com.example/b" = "v:0.1.0"
             """, """
             package a;
 
@@ -78,7 +78,7 @@ class WorkspaceRelativeRepoTest {
             """);
         // b's vendor lives beside it; a's vendor serves the published-looking b
         vendor(root.resolve("libs/vendor"), "org.example", "lib", "1.0.0", "lib-bytes");
-        vendor(root.resolve("apps/vendor-a"), "com.example", "b", "0.1.0", "b-jar-bytes");
+        nativeVendor(root.resolve("apps/vendor-a"), "com.example", "b", "0.1.0", "b-jar-bytes");
         Files.writeString(root.resolve("jeno.ws.toml"), """
             [ws]
             modules = ["apps/a", "libs/b"]
@@ -231,6 +231,20 @@ class WorkspaceRelativeRepoTest {
         Files.writeString(dir.resolve("jeno.toml"), header + body);
         Files.writeString(dir.resolve("src/main/java/" + name + "/"
                 + name.substring(0, 1).toUpperCase() + name.substring(1) + ".java"), source);
+    }
+
+    private static void nativeVendor(Path base, String group, String artifact, String version,
+                                     String jarBytes) throws IOException {
+        Path dir = base.resolve(group.replace('.', '/')).resolve(artifact).resolve(version);
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve(artifact + "-" + version + ".jeno.toml"), """
+            [project]
+            name = "%s"
+            group = "%s"
+            version = "%s"
+            """.formatted(artifact, group, version));
+        // A descriptor is enough for resolution; the jar bytes only need to exist.
+        writeJar(dir.resolve(artifact + "-" + version + ".jar"), jarBytes);
     }
 
     private static void vendor(Path base, String group, String artifact, String version,

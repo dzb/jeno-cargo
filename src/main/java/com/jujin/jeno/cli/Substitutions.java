@@ -1,6 +1,7 @@
 package com.jujin.jeno.cli;
 
 import com.jujin.jeno.project.JenoProject;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.ProjectReader;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockedArtifact;
@@ -97,9 +98,7 @@ final class Substitutions {
                 throw new LocalException("cannot read " + moduleDir.resolve("jeno.toml")
                         + " — " + e.getMessage());
             }
-            String id = project.group() == null || project.group().isBlank()
-                    ? project.name()
-                    : project.group() + ":" + project.name();
+            String id = NativeCoordinate.of(project);
             Module module = new Module(moduleDir, id, project.version());
             Module previous = byId.putIfAbsent(id, module);
             if (previous != null) {

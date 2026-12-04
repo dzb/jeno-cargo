@@ -5,6 +5,7 @@ import com.jujin.freeway.commons.json.JsonObject;
 import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.freeway.ioc.annotation.Inject;
 import com.jujin.jeno.project.JenoProject;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.project.Species;
 import com.jujin.jeno.project.ProjectReader;
@@ -28,7 +29,7 @@ import java.util.List;
  * <pre>
  *   jeno publish                    → target/dist/ + upload hint
  *   jeno publish gh:owner/repo     → target/dist/ + GitHub native upload
- *   jeno publish https://host/     → target/dist/ + jeno layout PUT (no group needed)
+ *   jeno publish https://host/     → target/dist/ + group-aware jeno layout PUT
  *                                  and GET-read-back verification of all three files
  *   jeno publish http://192.168.1.39:8080/upload/ → same, plain http on a
  *                                 literal private-network address (warning: not encrypted)
@@ -331,7 +332,8 @@ public final class PublishCommand implements Command {
         if (args.isEmpty()) {
             System.out.println("upload the three files to a GitHub release or a Jeno-native "
                     + "repository, then tell a teammate:");
-            System.out.println("  jeno add \"" + name + "\" gh:<owner>/" + name + "@v" + version);
+            System.out.println("  jeno add \"" + nativeCoordinate(project)
+                    + "\" gh:<owner>/" + name + "@v" + version);
             System.out.println("  (or publish https://host/ — or"
                     + " http://<private-ip>/ on a LAN — to host it yourself)");
             return 0;
@@ -451,17 +453,26 @@ public final class PublishCommand implements Command {
         return 0;
     }
 
+    private static String nativeCoordinate(JenoProject project) {
+        return NativeCoordinate.of(project);
+    }
+
+    private static String nativeDirectory(JenoProject project) {
+        return NativeCoordinate.pathOf(nativeCoordinate(project)) + "/"
+                + project.version() + "/";
+    }
+
     private static String overwriteProblem(Repository repository, JenoProject project,
                                              java.util.Map<String, byte[]> replacements) {
         String root = repository.networkBase();
-        String directory = project.name() + "/" + project.version() + "/";
+        String directory = nativeDirectory(project);
         for (java.util.Map.Entry<String, byte[]> entry : replacements.entrySet()) {
             String url = root + directory + entry.getKey();
             try {
                 byte[] existing = JenoUploads.getIfExists(url, repository.insecure());
                 if (existing != null && !java.util.Arrays.equals(existing, entry.getValue())) {
-                    return "refusing to overwrite " + project.name() + "@" + project.version()
-                            + " " + entry.getKey() + " at " + url
+                    return "refusing to overwrite " + nativeCoordinate(project) + "@"
+                            + project.version() + " " + entry.getKey() + " at " + url
                             + " — a published coordinate is immutable; bump the version";
                 }
             } catch (IOException | InterruptedException e) {
@@ -475,11 +486,10 @@ public final class PublishCommand implements Command {
     }
 
     /**
-     * Publishes the triple to an jeno-layout repository over HTTP:
-     * {@code <base>/<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}}.
-     * The same two-level layout {@code [repos]} reads for an {@code jeno:}
-     * entry, so a library published here needs no platform, account or registry
-     * — and no {@code [project].group}.
+     * Publishes the triple to a jeno-layout repository over HTTP:
+     * {@code <base>/<group path>/<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}}.
+     * The same group-aware layout {@code [repos]} reads for an {@code jeno:}
+     * entry; an unscoped project retains the legacy two-level path.
      *
      * <p>Upload is HTTP PUT (WebDAV/object-store semantics), one file per
      * request, followed by GET-read-back verification. PUT is deliberate: the
@@ -504,7 +514,7 @@ public final class PublishCommand implements Command {
         }
         String target = repository.location();
         String root = repository.networkBase();
-        String directory = project.name() + "/" + project.version() + "/";
+        String directory = nativeDirectory(project);
 
         List<Path> files = List.of(
                 dist.resolve(jarName),
@@ -544,7 +554,7 @@ public final class PublishCommand implements Command {
             System.out.println("  " + Ui.ok("PUT " + url + " (verified)"));
         }
 
-        updateIndex(repository, project.name(), project.version());
+        updateIndex(repository, nativeCoordinate(project), project.version());
 
         System.out.println(Ui.ok("published to " + target + " — consume it with:"));
         printConsumeHint(repository, project);
@@ -558,7 +568,8 @@ public final class PublishCommand implements Command {
         Path directory;
         try {
             directory = ArtifactLocations.localDirectory(repository)
-                    .resolve(project.name()).resolve(project.version());
+                    .resolve(NativeCoordinate.pathOf(nativeCoordinate(project)))
+                    .resolve(project.version());
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + "cannot resolve " + target + " — " + e.getMessage());
             return 1;
@@ -582,7 +593,7 @@ public final class PublishCommand implements Command {
             System.out.println("  " + directory.resolve(file.getFileName()));
         }
 
-        updateIndex(repository, project.name(), project.version());
+        updateIndex(repository, nativeCoordinate(project), project.version());
 
         System.out.println(Ui.ok("published to " + target + " — consume it with:"));
         printConsumeHint(repository, project);
@@ -595,9 +606,9 @@ public final class PublishCommand implements Command {
      * build fact: an unavailable or malformed index is reported as a warning,
      * but the already-published artifact remains a success.
      */
-    private static void updateIndex(Repository repository, String name, String version) {
+    private static void updateIndex(Repository repository, String coordinate, String version) {
         try {
-            JenoIndex.Index index = JenoIndex.update(repository, name, version);
+            JenoIndex.Index index = JenoIndex.update(repository, coordinate, version);
             System.out.println("  " + Ui.ok("index updated: " + JenoIndex.FILE + " ("
                     + index.versions().size() + " version(s))"));
         } catch (RuntimeException e) {
@@ -737,14 +748,14 @@ public final class PublishCommand implements Command {
         }
         if (repository.isLocal()) {
             return ArtifactLocations.localDirectory(repository)
-                    .resolve(project.name()).resolve(project.version())
-                    .resolve(fileName).toUri().toString();
+                    .resolve(NativeCoordinate.pathOf(nativeCoordinate(project)))
+                    .resolve(project.version()).resolve(fileName).toUri().toString();
         }
         String base = repository.networkBase();
         if (!base.endsWith("/")) {
             base += "/";
         }
-        return base + project.name() + "/" + project.version() + "/" + fileName;
+        return base + nativeDirectory(project) + fileName;
     }
 
     private static long sizeOf(Path path) {
@@ -765,7 +776,7 @@ public final class PublishCommand implements Command {
             System.out.println("dry run — would publish "
                     + (plan.target() == null ? "target/dist/" : plan.target()) + ":");
         } else {
-            System.out.println(Ui.ok("published " + plan.project().name() + "@"
+            System.out.println(Ui.ok("published " + nativeCoordinate(plan.project()) + "@"
                     + plan.project().version()
                     + (plan.target() == null ? " into target/dist/" : " to " + plan.target())));
         }
@@ -797,6 +808,10 @@ public final class PublishCommand implements Command {
         }
         JsonObject project = JsonUtils.object();
         project.put("name", plan.project().name());
+        if (plan.project().group() != null) {
+            project.put("group", plan.project().group());
+        }
+        project.put("coordinate", nativeCoordinate(plan.project()));
         project.put("version", plan.project().version());
         JsonResult result = JsonResult.start("publish")
                 .workspace(plan.projectDir(), "single")
@@ -854,7 +869,8 @@ public final class PublishCommand implements Command {
         }
 
         System.out.println(Ui.ok("uploaded; share it with:"));
-        System.out.println("  jeno add \"" + project.name() + "\" " + target + "@" + tag);
+        System.out.println("  jeno add \"" + nativeCoordinate(project) + "\" "
+                + target + "@" + tag);
 
         System.out.println("  " + host + "/" + owner + "/" + repo + "/releases/tag/" + tag);
         return 0;
@@ -960,7 +976,8 @@ public final class PublishCommand implements Command {
         String location = repository.location();
         System.out.println("  [repos.mine]");
         System.out.println("  url = \"" + escape(location) + "\"");
-        System.out.println("  \"" + project.name() + "\" = \"mine:" + project.version() + "\"");
+        System.out.println("  \"" + nativeCoordinate(project) + "\" = \"mine:"
+                + project.version() + "\"");
     }
 
     private static String nativeDescriptorValue(String source, String version) {

@@ -105,7 +105,7 @@ public final class BuildCommand implements Command {
             artifact.put("bytes", treeSize(classes));
             artifacts.add(artifact);
             data.put("artifacts", artifacts);
-            data.put("project", project.name() + "@" + project.version());
+            data.put("project", com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version());
             return JsonWorkspace.ModuleResult.ok(data);
         } catch (IOException | RuntimeException e) {
             return JsonWorkspace.ModuleResult.failed(1, "RESULT_UNREADABLE",

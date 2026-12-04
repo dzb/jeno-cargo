@@ -121,13 +121,22 @@ descriptor does not need the publisher's local `[repos]` alias:
 
 ```toml
 [deps]
-"freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
+"jujin8/freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 ```
 
-The final `@version` is a semver selector; the URL before it is the Jeno
-repository base. The old bare version form remains a sibling of the descriptor's
-actual repository and is what makes a repository mirrorable. The `.jar` URL form
-is still a bare leaf, not this native-source form.
+The native key is `group/name`; the final `@version` is a semver selector and
+the URL before it is the Jeno repository base. The actual grouped layout is:
+
+```text
+https://dzb.github.io/freeway/jujin8/freeway-commons/2.0.2/
+  freeway-commons-2.0.2.jeno.toml
+  freeway-commons-2.0.2.jar
+  freeway-commons-2.0.2.sha256
+```
+
+The old bare version form remains a sibling of the descriptor's actual
+repository and is what makes a repository mirrorable. The `.jar` URL form is
+still a bare leaf, not this native-source form.
 
 A dependency hosted in a private Maven repository can use the same portable
 absolute-source idea without putting credentials or a repository alias in the
@@ -210,12 +219,14 @@ binary-first ecosystem, still fall back to the publisher's own sources jar.)
 
 There is no Jeno registry, and no center it knows about. **A repository is a URL.**
 
-Native artifact names are globally unique within one resolved closure: two
-different sources cannot both provide `common`. The native layout intentionally
-has no group namespace; split or rename artifacts before depending on both.
-Native descriptors also carry hard dependencies only (no Maven-style exclusions,
-optional flags, or platform classifiers), so a conflicting native transitive
-must be changed at its source rather than excluded by the consumer.
+Native coordinates are `group/name` when `[project].group` is set; an unscoped
+legacy project keeps the bare-name form. A group is a logical namespace, not a
+URL and not necessarily a reverse-DNS id: `jujin8/freeway-commons` is valid.
+Within one resolved closure the coordinate is the identity, so the same short
+name in different groups can coexist; the same coordinate from two sources is a
+hard conflict. Native descriptors carry hard dependencies only (no Maven-style
+exclusions, optional flags, or platform classifiers), so a conflicting native
+transitive must be changed at its source rather than excluded by the consumer.
 
 A published remote `name@version` is immutable: re-uploading byte-identical files
 is an idempotent no-op, but different bytes under the same version are refused.
@@ -239,19 +250,22 @@ refused because Jeno writes no POM.
 |---|---|---|
 | GitHub Releases | `gh:owner/repo@v1.2.3` | `jeno publish gh:owner/repo` |
 | ~~Gitee Releases~~ | 已移除:附件匿名下载需令牌,违反零配置;用裸 URL 或自建主机 | — |
-| **your own host** — Jeno layout (default) | `[repos.mine]` `url = "https://my.host/"` (or a literal private-network `http://192.168.x.x/`, with a warning) + `"lib" = "mine:1.2.3"` | `jeno publish mine` (or the full URL) — two levels, no `group` needed |
+| **your own host** — Jeno layout (default) | `[repos.mine]` `url = "https://my.host/"` (or a literal private-network `http://192.168.x.x/`, with a warning) + `"jujin8/lib" = "mine:1.2.3"` | `jeno publish mine` (or the full URL) — grouped native layout |
 | **your own host** — Maven layout (explicit) | `[repos.corp]` `type = "maven"`, `url = "https://nexus.corp/"` + `"com.corp:lib" = "corp:1.2.3"` | readable by Jeno, but **not a publish target**: Jeno writes no POM. Publish the layout with your own tooling, or use the Jeno layout |
 | a local directory | `[repos.vend]` `url = "vendor"` | `jeno publish local:vendor` (writes the triple in place) |
 | any static server | a bare `https://…/x.jar` leaf | upload the jar your way (a leaf carries no descriptor, so it is not a `publish` target) |
 
 The Jeno-native layout is the default and the shortest one: `jeno publish mine`,
 where `[repos.mine]` declares its URL (and may omit `type`), writes
-`<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}` and needs no `[project].group`
-on either side. An explicitly Maven-layout target is **refused**: Jeno generates no POM, so
+`[<group path>/]<name>/<version>/<name>-<version>.{jar,jeno.toml,sha256}`.
+Set `[project].group` to namespace a public artifact; dots in the group become
+directory separators, so group `jujin8` and name `freeway-commons` publish under
+`jujin8/freeway-commons/`. An unscoped legacy project keeps the two-level layout.
+An explicitly Maven-layout target is **refused**: Jeno generates no POM, so
 neither Jeno nor Maven could read the triple back. Maven repositories remain
-readable (`[repos.<name>] type = "maven"`); publishing into one needs a POM generator,
-which Jeno does not have. A dependency names its repository in the value
-(`corp:1.2.3`); repository-group tables such as `[deps.corp]` are no longer
+readable (`[repos.<name>] type = "maven"`); publishing into one needs a POM
+generator, which Jeno does not have. A dependency names its repository in the
+value (`corp:1.2.3`); repository-group tables such as `[deps.corp]` are no longer
 accepted.
 
 When upgrading an existing manifest, add `type = "maven"` to structured
@@ -487,7 +501,7 @@ curl -fsSL https://host/app/install.sh | bash
 A named Jeno-native repository may publish a per-artifact version index:
 
 ```text
-<base>/<name>/index.jeno.toml
+<base>/<group path>/<name>/index.jeno.toml
 ```
 
 ```toml
@@ -514,7 +528,7 @@ jeno add widget --repo mine
 jeno outdated
 ```
 
-`outdated` reads `<base>/<name>/index.jeno.toml` for named Jeno artifacts. If
+`outdated` reads `<base>/<group path>/<name>/index.jeno.toml` for named Jeno artifacts. If
 the index is missing, the row is reported as `not checked`; build and lock never
 fail because an index is absent. Global cross-repository search remains a
 separate catalog feature and is intentionally not implied by this index.
@@ -624,6 +638,7 @@ program because everything after the target is the program's.
 {
   "artifact": {
     "id": "acme:widget",
+    "coordinate": "acme:widget",
     "group": "acme",
     "artifact": "widget",
     "version": "1.2.0",

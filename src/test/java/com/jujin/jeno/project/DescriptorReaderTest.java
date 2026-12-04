@@ -134,6 +134,29 @@ class DescriptorReaderTest {
     }
 
     @Test
+    void groupedDescriptorInfersSiblingNamespaceAndValidatesGroup() {
+        String descriptor = """
+            [project]
+            name = "freeway-db"
+            group = "jujin8"
+            version = "2.0.2"
+
+            [deps]
+            "freeway-commons" = "2.0.2"
+            """;
+        Descriptor parsed = DescriptorReader.parse(descriptor,
+                "jujin8/freeway-db", "2.0.2", "jeno:https://repo.example/");
+
+        assertEquals("jujin8", parsed.group());
+        assertEquals("jujin8/freeway-commons", parsed.requirements().getFirst().id());
+
+        ProjectException mismatch = assertThrows(ProjectException.class,
+                () -> DescriptorReader.parse(descriptor,
+                        "other/freeway-db", "2.0.2", "jeno:https://repo.example/"));
+        assertTrue(mismatch.getMessage().contains("group"), mismatch.getMessage());
+    }
+
+    @Test
     void descriptorsRejectUnknownKeysWithTheirPosition() {
         ProjectException error = assertThrows(ProjectException.class,
             () -> DescriptorReader.parse("""

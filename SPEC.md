@@ -35,7 +35,7 @@ array-table   = "[[" dotted-key "]]"                ; 仅 jeno.lock 使用
 keyval        = key ws "=" ws value
 key           = bare-key / quoted-string
 bare-key      = 1*( A-Z / a-z / 0-9 / "_" / "-" )
-quoted-string = 基础字符串(作键时容纳 "group:artifact")
+quoted-string = 基础字符串(作键时容纳 "group:artifact" / "group/name")
 value         = basic-string / integer / boolean / string-array
 string-array  = "[" ws basic-string *( "," ws basic-string ) [","] ws "]"
 ```
@@ -58,7 +58,7 @@ string-array  = "[" ws basic-string *( "," ws basic-string ) [","] ws "]"
 | 字段 | 类型 | 必填 | 规则 |
 |---|---|---|---|
 | `name` | 字符串 | 是 | `^[a-z][a-z0-9-]*$`(用作 Jeno 原生发布的 artifact 名) |
-| `group` | 字符串 | 否 | 反向域名 id(`com.jujin8.jeno`)。写入描述符时它只是**标识事实**(`jeno info` 展示);Jeno 只发布 Jeno 布局,**不写 Maven 布局**,所以它不参与任何发布路径。消费 Maven 仓库时坐标仍是 `group:artifact`(读取侧,不变)。原生工件一律用工件名寻址,不存在 `group:artifact` 的形式 |
+| `group` | 字符串 | 否 | native namespace,也可承接 Maven groupId 的心智;不强制反向域名,`jujin8` 与 `com.jujin8.freeway` 都合法。设置后 native 坐标是 `group/name`:group 进入仓库路径、descriptor 坐标和 lock id;未设置时保留裸名坐标。点号在物理路径中转为目录分隔符 |
 | `version` | 字符串 | 是 | Jeno 原生发布时必须 semver(§2.4) |
 | `main` | 字符串 | 否 | 主类全名。`jeno run` 缺参时的入口;`jeno package` 写进 MANIFEST 的 `Main-Class`;`jeno bundle` 写进 launcher |
 | `summary` | 字符串 | 否 | 一句话说明。写入发布描述符,由 `jeno info` 展示 |
@@ -94,7 +94,7 @@ key = 坐标,value 形态决定物种:
 | `"1.2.3"` | central | 版本字符串非空、无空白;**禁止 version ranges**(`[1.0,2.0)`)。带 classifier 的依赖沿 pom 传递时,classifier 是身份的一部分(`group:artifact:classifier`),URL 为 `artifact-version-classifier.jar` |
 | `"corp:1.2.3"` | 命名仓库 | 只查 `corp` 这个仓库,**不回退**;`corp` 必须在 `[repos]` 里声明(否则报错并列出可用仓库名);版本规则与 central 相同(非空、无空白、禁 ranges/snapshot)。若 `corp` 是 Maven 布局 → 读 pom;若是 Jeno layout 仓库 → 读描述符(见下) |
 | `"gh:owner/repo@tag"` | Jeno 原生 | tag 为可选 `v` 前缀 + semver;展开规则见 §2.2 |
-| `"https://<jeno-repo-base>/@1.2.3"` | 绝对 Jeno 原生 source | key 是 native artifact name,URL base 必须是网络 Jeno 仓库,末尾 `@version` 是 semver;不需要消费者声明同名 alias。私有网络 `http://<literal-ip>/…/@1.2.3` 同样允许 |
+| `"https://<jeno-repo-base>/@1.2.3"` | 绝对 Jeno 原生 source | key 是 native coordinate(`group/name`;未分组时是裸名),URL base 必须是网络 Jeno 仓库,末尾 `@version` 是 semver;不需要消费者声明同名 alias。私有网络 `http://<literal-ip>/…/@1.2.3` 同样允许 |
 | `"maven:https://<maven-repo-base>/@1.2.3"` | 绝对 Maven source | key 是 `group:artifact`,URL base 必须是网络 Maven 仓库,末尾 `@version` 是 semver;descriptor-safe,不需要 repository alias。网络私有 `http://<literal-ip>/…/@…` 同样允许;`maven:local:` 不允许写进 descriptor |
 | `"https://…/x.jar"` | 裸 URL(叶子) | 必须 https、以 `.jar` 结尾 |
 
@@ -102,11 +102,14 @@ key = 坐标,value 形态决定物种:
 `[repos.mine]` 省略 `type` 即 Jeno layout,`url = "https://repo.example/"` 或本地 `url = "../vendor"`。
 仓库声明只接受结构化 `[repos.<name>]` 表;旧字符串声明(`mine = "https://…"`、
 `mine = "jeno:local:…"` 等)已移除,读到即报可执行的迁移错误。
-发布物三件套平铺在 `<base>/<name>/<version>/` 下(`<name>` = 发布方 `[project].name`),
-**不需要 `[project].group`**。传输可以是 HTTPS、字面私有网络 HTTP(LAN 专用)或本地目录
+发布物三件套位于 `<base>/<group path>/<name>/<version>/` 下(`<name>` = 发布方
+`[project].name`;group 中的点号转为路径分隔)。设置 `[project].group` 后 native 坐标是
+`group/name`;未设置时保留旧的 `<base>/<name>/<version>/` 裸名布局。传输可以是 HTTPS、
+字面私有网络 HTTP(LAN 专用)或本地目录
 (`~` 展开、相对路径相对项目根;`jeno publish local:<dir>` 直接写入)。
-依赖写成 `"<name>" = "mine:<semver>"`;元数据取自同目录的
-`.jeno.toml` 描述符,`[project].name` 必须与 key 一致(由 `DescriptorReader` 校验)。描述符里的裸名+裸版本
+依赖写成 `"<group>/<name>" = "mine:<semver>"`(未分组时是裸名)；元数据取自同目录的
+`.jeno.toml` 描述符,key 的短名和 group 必须与描述符 `[project].name` / `[project].group` 一致
+(由 `DescriptorReader` 校验)。描述符里的裸名+裸版本
 指向同一仓库的兄弟工件(描述符只写事实,不写仓库规则)——**这条兄弟规则仅适用于从 Jeno layout
 仓库取到的描述符**;从 `gh:` 取到的描述符里写裸名不会变成同仓库,仍按 Central 坐标报错。
 `http://` 只接受**字面私有网络地址**(localhost/127/8、10/8、
@@ -117,13 +120,13 @@ store 索引与 `--offline` 行为不变。
 
 ```toml
 [deps]
-"freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
+"jujin8/freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 ```
 
 这不是一个字面 GET 的 URL；实际布局仍是：
 
 ```text
-https://dzb.github.io/freeway/freeway-commons/2.0.2/
+https://dzb.github.io/freeway/jujin8/freeway-commons/2.0.2/
   freeway-commons-2.0.2.jeno.toml
   freeway-commons-2.0.2.jar
   freeway-commons-2.0.2.sha256
@@ -133,8 +136,8 @@ https://dzb.github.io/freeway/freeway-commons/2.0.2/
 本地 Jeno 来源(`[repos]` 的本地目录)不能作为 absolute native source 写进 descriptor；
 它仍只能在发布方 manifest 中通过 `[repos]` alias 表达，或作为同仓库 sibling。
 
-Native artifact name 在一个解析闭包内全局唯一(没有 namespace);两个不同 source
-提供同名 artifact 是硬冲突。Native descriptor 的依赖是硬依赖,不表达 Maven
+Native coordinate（`group/name`，未分组时是裸名）在一个解析闭包内唯一；两个不同 source
+提供同一 coordinate 是硬冲突。短名相同但 group 不同可以共存。Native descriptor 的依赖是硬依赖,不表达 Maven
 exclusions/optional/classifier/platform variant;需要这些语义时应使用 Maven 依赖或
 从发布源修正 native descriptor。
 
@@ -240,7 +243,7 @@ Maven 必须显式写 `type = "maven"`。
 
 **[overrides]**
 
-- key = 依赖 id(引号字符串:`group:artifact`、Jeno 原生 artifact name、GH/repo name 或 URL name),value = 版本字符串
+- key = 依赖 id(引号字符串:Maven `group:artifact`、Jeno native `group/name`、GH/repo name 或 URL name),value = 版本字符串
 - central 物种:任意 Maven 版本字符串;Jeno 原生物种:必须 semver;URL 物种无版本概念 → 其 id 出现在此 → 报错
 - 语义:MVS 之上的显式钉定——收敛时该 id 直接取 override 版本,忽略其他来源的版本约束;跨 major 硬冲突在 override 应用**之后**检查(它是合法出口)
 - 解析后闭包中不存在该 id → 告警(提示清理残留声明)
@@ -340,7 +343,7 @@ gh:{owner}/{repo}@{tag}
 ```toml
 [project]
 name = "mylib"            # 必填;必须与文件名 artifact 段一致,否则报错
-group = "com.example"     # 可选;标识事实,由 jeno info 展示;原生工件用工件名寻址,无 group:artifact
+group = "jujin8"          # 可选;native namespace,坐标变为 jujin8/mylib
 version = "1.2.0"         # 必填;必须与文件名 version 段一致,否则报错
 summary = "..."           # 可选;一句话说明这个库是做什么的(供 jeno info 展示)
 homepage = "https://..."  # 可选;必须 https;项目主页
@@ -351,7 +354,7 @@ version = 21              # 可选;语义同 §2.1 [java]
 
 [deps]                    # 可选;物种仅限 central / gh: / absolute Jeno source / URL
 "com.example:foo" = "1.2.3"
-"freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
+"jujin8/freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 
 [deps-api]                # 可选;必须是 [deps] 中已有声明的 exact 副本
 "com.example:foo" = "1.2.3"
@@ -370,8 +373,9 @@ descriptor 可以携带 absolute native source（`https://…/@version`），但
 描述符 `[deps]` 参与消费方闭包与深度预算,与消费方直接依赖同等对待。
 `[deps-api]` 标记其中哪些依赖通过 API 闭包进入消费者的编译 classpath;普通
 descriptor 依赖仍只进 runtime classpath。
-descriptor 中的裸版本（`"gadget" = "0.9.0"`）仍是当前 descriptor 实际所在仓库的 sibling；
-需要跨仓库时必须写 absolute native source（`"freeway-commons" = "https://…/@2.0.2"`）。
+descriptor 中的裸版本（`"gadget" = "0.9.0"`）仍是当前 descriptor 实际所在仓库的 sibling，
+并从 descriptor 的 group 继承 namespace；需要跨仓库时必须写 absolute native source
+（`"jujin8/freeway-commons" = "https://…/@2.0.2"`）。
 
 `[project]` 的 `summary` / `homepage` / `license` 是**标识事实**:发布后不可变、不参与解析、
 仅由 `jeno info` 读取展示。它们与 `[deps]` 同属"发布物里的事实",不是规则。
@@ -399,7 +403,7 @@ descriptor 中的裸版本（`"gadget" = "0.9.0"`）仍是当前 descriptor 实�
 # v1/v2 无 marker 或旧 marker 文件按旧 grammar 读取;未来 > 当前支持的版本直接拒绝
 # api = true 只在通过显式 [deps-api] 边可达时出现
 [[artifacts]]
-id = "com.example:foo"    # central: "group:artifact";Jeno native: artifact name
+id = "com.example:foo"    # Maven: "group:artifact"; Jeno native: "group/name" or bare name
 version = "1.2.3"
 source = "central"        # "central" / "gh:owner/repo" / "url" /
                           # "https://…" (jeno-native,默认) / "local:…" (jeno local) /
@@ -482,7 +486,7 @@ modules = ["libs/core", "apps/web"]
 | 命令 | 契约 |
 |---|---|
 | `jeno init [--pom] [--ws] [--force] [paths...]` | 写 `jeno.toml` 骨架;`--pom` 从 `pom.xml` 迁移并逐条报告不可表达的事实——本地 parent 从 `relativePath` 读取,本地不存在时经 store 从 Central 读取远端 parent 与 `scope=import` 的 BOM(递归其 parent/嵌套 BOM,`--offline` 只用已缓存内容,深度上限 8);快照/私有仓库 BOM 不自动解析;`[java].version` 从 `maven.compiler.release`/`java.version`/`maven.compiler.target`/`source` 推导;`--ws` 写 `jeno.ws.toml`(§5),此时 `paths...` 可显式指定模块目录。**工作区根目录拒绝 `init`/`--pom`/`--force`**(exit 1),`--ws` 仍可用 |
-| `jeno add <key> [value] [--repo <name>]` | key: `group:artifact`(Central)、裸名(搜索)、`owner/repo@tag`(原生简写)。value: `1.2.3`、`<repo>:1.2.3`、`gh:owner/repo@tag`、absolute native `https://repo.example/@1.2.3`、裸 `https://...jar`。无 value 时:`group:artifact`/裸名只查询,不写 `jeno.toml`(查询成功 exit 0);`--repo <name>` 读取该 named Jeno-native repository 的 `<base>/<name>/index.jeno.toml` 并列出版本;`owner/repo@tag` 会写入 `[deps]` 并重锁 |
+| `jeno add <key> [value] [--repo <name>]` | key: Maven `group:artifact`(Central)、native `group/name`、裸名(搜索)、`owner/repo@tag`(GitHub 原生简写)。value: `1.2.3`、`<repo>:1.2.3`、`gh:owner/repo@tag`、absolute native `https://repo.example/@1.2.3`、裸 `https://...jar`。无 value 时:`group:artifact`/裸名只查询,不写 `jeno.toml`(查询成功 exit 0);`--repo <name>` 读取该 named Jeno-native repository 的 `group/name` index 并列出版本;`owner/repo@tag` 会写入 `[deps]` 并重锁 |
 | `jeno remove <id>` | 删除一行声明并重锁 |
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
@@ -496,7 +500,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno bundle [--toolchain]` | `target/dist/<name>-<version>/`(bin/<name>、bin/<name>.cmd、lib/、install.sh、uninstall.sh、SHA256SUMS)+ `.tar.gz`。需要 `[project].main`(缺失即报错);install.sh 的 JDK 要求取 `[java].version`,未声明则取构建 JDK major;安装前用 `sha256sum -c`/`shasum -a 256 -c` 校验 SHA256SUMS,lib/bin 经 staging 交换并保留 store/config;默认不带 toolchain,`--toolchain` 才把 `[toolchain].jars` 对应的锁工件写入 `lib/toolchain`;未在锁图中出现的 toolchain id 是错误 |
 | `jeno clean [--target (default) \| --dist]` | 默认整棵删 `target/`;`--dist` 只删 `target/dist/` 保留 classes;永不触碰 store |
 | `jeno cache dir \| size \| prune \| purge [--dry-run] [--yes]` | `dir`/`size` 只读;`prune` 删可证明无用之物,无需确认;`purge` 删 store 与 sources,是**破坏性**命令——无 `--yes` 时打印路径/大小并 exit 2,`--dry-run` 只展示不删除(exit 0),`--yes` 才执行;`clean` 是兼容 alias,支持同样 flags |
-| `jeno outdated [--json] [--dev]` | **只读 `jeno.lock`**(不需要 `jeno.toml`);已钉版本 vs 仓库可用版本;默认只查 MAIN,`--dev` 含 dev/processor;Central 用 `maven-metadata.xml`,named Jeno-native 用 `<base>/<name>/index.jeno.toml`;索引缺失的 Jeno row 列为 `not checked`;`gh:`/`url:` 以及 Maven-layout 的 `local:` 仍不可检查(local Jeno repo 有 index 时可比较);跨 major 单列;完成即 exit 0(有更新也是 0) |
+| `jeno outdated [--json] [--dev]` | **只读 `jeno.lock`**(不需要 `jeno.toml`);已钉版本 vs 仓库可用版本;默认只查 MAIN,`--dev` 含 dev/processor;Central 用 `maven-metadata.xml`,named Jeno-native 用 `<base>/<group path>/<name>/index.jeno.toml`;索引缺失的 Jeno row 列为 `not checked`;`gh:`/`url:` 以及 Maven-layout 的 `local:` 仍不可检查(local Jeno repo 有 index 时可比较);跨 major 单列;完成即 exit 0(有更新也是 0) |
 | `jeno doctor` | **只读**本地诊断:检查当前项目或 workspace 每个模块的 `jeno.toml`/`jeno.lock` 是否存在且可解析,报告旧名文件(Jeno **不会**读取它们,命令会给出改名提示),并检查 XDG store/sources/locks 路径可写性;不解析依赖、不写文件、不访问网络。健康 exit 0,有问题 exit 1,带参数 exit 2 |
 | `jeno audit [--json] [--dev]` | OSV 漏洞查询;默认只查 MAIN,`--dev` 才含 dev/processor;只查 Central 坐标,其余列 `notChecked` 并给原因;漏洞或查询失败 exit 1 |
 | `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不解析依赖、不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
@@ -615,7 +619,7 @@ summary:    {modules, passedModules, failedModules, checks, ...}
 `{mode: compile|test, classpath, entries[], file?, written?}`。
 
 `info --json` 输出消费视图:
-`{artifact:{id,group?,artifact,version,sha256,metaSha256?},
+`{artifact:{id,group?,coordinate,artifact,version,sha256,metaSha256?},
 provenance:{source,url,readableUrl,repository?,layout,transport?,jar,metadata?},
 descriptor?:{name,group?,version,javaVersion?,summary?,homepage?,license?,
 dependencies[{id,species,version?,tag?,repository?,source?,classifier?,api}],retract?},
@@ -815,7 +819,7 @@ local 替换标记。它不改变 lock 内容，也不拒绝 workspace 的拓扑
 
 生成在 `target/dist/`;`jeno package` 产出 jar,`jeno publish` 写描述符与 sha256。
 发布**只发 Jeno 布局**:`https://` 或私有网络 `http://<literal-ip>` 的
-`<base>/<name>/<version>/`,或 `local:<dir>` 的同构目录。Maven 布局(`maven:...`,需要 POM)不是发布目标(§6.6)。
+`<base>/<group path>/<name>/<version>/`(未分组时仍是 `<base>/<name>/<version>/`),或 `local:<dir>` 的同构目录。Maven 布局(`maven:...`,需要 POM)不是发布目标(§6.6)。
 HTTP 上传为 PUT,并以 GET 回读三件套做逐字节校验;目标主机必须是可写且可读的
 PUT 端点,读路径使用 host 级读凭证(§6.6)。非 loopback 的明文 HTTP 会提示流量与
 token 未加密。远端 Native 发布坐标 `name@version` 不可变:完全相同字节的重试是幂等的,
@@ -828,7 +832,7 @@ token 未加密。远端 Native 发布坐标 `name@version` 不可变:完全相�
 布局：
 
 ```text
-<base>/<name>/index.jeno.toml
+<base>/<group path>/<name>/index.jeno.toml
 ```
 
 schema：
@@ -842,12 +846,12 @@ versions = ["1.0.0", "1.1.0", "1.2.0"]
 规则：
 
 - 只存在于 named Jeno-native repository；不存 jar、descriptor 或 sha256
-- `name` 必须与路径中的 artifact name 一致
+- `name` 必须与路径中的 short artifact name 一致；group 由索引路径限定
 - `versions` 是 Jeno-native semver 数组，排序稳定
 - `jeno publish` 在 named repository 的三件套上传并回读校验后自动更新
 - 更新失败不阻塞 artifact 发布，但会输出 warning，并让 `outdated` 暂时标记为未检查
 - index 不进入 `jeno.lock`，不影响 `build`/`lock` 的字节解析
-- `jeno add <name> --repo <repo>` 读取它来列版本；没有 index 时仍可用显式 `<repo>:<version>`
+- `jeno add <group/name> --repo <repo>` 读取它来列版本；没有 index 时仍可用显式 `<repo>:<version>`
 - `jeno outdated` 对 lock 中 `source` 为该 named Jeno repository 的 row 读取它；
   缺失或损坏时分别降级为 `not checked` / `failures`
 - global cross-repository search 不属于本 index；它需要独立 catalog

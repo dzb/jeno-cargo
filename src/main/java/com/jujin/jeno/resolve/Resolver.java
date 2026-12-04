@@ -331,8 +331,11 @@ public final class Resolver {
                                     + template.owner() + "/" + template.repo() + "@" + version
                                     + " was found on the source");
                         }
+                        String expectedNative = com.jujin.jeno.project.NativeCoordinate
+                                .groupOf(template.id()) == null
+                                ? template.repo() : template.id();
                         Descriptor descriptor = DescriptorReader.parse(text,
-                                template.repo(), version);
+                                expectedNative, version);
                         List<Edge> edges = descriptor.requirements().stream()
                                 .map(requirement -> new Edge(requirement,
                                         Set.<PomDependency.Exclusion>of(),

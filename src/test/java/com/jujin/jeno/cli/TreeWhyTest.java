@@ -400,10 +400,10 @@ class TreeWhyTest {
 
     @Test
     void treeJsonMarksTheScopeAndTheWorkspaceLocalPath() throws Exception {
-        // a local Maven repository supplies the metadata; the workspace module
-        // supplies the bytes, so the JSON carries both scope and local path
+        // a local Jeno repository supplies the descriptor; the workspace
+        // module supplies the bytes, so the JSON carries both scope and path
         Path repo = dir.resolve("vendor");
-        pom(repo, "com/example/core/1.0.0", "core", "1.0.0", "");
+        nativeVendor(repo, "com.example", "core", "1.0.0");
         Path module = dir.resolve("libs/core");
         Files.createDirectories(module);
         Files.writeString(module.resolve("jeno.toml"), """
@@ -420,11 +420,11 @@ class TreeWhyTest {
             version = "0.1.0"
 
             [repos.v]
-            type = "maven"
+            type = "jeno"
             url = "../vendor"
 
             [deps]
-            "com.example:core" = "v:1.0.0"
+            "com.example/core" = "v:1.0.0"
             """);
         Files.writeString(dir.resolve("jeno.ws.toml"), """
             [ws]
@@ -433,11 +433,10 @@ class TreeWhyTest {
         ArtifactStore store = new ArtifactStore(dir.resolve("store"));
         com.jujin.jeno.resolve.ArtifactLocations.useProjectRoot(app);
         var pomSource = new com.jujin.jeno.store.StorePomSource(store);
-        new LockService(store, pomSource,
-                text -> { throw new IllegalStateException("no natives here"); }).refresh(app);
+        var descriptorSource = new com.jujin.jeno.store.StoreDescriptorSource(store);
+        new LockService(store, pomSource, descriptorSource).refresh(app);
 
-        TreeCommand tree = new TreeCommand(store, pomSource,
-                text -> { throw new IllegalStateException("no natives here"); }, app);
+        TreeCommand tree = new TreeCommand(store, pomSource, descriptorSource, app);
         assertEquals(0, tree.execute(List.of("--json")));
 
         var root = com.jujin.freeway.commons.json.JsonUtils.parseObject(readConsole());
@@ -728,6 +727,19 @@ class TreeWhyTest {
             from += needle.length();
         }
         return total;
+    }
+
+    private void nativeVendor(Path repo, String group, String artifact, String version)
+            throws IOException {
+        Path dir = repo.resolve(group.replace('.', '/')).resolve(artifact).resolve(version);
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve(artifact + "-" + version + ".jeno.toml"), """
+            [project]
+            name = "%s"
+            group = "%s"
+            version = "%s"
+            """.formatted(artifact, group, version));
+        Files.write(dir.resolve(artifact + "-" + version + ".jar"), new byte[0]);
     }
 
     private void pom(Path repo, String layout, String artifactId, String version,

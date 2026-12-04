@@ -1003,6 +1003,85 @@ class ResolverTest {
     }
 
     @Test
+    void groupedNativeSourcesUseGroupPathsAndSiblingNamespace() {
+        String base = "jeno:https://repo.example/";
+        String db = "https://repo.example/jujin8/freeway-db/2.0.2/"
+                + "freeway-db-2.0.2.jeno.toml";
+        String commons = "https://repo.example/jujin8/freeway-commons/2.0.2/"
+                + "freeway-commons-2.0.2.jeno.toml";
+        DescriptorSource descriptors = url -> {
+            if (url.equals(db)) {
+                return """
+                    [project]
+                    name = "freeway-db"
+                    group = "jujin8"
+                    version = "2.0.2"
+
+                    [deps]
+                    "freeway-commons" = "2.0.2"
+                    """;
+            }
+            if (url.equals(commons)) {
+                return """
+                    [project]
+                    name = "freeway-commons"
+                    group = "jujin8"
+                    version = "2.0.2"
+                    """;
+            }
+            throw new IllegalStateException("unexpected descriptor " + url);
+        };
+
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "jujin8/freeway-db" = "https://repo.example/@2.0.2"
+            """), pomSource(), descriptors);
+
+        assertEquals(base, artifact(graph, "jujin8/freeway-db").source());
+        assertEquals(base, artifact(graph, "jujin8/freeway-commons").source());
+        assertTrue(artifact(graph, "jujin8/freeway-db").jarUrl()
+                .contains("/jujin8/freeway-db/2.0.2/freeway-db-2.0.2.jar"));
+        assertEquals(java.util.Set.of("jujin8/freeway-db", "jujin8/freeway-commons"),
+                graph.artifacts().stream()
+                        .map(ResolvedGraph.ResolvedArtifact::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
+    void aGroupedGithubReleaseKeepsItsNativeCoordinate() {
+        String descriptorUrl = "https://github.com/acme/widget/releases/download/v1.0.0/"
+                + "widget-1.0.0.jeno.toml";
+        DescriptorSource descriptors = url -> {
+            if (url.equals(descriptorUrl)) {
+                return """
+                    [project]
+                    name = "widget"
+                    group = "jujin8"
+                    version = "1.0.0"
+                    """;
+            }
+            throw new IllegalStateException("unexpected descriptor " + url);
+        };
+
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "jujin8/widget" = "gh:acme/widget@v1.0.0"
+            """), pomSource(), descriptors);
+
+        assertEquals("jujin8/widget", graph.artifacts().getFirst().id());
+        assertEquals("gh:acme/widget",
+                artifact(graph, "jujin8/widget").source());
+    }
+
+    @Test
     void absoluteMavenSourcesResolveAndPropagateTheirRepositoryBase() {
         java.util.concurrent.atomic.AtomicReference<String> seen = new java.util.concurrent.atomic.AtomicReference<>();
         PomSource poms = (group, artifact, version, repositoryBase) -> {

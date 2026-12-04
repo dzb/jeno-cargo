@@ -153,7 +153,7 @@ public final class TreeCommand implements Command {
             return 0;
         }
 
-        System.out.println(Ui.strong(project.name() + "@" + project.version())
+        System.out.println(Ui.strong(com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version())
                 + Ui.dim(" (budget " + project.maxDepth() + ")"));
 
         List<Requirement> requirements = new ArrayList<>(project.requirements());
@@ -213,6 +213,11 @@ public final class TreeCommand implements Command {
         root.put("diagnostics", com.jujin.freeway.commons.json.JsonUtils.array());
         var identity = com.jujin.freeway.commons.json.JsonUtils.object();
         identity.put("name", project.name());
+        if (project.group() != null) {
+            identity.put("group", project.group());
+        }
+        identity.put("coordinate",
+                com.jujin.jeno.project.NativeCoordinate.of(project));
         identity.put("version", project.version());
         root.put("project", identity);
         root.put("budget", project.maxDepth());

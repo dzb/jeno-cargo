@@ -173,7 +173,8 @@ public final class DoctorCommand implements Command {
         } else {
             try {
                 project = ProjectReader.parse(Files.readString(manifest));
-                checks.add(CheckResult.ok("manifest", "jeno.toml (" + project.name() + "@"
+                checks.add(CheckResult.ok("manifest", "jeno.toml ("
+                        + com.jujin.jeno.project.NativeCoordinate.of(project) + "@"
                         + project.version() + ")"));
             } catch (IOException | RuntimeException e) {
                 String message = e.getMessage();
@@ -270,6 +271,11 @@ public final class DoctorCommand implements Command {
             if (module.project() != null) {
                 JsonObject identity = JsonUtils.object();
                 identity.put("name", module.project().name());
+                if (module.project().group() != null) {
+                    identity.put("group", module.project().group());
+                }
+                identity.put("coordinate",
+                        com.jujin.jeno.project.NativeCoordinate.of(module.project()));
                 identity.put("version", module.project().version());
                 entry.put("project", identity);
             }

@@ -113,7 +113,8 @@ modules = ["libs/core", "libs/util", "apps/web", "tools/cli"]
 
 ### 6.1 替换规则
 
-模块 id 来自 `[project].group + .name`(无 group 时用 `name`,与原生工件约定一致)。
+模块 id 来自 native coordinate：`[project].group + "/" + [project].name`(无 group 时用
+`name`,与原生工件约定一致)。`group` 是逻辑 namespace,不强制反向域名。
 消费者解析出的某个工件命中映射时:
 
 | 检查 | 不通过 |
@@ -124,12 +125,11 @@ modules = ["libs/core", "libs/util", "apps/web", "tools/cli"]
 第二条不需要新文件:`jeno build` 本来就会写这个资源。它比 mtime 可靠(git checkout
 会刷新 mtime)。
 
-**前提一:模块的 id 必须等于它被引用时的坐标。** 替换按 `id` 匹配,而 `id` 是
-`[project].group + ":" + [project].name`(无 group 时只有 name)。从 Maven 迁来的模块
-往往只写了 `name`,于是它的 id 是 `freeway-http`,而别人声明的是
-`com.jujin8.freeway:freeway-http` —— 两边对不上,替换**静默不生效**,拓扑排序也会因为
-没有边而退化成字母序。真机验证时踩过:补上 `group = "com.jujin8.freeway"` 之后,
-替换与排序同时恢复正常。
+**前提一:模块的 id 必须等于它被引用时的 native coordinate。** 替换按 `id` 匹配,而
+`id` 是 `group/name`(无 group 时只有 name)。从旧版或 Maven 迁来的模块如果只写了
+`name`,它的 id 是 `freeway-http`,而 grouped 依赖声明的是 `jujin8/freeway-http` ——
+两边对不上,替换**静默不生效**,拓扑排序也会因为没有边而退化成字母序。迁移时统一
+补上 `group = "jujin8"` 后,替换与排序同时恢复正常。
 
 **前提二:兄弟模块的坐标仍必须可解析。** 替换发生在装配阶段,解析照旧——所以兄弟模块的
 `id + version` 必须能被 `[repos]` 里某个仓库解析出来(`jeno.lock` 里要有那一行)。一个

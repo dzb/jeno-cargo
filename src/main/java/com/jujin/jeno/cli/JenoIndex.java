@@ -1,6 +1,7 @@
 package com.jujin.jeno.cli;
 
 import com.jujin.freeway.commons.toml.TomlUtils;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.resolve.Versions;
@@ -24,7 +25,7 @@ import java.util.Set;
 
 /**
  * One {@code index.jeno.toml} beside a named jeno artifact:
- * {@code <base>/<name>/index.jeno.toml}. It lists the versions a named jeno
+ * {@code <base>/<group path>/<name>/index.jeno.toml}. It lists the versions a named jeno
  * repository publishes for that artifact. It is discovery metadata only: the
  * artifact descriptor and the lockfile remain the source of truth.
  */
@@ -32,9 +33,6 @@ final class JenoIndex {
 
     static final String FILE = "index.jeno.toml";
     static final int SCHEMA_VERSION = 1;
-    private static final java.util.regex.Pattern ARTIFACT_NAME =
-            java.util.regex.Pattern.compile("[a-z][a-z0-9-]*");
-
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -46,8 +44,8 @@ final class JenoIndex {
             versions = List.copyOf(versions);
         }
 
-        static Index empty(String name) {
-            return new Index(name, List.of());
+        static Index empty(String coordinate) {
+            return new Index(NativeCoordinate.nameOf(coordinate), List.of());
         }
 
         Index withVersion(String version) {
@@ -110,7 +108,7 @@ final class JenoIndex {
     /** Add {@code version} to the artifact's index and write it back. */
     static Index update(Repository repository, String artifactName, String version) {
         Index updated = readOrEmpty(repository, artifactName).withVersion(version);
-        write(repository, updated);
+        write(repository, artifactName, updated);
         return updated;
     }
 
@@ -137,9 +135,11 @@ final class JenoIndex {
         if (!(nameValue instanceof String name) || name.isBlank()) {
             throw new IndexException(source + ": name must be a non-blank string");
         }
-        if (!name.equals(expectedName)) {
+        String expectedShortName = NativeCoordinate.nameOf(expectedName);
+        if (!name.equals(expectedShortName)) {
             throw new IndexException(source + ": index names '" + name
-                    + "' but was read for '" + expectedName + "'");
+                    + "' but was read for '" + expectedName + "' (native name '"
+                    + expectedShortName + "')");
         }
         Object versionsValue = root.get("versions");
         if (!(versionsValue instanceof List<?> rawVersions)) {
@@ -184,7 +184,7 @@ final class JenoIndex {
     }
 
     private static String fetch(Repository repository, String artifactName) {
-        validateArtifactName(artifactName);
+        validateCoordinate(artifactName);
         if (repository.layout() != Repository.Layout.JENO) {
             throw new IndexException("index.jeno.toml only exists for jeno-layout repositories");
         }
@@ -237,11 +237,11 @@ final class JenoIndex {
         throw new IndexException("cannot fetch " + url);
     }
 
-    private static void write(Repository repository, Index index) {
-        validateArtifactName(index.name());
+    private static void write(Repository repository, String coordinate, Index index) {
+        validateCoordinate(coordinate);
         byte[] bytes = render(index).getBytes(StandardCharsets.UTF_8);
         if (repository.isLocal()) {
-            Path path = indexPath(repository, index.name());
+            Path path = indexPath(repository, coordinate);
             try {
                 Files.createDirectories(path.getParent());
                 Path temp = Files.createTempFile(path.getParent(), ".index-", ".tmp");
@@ -261,7 +261,7 @@ final class JenoIndex {
                 throw new IndexException("cannot write " + path + " — " + e.getMessage(), e);
             }
         }
-        String url = indexUrl(repository, index.name());
+        String url = indexUrl(repository, coordinate);
         try {
             JenoUploads.put(url, "application/toml; charset=utf-8", bytes,
                     repository.insecure());
@@ -277,25 +277,25 @@ final class JenoIndex {
         }
     }
 
-    private static String indexUrl(Repository repository, String artifactName) {
-        return repository.networkBase() + artifactName + "/" + FILE;
+    private static String indexUrl(Repository repository, String coordinate) {
+        return repository.networkBase() + NativeCoordinate.pathOf(coordinate) + "/" + FILE;
     }
 
-    private static void validateArtifactName(String artifactName) {
-        if (artifactName == null || !ARTIFACT_NAME.matcher(artifactName).matches()) {
-            throw new IndexException("artifact name '" + artifactName
-                    + "' must match [a-z][a-z0-9-]*");
+    private static void validateCoordinate(String coordinate) {
+        if (!NativeCoordinate.isValidCoordinate(coordinate)) {
+            throw new IndexException("artifact coordinate '" + coordinate
+                    + "' must be a native coordinate: group/name or [a-z][a-z0-9-]*");
         }
     }
 
-    private static Path indexPath(Repository repository, String artifactName) {
+    private static Path indexPath(Repository repository, String coordinate) {
         return repository.directory(ArtifactLocations.projectRoot())
-                .resolve(artifactName).resolve(FILE);
+                .resolve(NativeCoordinate.pathOf(coordinate)).resolve(FILE);
     }
 
-    private static String indexLocation(Repository repository, String artifactName) {
-        return repository.isLocal() ? indexPath(repository, artifactName).toString()
-                : indexUrl(repository, artifactName);
+    private static String indexLocation(Repository repository, String coordinate) {
+        return repository.isLocal() ? indexPath(repository, coordinate).toString()
+                : indexUrl(repository, coordinate);
     }
 
     private static String string(String value) {

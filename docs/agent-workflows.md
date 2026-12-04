@@ -94,7 +94,7 @@ jeno --json publish --dry-run "local:../repo" --module libs/core
 A descriptor may carry an absolute native source:
 
 ```toml
-"freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
+"jujin8/freeway-commons" = "https://dzb.github.io/freeway/@2.0.2"
 ```
 
 The final `@version` is the semver selector; the URL before it is the Jeno

@@ -58,14 +58,21 @@ class WorkspaceOrchestrationTest {
                                 java.nio.file.Path.of("run-proof.txt"), core.Core.message());
                     }
                 }
-                """, "com.example:core");
+                """, "com.example/core");
+        appendTo(web.resolve("jeno.toml"), """
+
+            [repos.local]
+            type = "jeno"
+            url = "../../vendor"
+            """);
+        nativeVendor(root.resolve("vendor"), "com.example", "core", "1.0.0", "core-bytes");
         writeLock(core, "");
         writeLock(web, """
             [[artifacts]]
-            id = "com.example:core"
+            id = "com.example/core"
             version = "1.0.0"
-            source = "central"
-            url = "https://repo.maven.apache.org/maven2/core/core/1.0.0/core-1.0.0.jar"
+            source = "local:../../vendor"
+            url = "file:../../vendor/com/example/core/1.0.0/core-1.0.0.jar"
             sha256 = "%s"
             depth = 1
             """.formatted("c".repeat(64)));
@@ -103,8 +110,12 @@ class WorkspaceOrchestrationTest {
     void aDependencyCycleIsNamedNotLooped() throws Exception {
         appendTo(core.resolve("jeno.toml"), """
 
+            [repos.local]
+            type = "jeno"
+            url = "../../vendor"
+
             [deps]
-            "com.example:web" = "0.1.0"
+            "com.example/web" = "local:0.1.0"
             """);
 
         Result result = run(root, new BuildCommand(store, root), List.of());
@@ -212,7 +223,8 @@ class WorkspaceOrchestrationTest {
         }
         toml.append("version = \"").append(version).append("\"\n");
         if (dependency != null) {
-            toml.append("\n[deps]\n\"").append(dependency).append("\" = \"1.0.0\"\n");
+            toml.append("\n[deps]\n\"").append(dependency)
+                    .append("\" = \"local:1.0.0\"\n");
         }
         Files.createDirectories(dir.resolve("src/main/java"));
         Files.writeString(dir.resolve("jeno.toml"), toml.toString());
@@ -220,6 +232,20 @@ class WorkspaceOrchestrationTest {
         Files.createDirectories(dir.resolve("src/main/java/" + packageName));
         Files.writeString(dir.resolve("src/main/java/" + packageName + "/"
                 + (name.equals("core") ? "Core" : "Main") + ".java"), source);
+    }
+
+    private static void nativeVendor(Path base, String group, String artifact, String version,
+                                     String jarBytes) throws IOException {
+        Path dir = base.resolve(group.replace('.', '/')).resolve(artifact).resolve(version);
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve(artifact + "-" + version + ".jeno.toml"), """
+            [project]
+            name = "%s"
+            group = "%s"
+            version = "%s"
+            """.formatted(artifact, group, version));
+        Files.write(dir.resolve(artifact + "-" + version + ".jar"),
+                jarBytes.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void appendTo(Path file, String text) throws IOException {

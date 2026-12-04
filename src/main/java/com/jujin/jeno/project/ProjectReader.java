@@ -116,9 +116,10 @@ public final class ProjectReader {
         }
         String group = projectSection.containsKey("group")
                 ? requireString(projectSection, "project", "group") : null;
-        if (group != null && !group.matches("[a-zA-Z0-9][a-zA-Z0-9._-]*")) {
+        if (group != null && !NativeCoordinate.isValidGroup(group)) {
             throw new ProjectException("[project].group '" + group
-                    + "' must be a reverse-DNS id (letters, digits, dot, dash, underscore)");
+                    + "' must be a namespace id (letters, digits, dot, dash, underscore; "
+                    + "reverse DNS is allowed but not required)");
         }
         String version = requireString(projectSection, "project", "version");
         String main = projectSection.containsKey("main")
@@ -320,6 +321,15 @@ public final class ProjectReader {
                                          Map<String, Repository> repos,
                                          String where,
                                          String sibling) {
+        return apiRequirementIds(apiSection, base, repos, where, sibling, null);
+    }
+
+    static Set<String> apiRequirementIds(Map<String, Object> apiSection,
+                                         List<Requirement> base,
+                                         Map<String, Repository> repos,
+                                         String where,
+                                         String sibling,
+                                         String siblingGroup) {
         for (Map.Entry<String, Object> entry : apiSection.entrySet()) {
             if (entry.getValue() instanceof Map<?, ?>) {
                 throw new ProjectException("[deps-api]." + entry.getKey()
@@ -327,7 +337,8 @@ public final class ProjectReader {
                         + "repository as repo:version");
             }
         }
-        List<Requirement> marked = extractDependencies(apiSection, repos, where, sibling);
+        List<Requirement> marked = extractDescriptorDependencies(apiSection, repos, where,
+                sibling, siblingGroup);
         Map<String, Requirement> declared = new LinkedHashMap<>();
         for (Requirement requirement : base) {
             declared.put(requirement.id(), requirement);
@@ -371,19 +382,32 @@ public final class ProjectReader {
      */
     static List<Requirement> extractDependencies(
             Map<String, Object> deps, Map<String, Repository> repos, String where) {
-        return extractDependencies(deps, repos, where, null, "deps");
+        return extractDependencies(deps, repos, where, null, "deps", null);
     }
 
     /** The full form: {@code sibling} is set when the file came from an jeno: repository. */
     static List<Requirement> extractDependencies(
             Map<String, Object> deps, Map<String, Repository> repos, String where, String sibling) {
-        return extractDependencies(deps, repos, where, sibling, "deps");
+        return extractDependencies(deps, repos, where, sibling, "deps", null);
+    }
+
+    /** Descriptor siblings inherit the descriptor's group namespace when bare. */
+    static List<Requirement> extractDescriptorDependencies(
+            Map<String, Object> deps, Map<String, Repository> repos, String where,
+            String sibling, String siblingGroup) {
+        return extractDependencies(deps, repos, where, sibling, "deps", siblingGroup);
     }
 
     /** The same extraction under a named dependency root ({@code deps-dev}). */
     static List<Requirement> extractDependencies(
             Map<String, Object> deps, Map<String, Repository> repos, String where,
             String sibling, String dependencySection) {
+        return extractDependencies(deps, repos, where, sibling, dependencySection, null);
+    }
+
+    private static List<Requirement> extractDependencies(
+            Map<String, Object> deps, Map<String, Repository> repos, String where,
+            String sibling, String dependencySection, String siblingGroup) {
 
         List<Requirement> requirements = new ArrayList<>();
         Set<String> ids = new LinkedHashSet<>();
@@ -396,7 +420,7 @@ public final class ProjectReader {
                         + "\"repo:version\"");
             }
             add(requirements, ids, requirement(key, entry.getValue(), where, repos, true,
-                    sibling), where, dependencySection);
+                    sibling, siblingGroup), where, dependencySection);
         }
         return List.copyOf(requirements);
     }
@@ -469,7 +493,7 @@ public final class ProjectReader {
     /** One {@code key = value} entry, classified by the value's shape. */
     static Requirement requirement(String key, Object value, String where,
                                    Map<String, Repository> repos, boolean checkRepos) {
-        return requirement(key, value, where, repos, checkRepos, null);
+        return requirement(key, value, where, repos, checkRepos, null, null);
     }
 
     /**
@@ -481,10 +505,16 @@ public final class ProjectReader {
     static Requirement requirement(String key, Object value, String where,
                                    Map<String, Repository> repos, boolean checkRepos,
                                    String sibling) {
+        return requirement(key, value, where, repos, checkRepos, sibling, null);
+    }
+
+    private static Requirement requirement(String key, Object value, String where,
+                                           Map<String, Repository> repos, boolean checkRepos,
+                                           String sibling, String siblingGroup) {
         if (sibling != null && value instanceof String raw
                 && !raw.isBlank() && !raw.startsWith("gh:") && !raw.startsWith("https://")
                 && !raw.startsWith("http://") && !raw.contains(":") && !key.contains(":")) {
-            return nativeInNamedRepository(key, raw, null, sibling, where);
+            return nativeInNamedRepository(key, raw, null, sibling, where, siblingGroup);
         }
         if (key.isBlank() || key.contains(" ") || key.contains("\t")) {
             throw new ProjectException("[" + where + "] dependency name '" + key
@@ -576,10 +606,11 @@ public final class ProjectReader {
                         && repos.get(name) != null
                         && repos.get(name).layout() == Repository.Layout.JENO;
                 if (namedJeno || (!checkRepos && !key.contains(":"))) {
-                    // "name:version": a named jeno-native repository, keyed by artifact name
+                    // "repo:version": a named jeno-native repository, keyed by
+                    // the native coordinate (group/name or bare name)
                     Repository named = repos.get(name);
                     return nativeInNamedRepository(key, version, name,
-                            named == null ? null : named.declaration(), where);
+                            named == null ? null : named.declaration(), where, null);
                 }
                 if (checkRepos && !repos.containsKey(name)) {
                     throw new ProjectException("[" + where + "] '" + key + " = \"" + raw
@@ -694,28 +725,37 @@ public final class ProjectReader {
                     + "(https://…/@version or private http://…/@version)");
         }
         return nativeInNamedRepository(key, tag.group(1), null,
-                repository.declaration(), where);
+                repository.declaration(), where, null);
     }
 
     /**
      * A dependency on a native release inside an {@code jeno:} repository: the key
-     * is the artifact name (the layout has no group), the version is semver, and
-     * metadata comes from the descriptor beside the jar — the same parse path as
+     * is the native coordinate ({@code group/name} or a legacy bare name), the
+     * version is semver, and metadata comes from the descriptor beside the jar —
+     * the same parse path as
      * gh:. {@code repository} is the manifest alias when one is available;
      * {@code repositoryUrl} is the canonical source used by descriptors and
      * aliases alike.
      */
     private static Requirement nativeInNamedRepository(String key, String version,
                                                        String repository, String repositoryUrl,
-                                                       String where) {
+                                                       String where, String siblingGroup) {
         if (key.contains(":")) {
             throw new ProjectException("[" + where + "] '" + key + "' — a dependency from a "
-                    + "Jeno-native repository is addressed by its artifact name "
-                    + "(no group:artifact)");
+                    + "Jeno-native repository is addressed by group/name (or a bare name "
+                    + "for an unscoped legacy artifact), not Maven group:artifact");
         }
-        if (!NAME.matcher(key).matches()) {
+        String coordinate = key.contains("/") || siblingGroup == null
+                ? key : NativeCoordinate.of(siblingGroup, key);
+        String group = NativeCoordinate.groupOf(coordinate);
+        if (group != null && !NativeCoordinate.isValidGroup(group)) {
+            throw new ProjectException("[" + where + "] dependency group '" + group
+                    + "' must match [A-Za-z0-9][A-Za-z0-9._-]*");
+        }
+        if (!NativeCoordinate.isValidCoordinate(coordinate)) {
             throw new ProjectException("[" + where + "] dependency name '" + key
-                    + "' must match [a-z][a-z0-9-]* for a Jeno-native repository");
+                    + "' must be a native coordinate: group/name or a bare "
+                    + "[a-z][a-z0-9-]* name");
         }
         String stripped = version == null ? "" : version.strip();
         Matcher tag = TAG.matcher(stripped);
@@ -724,7 +764,7 @@ public final class ProjectReader {
                     + stripped + "' — a Jeno-native repository holds semver releases "
                     + "(1.2.3, 1.2.3-rc1)");
         }
-        return new Requirement(key, Species.NAMED, null, null, tag.group(1),
+        return new Requirement(coordinate, Species.NAMED, null, null, tag.group(1),
                 repository, repositoryUrl, null, null, null, null, null);
     }
 

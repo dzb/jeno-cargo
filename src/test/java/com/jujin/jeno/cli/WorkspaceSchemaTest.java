@@ -60,7 +60,7 @@ class WorkspaceSchemaTest {
         Result result = run(lock);
 
         assertEquals(1, result.exit(), "the file itself is invalid, not a usage error");
-        assertTrue(result.err().contains("two modules claim 'com.example:shared'"), result.err());
+        assertTrue(result.err().contains("two modules claim 'com.example/shared'"), result.err());
         assertTrue(result.err().contains("libs/a") && result.err().contains("libs/b"),
                 result.err());
     }

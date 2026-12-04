@@ -127,6 +127,11 @@ public final class InitCommand implements Command {
             var project = ProjectReader.parse(Files.readString(target));
             JsonObject identity = JsonUtils.object();
             identity.put("name", project.name());
+            if (project.group() != null) {
+                identity.put("group", project.group());
+            }
+            identity.put("coordinate",
+                    com.jujin.jeno.project.NativeCoordinate.of(project));
             identity.put("version", project.version());
             JsonResult.start("init")
                     .workspace(projectDir, "global")

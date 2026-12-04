@@ -12,17 +12,16 @@ import java.util.Set;
  * human needs to recognize the library ({@code summary}, {@code homepage},
  * {@code license}).
  *
- * <p>The identity facts are facts, not rules: they are immutable once
- * published, never take part in resolution, and are read only by
- * {@code jeno info}. Rules (budget, repos, scripts) still live only in the
- * consumer's jeno.toml.
+ * <p>Identity facts are immutable once published. The group/name pair is the
+ * native coordinate; the remaining facts are display metadata. Rules (budget,
+ * repos, scripts) still live only in the consumer's jeno.toml.
  *
  * @param name      must equal the artifact name the consumer asked for
  * @param version   must equal the version the consumer asked for
  * @param javaVersion nullable — unset means no requirement
- * @param group     nullable — the reverse-DNS group, so a consumer can address
- *                  the artifact as {@code group:artifact}; absent in
- *                  descriptors published before the field existed
+ * @param group     nullable — the native namespace, so a consumer can address
+ *                  the artifact as {@code group/name}; absent only for an
+ *                  unscoped coordinate
  * @param summary   nullable — one line: what the library is for
  * @param homepage  nullable — a browsable project page (https)
  * @param license   nullable — an SPDX identifier (Apache-2.0, MIT, …)

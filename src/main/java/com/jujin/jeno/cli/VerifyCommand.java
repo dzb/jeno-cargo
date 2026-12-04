@@ -6,6 +6,7 @@ import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.jeno.project.Descriptor;
 import com.jujin.jeno.project.DescriptorReader;
 import com.jujin.jeno.project.JenoProject;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.ProjectReader;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.project.Requirement;
@@ -237,6 +238,11 @@ public final class VerifyCommand implements Command {
         if (module.project() != null) {
             JsonObject identity = JsonUtils.object();
             identity.put("name", module.project().name());
+            if (module.project().group() != null) {
+                identity.put("group", module.project().group());
+            }
+            identity.put("coordinate",
+                    com.jujin.jeno.project.NativeCoordinate.of(module.project()));
             identity.put("version", module.project().version());
             entry.put("project", identity);
         }
@@ -444,7 +450,7 @@ public final class VerifyCommand implements Command {
                     // eventual repository will live, so give the parser a
                     // relative native context instead of rejecting a valid fact.
                     DescriptorReader.parse(Files.readString(descriptor),
-                            project.name(), project.version(), "jeno:local:.");
+                            NativeCoordinate.of(project), project.version(), "jeno:local:.");
                     String expected = artifactSha(Files.readString(sha), sha);
                     String actual = ArtifactStore.sha256(jar);
                     if (!actual.equals(expected)) {

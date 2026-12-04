@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A local directory with the default jeno layout: two levels, no group, no
- * Maven pom. The lock keeps the source and relocatable {@code file:} URLs.
+ * A local directory with the default jeno layout: the unscoped two-level path
+ * here, no Maven pom. The lock keeps the source and relocatable {@code file:} URLs.
  */
 class JenoLocalRepositoryTest {
 

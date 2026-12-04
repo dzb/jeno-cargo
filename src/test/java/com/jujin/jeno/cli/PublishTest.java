@@ -118,6 +118,31 @@ class PublishTest {
     }
 
     @Test
+    void aGroupedProjectPublishesUnderItsNamespacePath() throws Exception {
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "widget"
+            group = "com.acme"
+            version = "1.2.0"
+            """);
+        Files.createDirectories(dir.resolve("target/classes/demo"));
+        Files.writeString(dir.resolve("target/classes/demo/A.class"), "class bytes");
+        Files.createDirectories(dir.resolve("target/dist"));
+        Files.writeString(dir.resolve("target/dist/widget-1.2.0.jar"), "jar bytes");
+        Path repo = dir.resolve("repo");
+
+        assertEquals(0, new PublishCommand(dir).execute(List.of("local:" + repo)));
+
+        Path artifact = repo.resolve("com/acme/widget/1.2.0/widget-1.2.0.jar");
+        Path index = repo.resolve("com/acme/widget/index.jeno.toml");
+        assertTrue(Files.isRegularFile(artifact), artifact.toString());
+        assertTrue(Files.isRegularFile(index), index.toString());
+        String descriptor = Files.readString(
+                repo.resolve("com/acme/widget/1.2.0/widget-1.2.0.jeno.toml"));
+        assertTrue(descriptor.contains("group = \"com.acme\""), descriptor);
+    }
+
+    @Test
     void aDeclaredJenoRepositoryNameIsAValidPublishTarget() throws Exception {
         writeProject(dir);
         Files.writeString(dir.resolve("jeno.toml"), Files.readString(dir.resolve("jeno.toml")) + """

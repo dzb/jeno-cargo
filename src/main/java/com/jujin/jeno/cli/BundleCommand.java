@@ -262,7 +262,7 @@ public final class BundleCommand implements Command {
                         "bundle reported success but did not write " + bundleDir + " and " + tar);
             }
             JsonObject data = JsonUtils.object();
-            data.put("project", project.name() + "@" + project.version());
+            data.put("project", com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version());
             data.put("toolchain", args.contains("--toolchain"));
             data.put("durationMs", (System.nanoTime() - started) / 1_000_000L);
 

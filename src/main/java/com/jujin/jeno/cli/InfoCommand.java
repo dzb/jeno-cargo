@@ -5,6 +5,7 @@ import com.jujin.freeway.commons.json.JsonObject;
 import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.freeway.ioc.annotation.Inject;
 import com.jujin.jeno.project.Descriptor;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.DescriptorReader;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.resolve.ArtifactLocations;
@@ -240,11 +241,14 @@ public final class InfoCommand implements Command {
     /** A dependency-consumer view; context-only fields stay under context. */
     private void emitJson(LockedArtifact artifact, Substitutions substitutions) {
         int colon = artifact.id().indexOf(':');
-        String group = colon > 0 ? artifact.id().substring(0, colon) : null;
-        String name = colon > 0 ? artifact.id().substring(colon + 1) : artifact.id();
+        String group = colon > 0 ? artifact.id().substring(0, colon)
+                : NativeCoordinate.groupOf(artifact.id());
+        String name = colon > 0 ? artifact.id().substring(colon + 1)
+                : NativeCoordinate.nameOf(artifact.id());
 
         JsonObject identity = JsonUtils.object();
         identity.put("id", artifact.id());
+        identity.put("coordinate", artifact.id());
         if (group != null) {
             identity.put("group", group);
         }
@@ -451,9 +455,14 @@ public final class InfoCommand implements Command {
             } catch (IllegalArgumentException ignored) {
                 // central/gh/url rows are not sibling repositories
             }
-            return DescriptorReader.parse(Files.readString(meta),
-                    artifact.id().substring(artifact.id().indexOf(':') + 1), artifact.version(),
-                    siblingSource);
+            String expected = artifact.id();
+            if (artifact.source().startsWith("gh:")) {
+                String origin = artifact.source().substring("gh:".length());
+                String repo = origin.substring(origin.lastIndexOf('/') + 1);
+                expected = artifact.id().contains("/") ? artifact.id() : repo;
+            }
+            return DescriptorReader.parse(Files.readString(meta), expected,
+                    artifact.version(), siblingSource);
         } catch (IOException | RuntimeException e) {
             return null;  // unreadable metadata never blocks the facts we do have
         }

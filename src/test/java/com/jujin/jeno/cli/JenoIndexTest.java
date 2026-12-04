@@ -55,6 +55,19 @@ class JenoIndexTest {
     }
 
     @Test
+    void groupedCoordinatesLiveUnderTheGroupPath() {
+        Repository repository = Repository.parse("mine",
+                "jeno:local:" + dir.resolve("repo"));
+        JenoIndex.update(repository, "jujin8/widget", "1.0.0");
+
+        assertTrue(Files.isRegularFile(
+                dir.resolve("repo/jujin8/widget/index.jeno.toml")));
+        JenoIndex.Index index = JenoIndex.read(repository, "jujin8/widget");
+        assertEquals("widget", index.name());
+        assertEquals(List.of("1.0.0"), index.versions());
+    }
+
+    @Test
     void missingAndMalformedIndexesHaveDistinctOutcomes() {
         Repository repository = Repository.parse("mine",
                 "jeno:local:" + dir.resolve("repo"));

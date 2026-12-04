@@ -10,11 +10,12 @@ import java.util.Set;
  * Everything downstream (resolver, lockfile, build) consumes this record and
  * never re-reads the file.
  *
- * @param group           the {@code [project].group} — a reverse-DNS id
- *                        ({@code com.jujin8.jeno}); null when unset. Required by
- *                        a Maven-layout publish (the path is group-based) and
- *                        carried into the published descriptor so consumers
- *                        address the library as {@code group:artifact}
+ * @param group           the {@code [project].group} namespace ({@code jujin8},
+ *                        {@code com.jujin8.jeno}, …); null when unscoped. It is
+ *                        the logical native namespace: a scoped artifact is
+ *                        addressed as {@code group/name}, and physical
+ *                        repositories use the group path plus the short name.
+ *                        Reverse DNS is allowed but not required.
  * @param javaVersion     the {@code [java].version} major, or null when unset
  * @param maxDepth        the dependency-chain budget, 1–255, default 2
  * @param repos           named repositories (name → {@link Repository}: a location

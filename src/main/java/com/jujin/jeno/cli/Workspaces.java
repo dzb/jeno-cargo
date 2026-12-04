@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import com.jujin.jeno.project.JenoProject;
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.ProjectReader;
 import com.jujin.jeno.project.Requirement;
 import com.jujin.jeno.project.SchemaSource;
@@ -65,9 +66,7 @@ public final class Workspaces {
 
     /** The id a module is addressed by, the same convention native artifacts use. */
     public static String moduleId(JenoProject project) {
-        return project.group() == null || project.group().isBlank()
-                ? project.name()
-                : project.group() + ":" + project.name();
+        return NativeCoordinate.of(project);
     }
 
     /** The workspace whose root is exactly {@code projectDir}, or empty. */

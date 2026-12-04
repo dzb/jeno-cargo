@@ -511,6 +511,11 @@ public final class ReleaseCommand implements Command {
         }
         JsonObject project = JsonUtils.object();
         project.put("name", plan.project().name());
+        if (plan.project().group() != null) {
+            project.put("group", plan.project().group());
+        }
+        project.put("coordinate",
+                com.jujin.jeno.project.NativeCoordinate.of(plan.project()));
         project.put("version", plan.project().version());
         JsonObject signing = JsonUtils.object();
         signing.put("signed", plan.signing().signed());

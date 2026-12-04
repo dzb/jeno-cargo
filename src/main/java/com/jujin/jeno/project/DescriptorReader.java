@@ -41,7 +41,9 @@ public final class DescriptorReader {
                                    String siblingSource) {
         Map<String, Object> root = TomlUtils.parse(text);
         SchemaSource source = SchemaSource.scan(text);
-        String file = expectedName + "-" + expectedVersion + ".jeno.toml";
+        String expectedGroup = NativeCoordinate.groupOf(expectedName);
+        String expectedShortName = NativeCoordinate.nameOf(expectedName);
+        String file = expectedShortName + "-" + expectedVersion + ".jeno.toml";
 
         for (Map.Entry<String, Object> entry : root.entrySet()) {
             if (!(entry.getValue() instanceof Map)) {
@@ -84,9 +86,9 @@ public final class DescriptorReader {
         Map<String, Object> projectSection = section(root, "project");
         String name = requireString(projectSection, "project", "name");
         String version = requireString(projectSection, "project", "version");
-        if (!name.equals(expectedName)) {
+        if (!name.equals(expectedShortName)) {
             throw new ProjectException("descriptor declares name '" + name + "' but was fetched as '"
-                    + expectedName + "'");
+                    + expectedName + "' (native name '" + expectedShortName + "')");
         }
         if (!version.equals(expectedVersion)) {
             throw new ProjectException("descriptor declares version '" + version
@@ -101,8 +103,16 @@ public final class DescriptorReader {
             javaVersion = requireInteger(javaSection, "java", "version");
         }
 
-        // identity facts — optional, immutable, read only by `jeno info`
+        // group is the native namespace, not a display-only metadata field.
         String group = optionalString(projectSection, "project", "group");
+        if (expectedGroup == null && group != null) {
+            throw new ProjectException("descriptor declares group '" + group
+                    + "' but was fetched as unscoped '" + expectedShortName + "'");
+        }
+        if (expectedGroup != null && !expectedGroup.equals(group)) {
+            throw new ProjectException("descriptor declares group '" + group
+                    + "' but was fetched as '" + expectedGroup + "/" + expectedShortName + "'");
+        }
         String summary = optionalString(projectSection, "project", "summary");
         String homepage = optionalString(projectSection, "project", "homepage");
         String license = optionalString(projectSection, "project", "license");
@@ -114,15 +124,15 @@ public final class DescriptorReader {
         List<Requirement> requirements = List.of();
         Map<String, Object> depsSection = optionalSection(root, "deps");
         if (depsSection != null) {
-            requirements = ProjectReader.extractDependencies(depsSection, null, "descriptor",
-                    siblingSource);
+            requirements = ProjectReader.extractDescriptorDependencies(depsSection, null,
+                    "descriptor", siblingSource, expectedGroup);
         }
 
         Set<String> apiRequirements = Set.of();
         Map<String, Object> apiDepsSection = optionalSection(root, "deps-api");
         if (apiDepsSection != null) {
             apiRequirements = ProjectReader.apiRequirementIds(apiDepsSection, requirements,
-                    null, "descriptor", siblingSource);
+                    null, "descriptor", siblingSource, expectedGroup);
         }
 
         Map<String, String> retract = new LinkedHashMap<>();

@@ -1,5 +1,6 @@
 package com.jujin.jeno.resolve;
 
+import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.Repository;
 
 import java.net.URI;
@@ -220,14 +221,17 @@ public final class ArtifactLocations {
     }
 
     /**
-     * The jeno repository layout: {@code <base>/<name>/<version>/<name>-<version>.<ext>} —
-     * two levels, no group. {@code base} is the declaration — {@code jeno:https://…}
-     * or a private-network {@code jeno:http://<literal-ip>…} — whose prefix is
-     * stripped here. Used for both local and remote repositories.
+     * The jeno repository layout:
+     * {@code <base>/<group path>/<name>/<version>/<name>-<version>.<ext>}.
+     * Dots in a group are directory separators; an unscoped coordinate keeps
+     * the legacy {@code <name>/<version>} layout. Used for both local and
+     * remote repositories.
      */
-    public static String jenoFile(Repository repository, String name, String version,
+    public static String jenoFile(Repository repository, String coordinate, String version,
                                  String extension) {
-        String path = name + "/" + version + "/" + name + "-" + version + "." + extension;
+        String name = NativeCoordinate.nameOf(coordinate);
+        String path = NativeCoordinate.pathOf(coordinate) + "/" + version + "/"
+                + name + "-" + version + "." + extension;
         if (repository.isLocal()) {
             Path artifact = repository.directory(projectRoot).resolve(path).normalize();
             return lockUrl(artifact, projectRoot);
@@ -236,9 +240,9 @@ public final class ArtifactLocations {
     }
 
     /** Same, for a declaration read from a lock row or a command line. */
-    public static String jenoFile(String declaration, String name, String version,
+    public static String jenoFile(String declaration, String coordinate, String version,
                                  String extension) {
-        return jenoFile(Repository.parse(declaration), name, version, extension);
+        return jenoFile(Repository.parse(declaration), coordinate, version, extension);
     }
 
     /**

@@ -70,6 +70,11 @@ final class JsonResult {
         JsonObject identity = JsonUtils.object();
         identity.put("root", root.toAbsolutePath().normalize().toString());
         identity.put("name", project.name());
+        if (project.group() != null) {
+            identity.put("group", project.group());
+        }
+        identity.put("coordinate",
+                com.jujin.jeno.project.NativeCoordinate.of(project));
         identity.put("version", project.version());
         this.root.put("project", identity);
         return this;

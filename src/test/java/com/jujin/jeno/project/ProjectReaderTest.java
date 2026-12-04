@@ -238,6 +238,28 @@ class ProjectReaderTest {
     }
 
     @Test
+    void groupedNativeDependencyUsesGroupNamespace() {
+        JenoProject project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.v]
+            type = "jeno"
+            url = "https://repo.example/"
+
+            [deps]
+            "jujin8/freeway-commons" = "v:2.0.2"
+            """);
+
+        Requirement requirement = project.requirements().getFirst();
+        assertEquals(Species.NAMED, requirement.species());
+        assertEquals("jujin8/freeway-commons", requirement.id());
+        assertEquals("v", requirement.repository());
+        assertEquals("2.0.2", requirement.version());
+    }
+
+    @Test
     void absoluteNativeSourceErrorsNameTheBadPart() {
         ProjectException version = assertThrows(ProjectException.class,
                 () -> ProjectReader.parse("""
@@ -396,7 +418,7 @@ class ProjectReaderTest {
     }
 
     @Test
-    void aJenoRepositoryDependencyIsAddressedByArtifactName() {
+    void aJenoRepositoryDependencyCannotUseMavenGroupSyntax() {
         ProjectException error = assertThrows(ProjectException.class,
             () -> ProjectReader.parse("""
                 [project]
@@ -409,8 +431,7 @@ class ProjectReaderTest {
                 [deps]
                 "com.corp:lib" = "mine:1.0.0"
                 """));
-        assertTrue(error.getMessage().contains("addressed by its artifact name"),
-                error.getMessage());
+        assertTrue(error.getMessage().contains("group/name"), error.getMessage());
     }
 
     @Test
