@@ -3,6 +3,7 @@ package com.jujin.jeno.resolve;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -109,8 +110,9 @@ public final class Versions {
             // release boundary it ranks by the qualifier's ladder position
             // ("1.0-rc" < "1.0" < "1.0-sp"), and it outranks unknown text.
             Item present = a != null ? a : b;
-            if (present instanceof NumberItem) {
-                return 0;
+            if (present instanceof NumberItem number) {
+                int sign = number.value().signum();
+                return a != null ? sign : -sign;
             }
             int rank = present instanceof QualifierItem qualifier
                     ? Integer.compare(qualifier.ordinal(), 0)
@@ -169,7 +171,7 @@ public final class Versions {
                 }
                 index++;
             }
-            String token = version.substring(start, index).toLowerCase();
+            String token = version.substring(start, index).toLowerCase(Locale.ROOT);
             Integer qualifier = QUALIFIERS.get(token);
             items.add(qualifier != null ? new QualifierItem(qualifier) : new TextItem(token));
             // letters may flow straight into digits ("alpha1"): the digit run

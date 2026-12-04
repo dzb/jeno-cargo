@@ -48,6 +48,10 @@ final class PomXml {
                 if (!"project".equals(root.name())) {
                     throw new PomException("pom root element is '" + root.name() + "', expected 'project'");
                 }
+                // Drive StAX through the document end to validate the epilogue.
+                while (reader.hasNext()) {
+                    reader.next();
+                }
                 return root;
             } finally {
                 reader.close();
