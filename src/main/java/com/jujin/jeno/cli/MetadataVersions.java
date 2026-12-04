@@ -94,21 +94,28 @@ final class MetadataVersions {
             factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
             factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
             XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(xml));
-            boolean inVersion = false;
-            while (reader.hasNext()) {
-                int event = reader.next();
-                if (event == XMLStreamReader.START_ELEMENT) {
-                    inVersion = "version".equals(reader.getLocalName());
-                } else if (event == XMLStreamReader.CHARACTERS && inVersion) {
-                    String text = reader.getText().trim();
-                    if (!text.isEmpty()) {
-                        versions.add(text);
+            List<String> parents = new ArrayList<>();
+            List<String> versionList = List.of("metadata", "versioning", "versions");
+            try {
+                while (reader.hasNext()) {
+                    int event = reader.next();
+                    if (event == XMLStreamReader.START_ELEMENT) {
+                        String name = reader.getLocalName();
+                        if ("version".equals(name) && parents.equals(versionList)) {
+                            String version = reader.getElementText().trim();
+                            if (!version.isEmpty()) {
+                                versions.add(version);
+                            }
+                        } else {
+                            parents.add(name);
+                        }
+                    } else if (event == XMLStreamReader.END_ELEMENT) {
+                        parents.remove(parents.size() - 1);
                     }
-                } else if (event == XMLStreamReader.END_ELEMENT) {
-                    inVersion = false;
                 }
+            } finally {
+                reader.close();
             }
-            reader.close();
             return versions;
         } catch (Exception e) {
             throw new IllegalStateException("cannot read maven-metadata.xml from " + url, e);
@@ -117,7 +124,7 @@ final class MetadataVersions {
 
     /** One GET (or {@code file:} read) — metadata here, the Central index in {@code jeno add}. */
     static String text(String url) {
-        if (url.startsWith("file://")) {
+        if (url.startsWith("file:/")) {
             try {
                 return Files.readString(Path.of(URI.create(url)));
             } catch (IOException e) {

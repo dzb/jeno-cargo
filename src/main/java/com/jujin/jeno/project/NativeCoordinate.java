@@ -60,7 +60,7 @@ public final class NativeCoordinate {
     }
 
     public static boolean isValidCoordinate(String coordinate) {
-        if (coordinate == null || coordinate.isBlank()) {
+        if (coordinate == null || coordinate.isBlank() || coordinate.startsWith("/")) {
             return false;
         }
         String group = groupOf(coordinate);

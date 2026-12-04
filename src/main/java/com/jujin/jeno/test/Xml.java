@@ -12,19 +12,24 @@ public final class Xml {
 
     private Xml() {}
 
+    private static boolean legalTextCharacter(int c) {
+        return (c >= 0x20 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD) || c >= 0x10000;
+    }
+
     /** Text content: {@code & < >} escaped, tabs/newlines kept, other control chars dropped. */
     public static String text(String value) {
         StringBuilder out = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
+        for (int i = 0; i < value.length();) {
+            int c = value.codePointAt(i);
+            i += Character.charCount(c);
             switch (c) {
                 case '&' -> out.append("&amp;");
                 case '<' -> out.append("&lt;");
                 case '>' -> out.append("&gt;");
-                case '\t', '\n', '\r' -> out.append(c);
+                case '\t', '\n', '\r' -> out.appendCodePoint(c);
                 default -> {
-                    if (c >= 0x20) {
-                        out.append(c);
+                    if (legalTextCharacter(c)) {
+                        out.appendCodePoint(c);
                     }
                 }
             }
@@ -35,8 +40,9 @@ public final class Xml {
     /** Attribute value: the text rules plus quotes and whitespace as character references. */
     public static String attribute(String value) {
         StringBuilder out = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
+        for (int i = 0; i < value.length();) {
+            int c = value.codePointAt(i);
+            i += Character.charCount(c);
             switch (c) {
                 case '&' -> out.append("&amp;");
                 case '<' -> out.append("&lt;");
@@ -47,8 +53,8 @@ public final class Xml {
                 case '\r' -> out.append("&#13;");
                 case '\t' -> out.append("&#9;");
                 default -> {
-                    if (c >= 0x20) {
-                        out.append(c);
+                    if (legalTextCharacter(c)) {
+                        out.appendCodePoint(c);
                     }
                 }
             }

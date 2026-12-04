@@ -119,7 +119,7 @@ public final class PomMigration {
             throw new PomException("cannot read " + pomFile);
         }
 
-        noteParent(project, pomFile, pomSource, properties, managed, notes, chain,
+        noteParent(project, pomFile.toAbsolutePath(), pomSource, properties, managed, notes, chain,
                 remoteChain);
         collect(project, properties, managed, notes, pomSource, new LinkedHashSet<>(), 0);
         return project;
@@ -149,6 +149,9 @@ public final class PomMigration {
             } else if (!relativePath.isBlank()) {
                 candidate = pomFile.getParent().resolve(relativePath.strip()).normalize();
             }
+        }
+        if (candidate != null && Files.isDirectory(candidate)) {
+            candidate = candidate.resolve("pom.xml");
         }
         if (candidate != null && Files.isRegularFile(candidate)) {
             if (!coordinatesMatch(candidate, parent)) {
@@ -319,12 +322,12 @@ public final class PomMigration {
                 String id = interpolate(dependency.text("groupId"), properties) + ":"
                         + interpolate(dependency.text("artifactId"), properties);
                 String version = interpolate(dependency.text("version"), properties);
-                if ("import".equals(dependency.text("scope"))) {
+                if ("import".equals(interpolate(dependency.text("scope"), properties))) {
                     String bomVersion = version;
                     if (bomVersion == null || bomVersion.isBlank()) {
                         bomVersion = managed.get(id);
                     }
-                    importBom(id, bomVersion, dependency.text("type"), managed, notes,
+                    importBom(id, bomVersion, interpolate(dependency.text("type"), properties), managed, notes,
                             pomSource, bomChain, depth);
                     continue;
                 }
@@ -355,6 +358,7 @@ public final class PomMigration {
                 version = parent.text("version");
             }
         }
+        version = interpolate(version, properties);
         properties.putIfAbsent("project.groupId", groupId == null ? "" : groupId);
         properties.putIfAbsent("project.artifactId", artifactId == null ? "" : artifactId);
         properties.putIfAbsent("project.version", version == null ? "" : version);
@@ -385,9 +389,9 @@ public final class PomMigration {
             String depGroup = interpolate(dependency.text("groupId"), properties);
             String depArtifact = interpolate(dependency.text("artifactId"), properties);
             String depVersion = interpolate(dependency.text("version"), properties);
-            String scope = dependency.text("scope");
-            String type = dependency.text("type");
-            String classifier = dependency.text("classifier");
+            String scope = interpolate(dependency.text("scope"), properties);
+            String type = interpolate(dependency.text("type"), properties);
+            String classifier = interpolate(dependency.text("classifier"), properties);
 
             String id = depGroup + ":" + depArtifact;
             if (depVersion == null || depVersion.isBlank()) {
@@ -436,7 +440,7 @@ public final class PomMigration {
             String line = "    \"" + id + "\" = \"" + depVersion + "\"";
             if ("test".equals(scope)) {
                 dev.add(line);
-            } else if ("optional".equals(dependency.text("optional"))) {
+            } else if (Boolean.parseBoolean(interpolate(dependency.text("optional"), properties))) {
                 addNote(notes, id + " is optional — consumers will not inherit it; decide whether"
                         + " it belongs in [deps] or behind a profile");
                 main.add(line);
