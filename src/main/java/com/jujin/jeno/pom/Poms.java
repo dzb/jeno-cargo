@@ -70,10 +70,12 @@ public final class Poms {
             PomSource source, Set<String> chain) {
 
         String self = key(groupId, artifactId, version);
-        if (!chain.add(self)) {
+        if (chain.contains(self)) {
             throw new PomException("circular parent chain reaching " + self + " via "
                     + String.join(" -> ", chain));
         }
+        Set<String> branch = new LinkedHashSet<>(chain);
+        branch.add(self);
 
         String xml;
         try {
@@ -104,7 +106,7 @@ public final class Poms {
             requireConcrete(declared.groupId(), declared.artifactId(), declared.version(),
                     "the parent of " + self);
             parent = load(declared.groupId(), declared.artifactId(), declared.version(),
-                    repositoryBase, source, chain);
+                    repositoryBase, source, branch);
             parentGroupId = declared.groupId();
             parentVersion = declared.version();
         }
@@ -156,7 +158,7 @@ public final class Poms {
                         parent == null ? null : parent.packaging(), "jar"), resolved), self);
 
         Map<String, Managed> managed = management(raw, parent, resolved, repositoryBase,
-                source, chain);
+                source, branch);
         List<PomDependency> dependencies = dependencies(raw.dependencies(), managed, resolved, self);
 
         return new Effective(interpolatedGroupId, artifactId, interpolatedVersion, packaging,

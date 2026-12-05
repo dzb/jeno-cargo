@@ -767,6 +767,63 @@ class PomsTest {
     }
 
     @Test
+    void aParentImportDiamondIsNotACycle() {
+        Pom pom = Poms.decode("com.example", "a", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:a:1.0.0", """
+                        <project>
+                          <parent>
+                            <groupId>com.example</groupId>
+                            <artifactId>b</artifactId>
+                            <version>1.0.0</version>
+                          </parent>
+                          <artifactId>a</artifactId>
+                        </project>
+                        """,
+                        "com.example:b:1.0.0", """
+                        <project>
+                          <parent>
+                            <groupId>com.example</groupId>
+                            <artifactId>c</artifactId>
+                            <version>1.0.0</version>
+                          </parent>
+                          <artifactId>b</artifactId>
+                          <dependencyManagement>
+                            <dependencies>
+                              <dependency>
+                                <groupId>com.example</groupId>
+                                <artifactId>d</artifactId>
+                                <version>1.0.0</version>
+                                <type>pom</type>
+                                <scope>import</scope>
+                              </dependency>
+                            </dependencies>
+                          </dependencyManagement>
+                        </project>
+                        """,
+                        "com.example:c:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>c</artifactId>
+                          <version>1.0.0</version>
+                          <packaging>pom</packaging>
+                        </project>
+                        """,
+                        "com.example:d:1.0.0", """
+                        <project>
+                          <parent>
+                            <groupId>com.example</groupId>
+                            <artifactId>c</artifactId>
+                            <version>1.0.0</version>
+                          </parent>
+                          <artifactId>d</artifactId>
+                          <packaging>pom</packaging>
+                        </project>
+                        """));
+        assertEquals("a", pom.artifactId());
+    }
+
+    @Test
     void rejectsCircularParentChains() {
         PomException ex = assertThrows(PomException.class, () ->
                 Poms.decode("com.example", "a", "1.0.0", "https://repo.maven.apache.org/maven2/", source(
