@@ -913,6 +913,10 @@ public final class ReleaseCommand implements Command {
                 }
                 $SrcLib = Join-Path $Src "lib"
                 Get-ChildItem $SrcLib -Force | Copy-Item -Destination $Lib -Recurse -Force
+                $MainJar = "$Name-$Version.jar"
+                Get-ChildItem $Lib -Filter "$Name-*.jar" -File |
+                    Where-Object { $_.Name -ne $MainJar } |
+                    Remove-Item -Force -ErrorAction SilentlyContinue
                 $SrcBin = Join-Path $Src "bin"
                 Copy-Item (Join-Path $SrcBin "$Name.cmd") (Join-Path $Bin "$Name.cmd") -Force
 
@@ -922,16 +926,19 @@ public final class ReleaseCommand implements Command {
             Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue
             $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
             if ($UserPath) {
-                $Bin = Join-Path $InstallDir "bin"
-                $Next = (($UserPath -split ";") | Where-Object { $_ -and $_ -ne $Bin }) -join ";"
+                $BinKey = (Join-Path $InstallDir "bin").TrimEnd("\\")
+                $Next = (($UserPath -split ";") |
+                    Where-Object { $_ -and ($_.TrimEnd("\\") -ine $BinKey) }) -join ";"
                 [Environment]::SetEnvironmentVariable("Path", $Next, "User")
             }
             '@ | Set-Content -Path $Uninstall -Encoding ASCII
 
                 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+                $BinKey = $Bin.TrimEnd("\\")
                 if ([string]::IsNullOrWhiteSpace($UserPath)) {
                     $UserPath = $Bin
-                } elseif (($UserPath -split ";") -notcontains $Bin) {
+                } elseif (-not (($UserPath -split ";") |
+                        Where-Object { $_.TrimEnd("\\") -ieq $BinKey })) {
                     $UserPath = "$UserPath;$Bin"
                 }
                 [Environment]::SetEnvironmentVariable("Path", $UserPath, "User")

@@ -88,6 +88,11 @@ class ReleaseCommandTest {
         assertTrue(ps1.contains("tar.exe"), ps1);
         assertTrue(ps1.contains("$env:USERPROFILE\\.app"), ps1);
         assertTrue(ps1.contains("SetEnvironmentVariable(\"Path\", $UserPath, \"User\")"), ps1);
+        assertTrue(ps1.contains("$MainJar = \"$Name-$Version.jar\""), ps1);
+        assertTrue(ps1.contains("Get-ChildItem $Lib -Filter"), ps1);
+        assertTrue(ps1.contains("TrimEnd(\"\\\")"), ps1);
+        assertTrue(ps1.contains("-ieq"), ps1);
+        assertTrue(ps1.contains("-ine"), ps1);
         assertTrue(ps1.contains("${Name}:"), ps1);
         assertFalse(ps1.contains("$Name:"), ps1);
         assertPowerShellScopes(ps1);
