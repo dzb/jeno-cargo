@@ -612,6 +612,29 @@ class PomsTest {
     }
 
     @Test
+    void anUnusedSnapshotManagedEntryIsTolerated() {
+        Pom pom = Poms.decode("com.example", "lib", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <dependencyManagement>
+                            <dependencies>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>snapshot</artifactId>
+                                <version>1.0-SNAPSHOT</version>
+                              </dependency>
+                            </dependencies>
+                          </dependencyManagement>
+                        </project>
+                        """));
+        assertTrue(pom.dependencies().isEmpty());
+    }
+
+    @Test
     void rejectsASnapshotInAManagedEntryWhenUsed() {
         PomException ex = assertThrows(PomException.class, () ->
                 Poms.decode("com.example", "lib", "1.0.0",
