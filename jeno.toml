@@ -10,7 +10,7 @@
 [project]
 name = "jeno"
 group = "jujin8"
-version = "0.3.9"
+version = "0.3.10"
 main = "com.jujin.jeno.cli.Jeno"
 
 [java]
