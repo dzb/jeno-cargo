@@ -453,11 +453,12 @@ jeno.toml 和 jeno.lock；任一步 prepare 失败，磁盘零改动。lock 写�
 `Microsoft.PowerShell.Utility` 并在脚本第 37 行失败。直接运行脚本没有污染，所以真机曾出现
 “同脚本手动可过、upgrade 不可过”。
 
-**现在的行为**：install.ps1 的 sha256 改用 .NET `SHA256.Create()` + `[IO.File]::ReadAllBytes()`，
-没有 `Get-FileHash` 依赖；0.3.11+ 的 `installProcess` 还把子进程 `PSModulePath` 覆盖为
-`%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules` 和
-`%ProgramFiles%\WindowsPowerShell\Modules`。旧二进制不会清理，但 0.3.11 的 installer
-已经能独立于模块路径运行。
+**现在的行为**：生成的 install.ps1 在开头、任何 cmdlet 之前就把 `$env:PSModulePath` 设为
+stock 5.1 路径；uninstall.ps1 顶部同样设置。sha256 改用 .NET `SHA256.Create()` +
+`[IO.File]::ReadAllBytes()`，没有 `Get-FileHash` 依赖。0.3.11+ 的 `installProcess` 还把
+子进程 `PSModulePath` 覆盖为 `%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules` 和
+`%ProgramFiles%\WindowsPowerShell\Modules`。旧二进制不做子进程清理，但 0.3.11 的 installer
+自己先自清，因此 direct 运行和旧二进制升级都不再依赖调用者的模块路径。
 
 **代价**：Windows 子进程不再继承用户自定义的 PowerShell 5.1 模块路径；升级只需要内置 cmdlet，
 这个取舍比继续受 pwsh 污染更安全。

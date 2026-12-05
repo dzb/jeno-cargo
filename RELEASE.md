@@ -123,11 +123,11 @@ minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
 `Microsoft.PowerShell.Utility` 排在前面，`Get-FileHash` 在第 37 行加载到不兼容版本而失败；
 直接运行同一脚本（干净 `PSModulePath`）则正常。
 
-0.3.11 的 `install.ps1` 不再使用 `Get-FileHash`，改为 .NET `SHA256.Create()` +
-`[IO.File]::ReadAllBytes()`，不依赖模块自动加载。0.3.11+ 的 `jeno upgrade` 还会为
-Windows 子进程显式设置干净的 5.1 `PSModulePath`（排除 pwsh 路径），作为纵深防御。
-0.3.9/0.3.10 的旧二进制不会做这个清理，但 0.3.9→0.3.11 执行的是新的、无
-`Get-FileHash` 的 installer，因此不必先手动清环境。
+0.3.11 的 `install.ps1` 在两个 cmdlet 之前就把 `$env:PSModulePath` 设为 stock 5.1 路径，
+因此旧二进制和 direct 运行也先自清；生成的 `uninstall.ps1` 顶部同样设置。它也不再使用
+`Get-FileHash`，改为 .NET `SHA256.Create()` + `[IO.File]::ReadAllBytes()`，不依赖模块自动加载。
+0.3.11+ 的 `jeno upgrade` 还会为 Windows 子进程显式设置同一干净路径，作为纵深防御。
+所以 0.3.9/0.3.10 → 0.3.11 的过渡无需先手动清环境。
 
 ## 从 0.3.9 或更早第一次升级
 

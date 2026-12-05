@@ -85,6 +85,20 @@ class ReleaseCommandTest {
         assertTrue(Files.exists(release.resolve("install.ps1")));
         String ps1 = Files.readString(release.resolve("install.ps1"));
         assertFalse(ps1.contains("Get-FileHash"), ps1);
+        String modulePath = "$env:PSModulePath = \"$env:SystemRoot\\System32"
+                + "\\WindowsPowerShell\\v1.0\\Modules;$env:ProgramFiles"
+                + "\\WindowsPowerShell\\Modules\"";
+        int installModulePath = ps1.indexOf(modulePath);
+        assertTrue(installModulePath >= 0, ps1);
+        assertTrue(installModulePath < ps1.indexOf("$Java ="), "set before any installer cmdlet");
+        int uninstallStart = ps1.indexOf("@'");
+        int uninstallEnd = ps1.indexOf("'@ | Set-Content", uninstallStart);
+        assertTrue(uninstallStart >= 0 && uninstallEnd > uninstallStart, ps1);
+        String uninstall = ps1.substring(uninstallStart, uninstallEnd);
+        int uninstallModulePath = uninstall.indexOf(modulePath);
+        assertTrue(uninstallModulePath >= 0, uninstall);
+        assertTrue(uninstallModulePath < uninstall.indexOf("Remove-Item"),
+                "uninstaller sets the module path before its first cmdlet");
         assertTrue(ps1.contains("[System.Security.Cryptography.SHA256]::Create()"), ps1);
         assertTrue(ps1.contains("ComputeHash([IO.File]::ReadAllBytes($Tar))"), ps1);
         assertTrue(ps1.contains("tar.exe"), ps1);

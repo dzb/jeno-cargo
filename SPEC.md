@@ -971,7 +971,7 @@ local:<dir>             同一目录结构,file: 写入,无网络
 POSIX bootstrap `install.sh` 下载 tar(curl,缺则 wget)→ 校验 sha256(`sha256sum` 或 `shasum -a 256`)→
 (签名 release)要求 `minisign`,下载 `<tar>.minisig` 并用内嵌公钥 `minisign -V` 验签,缺失/失败即退出 →
 解压到临时目录 → 执行包内 `install.sh`。Windows bootstrap `install.ps1` 用 `Invoke-WebRequest`/`Copy-Item`
-下载 tar,用 .NET `SHA256` 校验 sha256(不依赖 `Get-FileHash`/模块自动加载),`tar.exe -xzf` 解压,安装到 `$env:USERPROFILE\.<name>`、
+下载 tar,脚本开头先把 `$env:PSModulePath` 设为 stock 5.1 路径,用 .NET `SHA256` 校验 sha256(不依赖 `Get-FileHash`/模块自动加载),`tar.exe -xzf` 解压,安装到 `$env:USERPROFILE\.<name>`、
 复制 `bin\<name>.cmd`、写 `uninstall.ps1` 并把 bin 加入 User PATH;它不依赖 minisign。unsigned release 只校验 sha256 并打印警告。
 bootstrap 必须带内嵌公钥;host 可同时篡改 setup 与公钥,用户需从 README/tag 带外核对 fingerprint。
 失败即退出并清理临时目录。URL 写入 bootstrap 时必须是最终可用地址。

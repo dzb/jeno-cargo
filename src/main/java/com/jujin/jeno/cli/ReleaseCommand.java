@@ -859,6 +859,7 @@ public final class ReleaseCommand implements Command {
             # jeno %1$s %2$s Windows installer (PowerShell 5+).
             # This script verifies sha256 only; Windows has no minisign dependency.
             $ErrorActionPreference = "Stop"
+            $env:PSModulePath = "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\Modules;$env:ProgramFiles\\WindowsPowerShell\\Modules"
             $Name = "%1$s"
             $Version = "%2$s"
             $Jdk = %3$d
@@ -928,6 +929,7 @@ public final class ReleaseCommand implements Command {
 
                 $Uninstall = Join-Path $Install "uninstall.ps1"
                 @'
+            $env:PSModulePath = "$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\Modules;$env:ProgramFiles\\WindowsPowerShell\\Modules"
             $InstallDir = "$env:USERPROFILE\\.%1$s"
             Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue
             $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
