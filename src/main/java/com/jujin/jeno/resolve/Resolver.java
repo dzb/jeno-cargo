@@ -621,7 +621,8 @@ public final class Resolver {
                         mainReachable.contains(id) ? Scope.MAIN
                                 : processorReachable.contains(id) ? Scope.PROCESSOR
                                 : Scope.DEV,
-                        apiExported.contains(id)));
+                        apiExported.contains(id),
+                        processorReachable.contains(id)));
             }
             List<ResolvedGraph.ResolvedArtifact> direct = artifacts.stream()
                     .filter(ResolvedGraph.ResolvedArtifact::declared)

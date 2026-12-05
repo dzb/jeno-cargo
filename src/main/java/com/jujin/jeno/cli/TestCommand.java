@@ -6,6 +6,7 @@ import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.resolve.LockFile;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockFileReader;
 import com.jujin.jeno.store.LockedArtifact;
@@ -131,6 +132,11 @@ public final class TestCommand implements Command {
         }
         if (!Files.exists(projectDir.resolve("jeno.lock"))) {
             System.err.println(Ui.errPrefix() + "no jeno.lock in " + projectDir + " — run jeno lock first");
+            return 1;
+        }
+        if (hasProcessors() && lockVersion() < 4) {
+            System.err.println(Ui.errPrefix() + "jeno.lock predates processor-closure tracking"
+                    + " — run jeno lock before test");
             return 1;
         }
         Filter filter = Filter.from(projectDir);
@@ -313,7 +319,8 @@ public final class TestCommand implements Command {
         Substitutions substitutions = Substitutions.forProject(projectDir);
         List<String> paths = new ArrayList<>();
         for (LockedArtifact artifact : lock()) {
-            if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR) {
+            if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR
+                    || artifact.processor()) {
                 paths.add(ClasspathAssembler.artifactPath(
                         artifact, store, substitutions, false).toString());
             }
@@ -447,6 +454,23 @@ public final class TestCommand implements Command {
                     .javaVersion();
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    private boolean hasProcessors() {
+        try {
+            return !ProjectReader.parse(Files.readString(projectDir.resolve("jeno.toml")))
+                    .processorRequirements().isEmpty();
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private int lockVersion() {
+        try {
+            return LockFileReader.version(Files.readString(projectDir.resolve("jeno.lock")));
+        } catch (IOException e) {
+            return LockFile.VERSION;
         }
     }
 

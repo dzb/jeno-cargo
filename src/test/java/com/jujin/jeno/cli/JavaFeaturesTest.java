@@ -131,6 +131,142 @@ class JavaFeaturesTest {
     }
 
     @Test
+    void aSharedProcessorDependencyReachesTheProcessorPath() throws Exception {
+        Path work = Files.createDirectories(dir.resolve("processor-work"));
+        Path sharedClasses = Files.createDirectories(work.resolve("shared-classes"));
+        Path sharedSource = work.resolve("shared/shared/Helper.java");
+        Files.createDirectories(sharedSource.getParent());
+        Files.writeString(sharedSource, """
+            package shared;
+            public final class Helper { public static String value() { return "shared"; } }
+            """);
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", sharedClasses.toString(), sharedSource.toString()));
+        Path sharedJar = jarWith(work.resolve("shared.jar"), sharedClasses, java.util.Map.of());
+        Path processorClasses = Files.createDirectories(work.resolve("processor-classes"));
+        Path processorSource = work.resolve("processor/p/Marker.java");
+        Files.createDirectories(processorSource.getParent());
+        Files.writeString(processorSource, """
+            package p;
+            import java.io.Writer;
+            import java.util.Set;
+            import javax.annotation.processing.AbstractProcessor;
+            import javax.annotation.processing.RoundEnvironment;
+            import javax.lang.model.SourceVersion;
+            import javax.lang.model.element.TypeElement;
+            import javax.tools.StandardLocation;
+
+            public final class Marker extends AbstractProcessor {
+                public Set<String> getSupportedAnnotationTypes() { return Set.of("*"); }
+                public SourceVersion getSupportedSourceVersion() {
+                    return SourceVersion.latestSupported();
+                }
+                public boolean process(Set<? extends TypeElement> annotations,
+                                       RoundEnvironment round) {
+                    if (round.processingOver()) return false;
+                    try (Writer out = processingEnv.getFiler()
+                            .createResource(StandardLocation.CLASS_OUTPUT, "", "marker.txt")
+                            .openWriter()) {
+                        out.write("processor-ran:" + shared.Helper.value());
+                    } catch (java.io.IOException e) {
+                        throw new RuntimeException(e);
+                    }
+                    return false;
+                }
+            }
+            """);
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-cp", sharedClasses.toString(), "-d", processorClasses.toString(),
+                processorSource.toString()));
+        Path processorJar = jarWith(work.resolve("processor.jar"), processorClasses,
+                java.util.Map.of("META-INF/services/javax.annotation.processing.Processor",
+                        "p.Marker\n"));
+
+        Path storeDir = Files.createDirectories(dir.resolve("store"));
+        String sharedSha = ArtifactStore.sha256(sharedJar);
+        String processorSha = ArtifactStore.sha256(processorJar);
+        Files.copy(sharedJar, storeDir.resolve(sharedSha + ".jar"));
+        Files.copy(processorJar, storeDir.resolve(processorSha + ".jar"));
+        Files.createDirectories(dir.resolve("src/main/java/demo"));
+        Files.writeString(dir.resolve("src/main/java/demo/App.java"),
+                "package demo; public final class App {}");
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0.0"
+
+            [build]
+            processors = ["com.example:processor:1.0.0"]
+
+            [deps]
+            "com.example:shared" = "1.0.0"
+            """);
+        Files.writeString(dir.resolve("jeno.lock"), """
+            # jeno-lockfile-version: 4
+            [[artifacts]]
+            id = "com.example:shared"
+            version = "1.0.0"
+            source = "central"
+            url = "https://example.invalid/shared-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            processor = true
+
+            [[artifacts]]
+            id = "com.example:processor"
+            version = "1.0.0"
+            source = "central"
+            url = "https://example.invalid/processor-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            scope = "processor"
+            processor = true
+            """.formatted(sharedSha, processorSha));
+
+        assertEquals(0, new BuildCommand(new ArtifactStore(storeDir), dir).execute(List.of()));
+        assertEquals("processor-ran:shared",
+                Files.readString(dir.resolve("target/classes/marker.txt")));
+    }
+
+    private static Path jarWith(Path jar, Path classes, java.util.Map<String, String> extras)
+            throws Exception {
+        try (var out = new ZipOutputStream(Files.newOutputStream(jar));
+             var files = Files.walk(classes)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                out.putNextEntry(new ZipEntry(classes.relativize(file).toString()
+                        .replace('\\', '/')));
+                out.write(Files.readAllBytes(file));
+                out.closeEntry();
+            }
+            for (var entry : extras.entrySet()) {
+                out.putNextEntry(new ZipEntry(entry.getKey()));
+                out.write(entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        return jar;
+    }
+
+    @Test
+    void aV3LockWithProcessorsAsksForALockRefresh() throws Exception {
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0.0"
+
+            [build]
+            processors = ["org.mapstruct:mapstruct-processor:1.6.0"]
+            """);
+        Files.writeString(dir.resolve("jeno.lock"), """
+            # jeno-lockfile-version: 3
+            """);
+        ArtifactStore store = new ArtifactStore(dir.resolve("store"));
+
+        assertEquals(1, new BuildCommand(store, dir).execute(List.of()));
+        assertEquals(1, new TestCommand(store, dir).execute(List.of()));
+    }
+
+    @Test
     void processorAndDevAreDifferentScopes() {
         assertFalse(Scope.PROCESSOR == Scope.DEV);
         assertFalse(Scope.PROCESSOR == Scope.MAIN,

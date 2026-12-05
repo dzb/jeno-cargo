@@ -52,7 +52,7 @@ public final class LockFileReader {
             Map<String, Object> fields = (Map<String, Object>) row;
             for (String key : fields.keySet()) {
                 if (!Set.of("id", "version", "source", "url", "sha256", "meta-sha256", "depth",
-                        "scope", "api").contains(key)) {
+                        "scope", "api", "processor").contains(key)) {
                     throw new StoreException("jeno.lock: unknown field '" + key
                             + "' in the row for '" + fields.get("id") + "'");
                 }
@@ -75,7 +75,7 @@ public final class LockFileReader {
                     string(fields, "id"), string(fields, "version"), source,
                     string(fields, "url"), string(fields, "sha256"),
                     fields.containsKey("meta-sha256") ? string(fields, "meta-sha256") : null,
-                    depth(fields), scope(fields), api(fields));
+                    depth(fields), scope(fields), api(fields), processor(fields));
             if (!HEX64.matcher(artifact.sha256()).matches()) {
                 throw new StoreException("jeno.lock: sha256 for '" + artifact.id()
                         + "' is not 64 hex characters");
@@ -92,6 +92,23 @@ public final class LockFileReader {
             result.add(artifact);
         }
         return List.copyOf(result);
+    }
+
+    /** The lockfile-format marker, exposed for callers that must reject a stale shape. */
+    public static int version(String text) {
+        return lockfileVersion(text);
+    }
+
+    private static boolean processor(Map<String, Object> fields) {
+        Object value = fields.get("processor");
+        if (value == null) {
+            return false;
+        }
+        if (!(value instanceof Boolean flag)) {
+            throw new StoreException("jeno.lock: processor for '" + fields.get("id")
+                    + "' must be true or false");
+        }
+        return flag;
     }
 
     private static boolean api(Map<String, Object> fields) {

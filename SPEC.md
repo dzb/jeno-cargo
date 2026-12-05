@@ -274,7 +274,7 @@ Maven 必须显式写 `type = "maven"`。
 | 键 | 类型 | 规则 |
 |---|---|---|
 | `parameters` | 字符串数组 | 追加到 javac 的旗标,如 `-parameters`(freeway 系 BeanIntrospector 依赖参数名) |
-| `processors` | 字符串数组 | 注解处理器坐标 `group:artifact:version`(版本必填——处理器是构建工具,不是由消费者选版本的库)。解析进同一张锁图,`scope = "processor"`,只进 `javac -processorpath`,不进编译 classpath、运行闭包或发布描述符 |
+| `processors` | 字符串数组 | 注解处理器坐标 `group:artifact:version`(版本必填——处理器是构建工具,不是由消费者选版本的库)。解析进同一张锁图;处理器根的**完整闭包**都标 `processor = true`,只进 `javac -processorpath`,不进编译 classpath、运行闭包或发布描述符。共享工件(同时被 `[deps]` 引用)仍保持 main scope,照常留在编译 classpath,同时进入 processor path |
 
 缺省 = 空数组;未知键 → 报错
 
@@ -402,9 +402,10 @@ descriptor 中的裸版本（`"gadget" = "0.9.0"`）仍是当前 descriptor 实�
 
 ```toml
 # 由 Jeno 生成,提交进版本库,勿手改
-# jeno-lockfile-version: 3
-# v1/v2 无 marker 或旧 marker 文件按旧 grammar 读取;未来 > 当前支持的版本直接拒绝
+# jeno-lockfile-version: 4
+# v1-v3 的旧 marker 文件按旧 grammar 读取;未来 > 当前支持的版本直接拒绝
 # api = true 只在通过显式 [deps-api] 边可达时出现
+# processor = true 表示从 [build].processors 根可达（与 scope 正交；共享工件仍是 main）
 [[artifacts]]
 id = "com.example:foo"    # Maven: "group:artifact"; Jeno native: "group/name" or bare name
 version = "1.2.3"
@@ -420,8 +421,9 @@ sha256 = "…"              # artifact 字节(jar),64 位十六进制,必填
 meta-sha256 = "…"         # 元数据字节(pom.xml 或描述符);URL 叶子无元数据,省略该字段
 depth = 1                 # 实际深度,>= 1
 scope = "dev"             # 可选:[deps-dev] 可达的工件。缺省 = main
-                          #       另一取值 "processor"(§2.1 [build].processors)
+                          #       另一取值 "processor"(仅从处理器根可达;§2.1 [build].processors)
 api = true                # 可选;通过 [deps-api] 进入编译可见性的 API 闭包
+processor = true          # 可选;从 [build].processors 根可达(闭包含共享 main 工件)
 ```
 
 ### 4.2 不变式
@@ -434,11 +436,11 @@ api = true                # 可选;通过 [deps-api] 进入编译可见性的 AP
 6. 一致性:lock 的依赖集合与 jeno.toml + 描述符闭包一致;不一致 → 拒绝 build/run,提示 `jeno lock`。`tree`/`why` 也以锁为权威:二者先读锁、再解析 manifest 只为补父子边,id/version/source/depth/scope/api 任一不一致即 exit 1(至多 10 行差异,不输出图);无锁 → exit 1
 7. 命中策略:lock 有效 → 直接采用(sha256 权威,不重新解析);`jeno lock` **总是重解**并重写锁,
    `--check` 只比较
-8. 当前 lock grammar 是 v3:裸 URL/local = Jeno,Maven 必须写 `maven:`。v1/v2 只作为升级迁移输入
+8. 当前 lock grammar 是 v4:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包。v1-v3 只作为升级迁移输入
    被 reader 识别(内部归一成 canonical source),不是当前可写/可采用的格式;新 lock 文件永不写
    `jeno:` 前缀
 9. 兼容性:旧锁里 `source` 以 `gitee:` 开头的行,**读锁即报**可执行的迁移错误(gitee: 物种已移除),而不是留给下游命令各自报 URI 错误
-10. 版本 marker:`# jeno-lockfile-version: 3` 是注释,不是 TOML key;新版对高于自己支持的版本直接拒绝。无 marker 的旧锁按 version 1 识别为迁移输入,并通过 `jeno lock` 重写为 v3;v1/v2 grammar 不是当前格式
+10. 版本 marker:`# jeno-lockfile-version: 4` 是注释,不是 TOML key;新版对高于自己支持的版本直接拒绝。无 marker 的旧锁按 version 1 识别为迁移输入,并通过 `jeno lock` 重写为 v4;v1-v3 grammar 不是当前格式。v3 锁没有 processor 闭包:项目仍有 `[build].processors` 时,build/test 必须报“lock 早于处理器闭包跟踪,请重跑 jeno lock”,不能静默漏处理器
 
 ---
 
@@ -488,7 +490,7 @@ modules = ["libs/core", "apps/web"]
 
 | 命令 | 契约 |
 |---|---|
-| `jeno init [--pom] [--ws] [--force] [paths...]` | 写 `jeno.toml` 骨架;`--pom` 从 `pom.xml` 迁移并逐条报告不可表达的事实——本地 parent 从 `relativePath` 读取,本地不存在时经 store 从 Central 读取远端 parent 与 `scope=import` 的 BOM(递归其 parent/嵌套 BOM,`--offline` 只用已缓存内容,深度上限 8);快照/私有仓库 BOM 不自动解析;`[java].version` 从 `maven.compiler.release`/`java.version`/`maven.compiler.target`/`source` 推导;`--ws` 写 `jeno.ws.toml`(§5),此时 `paths...` 可显式指定模块目录。**工作区根目录拒绝 `init`/`--pom`/`--force`**(exit 1),`--ws` 仍可用 |
+| `jeno init [--pom] [--ws] [--force] [paths...]` | 写 `jeno.toml` 骨架;`--pom` 从 `pom.xml` 迁移并逐条报告不可表达的事实——本地 parent 从 `relativePath` 读取,本地不存在时经 store 从 Central 读取远端 parent 与 `scope=import` 的 BOM(递归其 parent/嵌套 BOM,`--offline` 只用已缓存内容,深度上限 8);快照/私有仓库 BOM 不自动解析;`[java].version` 从 `maven.compiler.release`/`java.version`/`maven.compiler.target`/`source` 推导;`maven-compiler-plugin` 的 `annotationProcessorPaths` 迁到 `[build].processors`(版本按 POM 属性插值;同坐标的 provided 依赖不再写入 `[deps]`);`--ws` 写 `jeno.ws.toml`(§5),此时 `paths...` 可显式指定模块目录。**工作区根目录拒绝 `init`/`--pom`/`--force`**(exit 1),`--ws` 仍可用 |
 | `jeno add <key> [value] [--repo <name>]` | key: Maven `group:artifact`(Central)、native `group/name`、裸名(搜索)、`owner/repo@tag`(GitHub 原生简写)。value: `1.2.3`、`<repo>:1.2.3`、`gh:owner/repo@tag`、absolute native `https://repo.example/@1.2.3`、裸 `https://...jar`。无 value 时:`group:artifact`/裸名只查询,不写 `jeno.toml`(查询成功 exit 0);`--repo <name>` 读取该 named Jeno-native repository 的 `group/name` index 并列出版本;`owner/repo@tag` 会写入 `[deps]` 并重锁 |
 | `jeno remove <id>` | 删除一行声明并重锁 |
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |

@@ -401,3 +401,20 @@ parent 与 BOM import 的菱形共享同一 parent 不是循环；`[overrides]` 
 
 **为什么**：兼容层不是 Maven 语义保真，而是“能消费 Central 上真实发布的库”。卡住未使用的
 管理条目、把菱形当环，都会让一个 Maven 可用的库在 jeno 里无谓失败。
+
+
+---
+
+## 17. processor 是根闭包，不是 scope 标签（2026-12-05）
+
+**位置**：`Resolver`、`LockFile` v4、`BuildCommand`/`TestCommand` 的 `-processorpath`。
+
+**问题**：一个处理器依赖的 jar 同时被 `[deps]` 引用时，它的 scope 是 main；只收
+`scope == processor` 会让 processor path 缺件，处理器在 ServiceLoader 里抛
+`ServiceConfigurationError`。
+
+**现在的行为**：锁 v4 增加与 scope 正交的 `processor = true`，表示从处理器根可达；
+processor path 收 `scope == processor || processor`。共享工件仍是 main，编译 classpath 不变。
+v3 锁没有该事实，`[build].processors` 非空时 build/test 要求重新 lock。
+
+**代价**：锁格式升 v4；处理器闭包与 scope 两个事实必须同时解释，不能只看 scope。

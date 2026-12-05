@@ -26,24 +26,36 @@ public record LockedArtifact(
         String metaSha256,
         int depth,
         Scope scope,
-        boolean api) {
+        boolean api,
+        boolean processor) {
 
     public LockedArtifact {
         if (scope == null) {
             scope = Scope.MAIN;
+        }
+        if (scope == Scope.PROCESSOR) {
+            processor = true;
         }
     }
 
     /** Back-compat: rows without an {@code api} marker are not exported API. */
     public LockedArtifact(String id, String version, String source, String url,
                           String sha256, String metaSha256, int depth, Scope scope) {
-        this(id, version, source, url, sha256, metaSha256, depth, scope, false);
+        this(id, version, source, url, sha256, metaSha256, depth, scope, false,
+                scope == Scope.PROCESSOR);
+    }
+
+    public LockedArtifact(String id, String version, String source, String url,
+                          String sha256, String metaSha256, int depth, Scope scope,
+                          boolean api) {
+        this(id, version, source, url, sha256, metaSha256, depth, scope, api,
+                scope == Scope.PROCESSOR);
     }
 
     /** Back-compat constructor: every pre-scope caller built MAIN rows. */
     public LockedArtifact(String id, String version, String source, String url,
                           String sha256, String metaSha256, int depth) {
-        this(id, version, source, url, sha256, metaSha256, depth, Scope.MAIN, false);
+        this(id, version, source, url, sha256, metaSha256, depth, Scope.MAIN, false, false);
     }
 
     /** Whether this artifact belongs on a production classpath. */

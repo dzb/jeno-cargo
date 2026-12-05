@@ -12,7 +12,7 @@ import com.jujin.jeno.project.Repository;
 public final class LockFile {
 
     /** Bump when a lock row or its semantics changes incompatibly. */
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     private LockFile() {}
 
@@ -40,6 +40,9 @@ public final class LockFile {
             }
             if (artifact.api()) {
                 out.append("api = true\n");
+            }
+            if (artifact.processor()) {
+                out.append("processor = true\n");
             }
         }
         return out.toString();

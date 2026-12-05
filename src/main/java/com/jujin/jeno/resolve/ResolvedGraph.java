@@ -95,19 +95,31 @@ public record ResolvedGraph(
             int depth,
             boolean declared,
             Scope scope,
-            boolean api) {
+            boolean api,
+            boolean processor) {
 
         /** Back-compat: artifacts built by older callers are MAIN and non-API. */
         public ResolvedArtifact {
             if (scope == null) {
                 scope = Scope.MAIN;
             }
+            if (scope == Scope.PROCESSOR) {
+                processor = true;
+            }
         }
 
         public ResolvedArtifact(String id, String version, Species species, String source,
                                 String jarUrl, String metadataUrl, int depth, boolean declared,
                                 Scope scope) {
-            this(id, version, species, source, jarUrl, metadataUrl, depth, declared, scope, false);
+            this(id, version, species, source, jarUrl, metadataUrl, depth, declared, scope,
+                    false, scope == Scope.PROCESSOR);
+        }
+
+        public ResolvedArtifact(String id, String version, Species species, String source,
+                                String jarUrl, String metadataUrl, int depth, boolean declared,
+                                Scope scope, boolean api) {
+            this(id, version, species, source, jarUrl, metadataUrl, depth, declared, scope,
+                    api, scope == Scope.PROCESSOR);
         }
 
         public ResolvedArtifact(String id, String version, Species species, String source,

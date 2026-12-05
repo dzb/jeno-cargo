@@ -5,6 +5,7 @@ import com.jujin.freeway.commons.json.JsonObject;
 import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.resolve.LockFile;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockFileReader;
 import com.jujin.jeno.store.LockedArtifact;
@@ -143,6 +144,11 @@ public final class BuildCommand implements Command {
         long started = System.nanoTime();
         List<LockedArtifact> locked = readLock();
         JenoProject project = readProject();
+        if (!project.processorRequirements().isEmpty() && lockVersion() < 4) {
+            System.err.println(Ui.errPrefix() + "jeno.lock predates processor-closure tracking"
+                    + " — run jeno lock before build");
+            return 1;
+        }
 
         // SPEC §2.1: [java].version means (a) produce bytecode for that major
         // via --release, and (b) require the running JDK to be at least that.
@@ -226,7 +232,8 @@ public final class BuildCommand implements Command {
         // not an API, so they must never appear on the compile classpath
         List<String> processorPath = new ArrayList<>();
         for (LockedArtifact artifact : locked) {
-            if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR) {
+            if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR
+                    || artifact.processor()) {
                 processorPath.add(ClasspathAssembler.artifactPath(
                         artifact, store, substitutions, false).toString());
             }
@@ -308,6 +315,14 @@ public final class BuildCommand implements Command {
             Files.writeString(target, Version.propertiesText(project.version()));
         } catch (IOException e) {
             throw new IllegalStateException("cannot write " + target, e);
+        }
+    }
+
+    private int lockVersion() {
+        try {
+            return LockFileReader.version(Files.readString(projectDir.resolve("jeno.lock")));
+        } catch (IOException e) {
+            return LockFile.VERSION;
         }
     }
 
