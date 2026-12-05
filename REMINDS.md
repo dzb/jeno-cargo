@@ -395,8 +395,9 @@ processor 自身的类（而不是它生成的东西）。
 或事实本身不可接受（version range/snapshot）时。
 
 **落在实现上**：非 import 的 managed 条目可以带未解析属性/range/snapshot，直到真有依赖
-使用它才校验；parent 与 BOM import 的菱形共享同一 parent 不是循环；`[overrides]` 可与已声明
-依赖同 id，但版本必须一致。
+使用它的 **version** 才校验；managed exclusion 的 group/artifact 属性不做插值/校验（现状）。
+parent 与 BOM import 的菱形共享同一 parent 不是循环；`[overrides]` 可与已声明依赖同 id，
+但版本字符串必须逐字节一致。
 
 **为什么**：兼容层不是 Maven 语义保真，而是“能消费 Central 上真实发布的库”。卡住未使用的
 管理条目、把菱形当环，都会让一个 Maven 可用的库在 jeno 里无谓失败。

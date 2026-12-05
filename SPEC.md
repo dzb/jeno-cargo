@@ -905,7 +905,8 @@ Jeno 只把 pom 当作 Central 的**线路格式**读取,不追求 Maven 语义�
 - parent POM 递归链(版本常藏在 parent)
 - 属性插值(`${project.version}` 等)
 - `dependencyManagement` 与 BOM `<scope>import</scope>`;非 import 的 managed 条目允许暂时含
-  未解析属性/version range/snapshot,只有依赖真的使用它时才校验;import BOM 的版本必须立即具体
+  未解析属性/version range/snapshot,只有依赖真的使用它的 **version** 时才校验;managed exclusion
+  的 group/artifact 属性不做插值/校验;import BOM 的版本必须立即具体
 - parent 与 import 形成菱形(两条分支共享同一个 parent)允许;同一路径上重复出现的 GAV 才是循环
 - `dependencies` 中 scope = compile / runtime 的条目;`dependencyManagement` 提供的 scope 同样参与决议(依赖自身省略 scope 时生效)
 - exclusions、classifiers(按需)、packaging: jar / pom / bundle(按 jar 处理)
