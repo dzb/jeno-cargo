@@ -57,7 +57,7 @@ note: build plugins are not migrated (org.noear:solon-maven-plugin, …:maven-as
 | 远端 parent | `solon-parent:4.2.0-SNAPSHOT`，`<relativePath/>` 为空 | **已支持 Central（非快照）** | 快照不请求，note 说明；已发布的 parent 经 store 递归合并 |
 | 本地 parent | `soloncode-parent` / `point-parent` / `solon-ai-parent` | **已修复** | `translate(Path)` 递归读取，合并 properties 与 DM，校验坐标 |
 | `packaging=pom` + modules | 三个根 POM | **不应压平成项目** | exit 1 + 模块列表 + 建议 `jeno init --ws` |
-| build plugins | `solon-maven-plugin`、assembly、notice、compiler、surefire | **不可表达** | note 列出插件名，建议在 jeno build 前/替代执行 |
+| build plugins | `solon-maven-plugin`、assembly、notice、compiler、surefire | **部分可表达** | 一般插件 note 列出；`maven-compiler-plugin` 的 `annotationProcessorPaths` 例外，迁到 `[build].processors`，同坐标 provided 依赖不再写 `[deps]` |
 | repositories | point-bbs 的私有 Maven 仓库 | **部分可表达** | note；HTTPS 仓库可手写 `[repos.<name>] type="maven"`，http/snapshot 不支持 |
 | profiles | 本次样本未触发 | 不可表达 | 通用 note；改用 `[overrides]` 或环境专属 manifest |
 | exclusions | 三个样本的直接依赖均有 | **不可表达** | note；jeno.toml 无 exclusion 语法，需改依赖或接受传递闭包 |

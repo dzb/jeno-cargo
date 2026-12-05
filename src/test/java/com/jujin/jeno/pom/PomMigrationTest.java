@@ -1015,4 +1015,79 @@ class PomMigrationTest {
         assertTrue(result.notes().stream().anyMatch(n -> n.contains("cannot derive [java].version")),
                 result.notes().toString());
     }
+
+    @Test
+    void compilerProcessorPathsBecomeBuildProcessorsNotDeps() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>bench</artifactId>
+              <version>1.0.0</version>
+              <properties>
+                <jmh.version>1.37</jmh.version>
+              </properties>
+              <dependencies>
+                <dependency>
+                  <groupId>org.openjdk.jmh</groupId>
+                  <artifactId>jmh-generator-annprocess</artifactId>
+                  <version>${jmh.version}</version>
+                  <scope>provided</scope>
+                </dependency>
+                <dependency>
+                  <groupId>jakarta.servlet</groupId>
+                  <artifactId>jakarta.servlet-api</artifactId>
+                  <version>6.1.0</version>
+                  <scope>provided</scope>
+                </dependency>
+              </dependencies>
+              <build>
+                <plugins>
+                  <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.13.0</version>
+                    <configuration>
+                      <annotationProcessorPaths>
+                        <path>
+                          <groupId>org.openjdk.jmh</groupId>
+                          <artifactId>jmh-generator-annprocess</artifactId>
+                          <version>${jmh.version}</version>
+                        </path>
+                      </annotationProcessorPaths>
+                    </configuration>
+                  </plugin>
+                </plugins>
+              </build>
+            </project>
+            """);
+
+        String toml = result.mjToml();
+        assertTrue(toml.contains("[build]"), toml);
+        assertTrue(toml.contains("processors = [\"org.openjdk.jmh:jmh-generator-annprocess:1.37\"]"),
+                toml);
+        assertFalse(toml.contains("\"org.openjdk.jmh:jmh-generator-annprocess\""), toml);
+        assertTrue(toml.contains("\"jakarta.servlet:jakarta.servlet-api\" = \"6.1.0\""),
+                "non-processor provided dependencies still land in [deps]: " + toml);
+        assertTrue(result.notes().stream().anyMatch(note -> note.contains("[build].processors")),
+                result.notes().toString());
+        assertTrue(result.notes().stream().anyMatch(note -> note.contains("annotation processor")),
+                result.notes().toString());
+    }
+
+    @Test
+    void aCompilerPluginWithoutProcessorPathsStillGetsThePluginNote() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>plain</artifactId>
+              <version>1.0.0</version>
+              <build><plugins><plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+              </plugin></plugins></build>
+            </project>
+            """);
+        assertTrue(result.notes().stream().anyMatch(note -> note.contains("build plugins are not migrated")),
+                result.notes().toString());
+        assertTrue(result.mjToml().contains("[deps]") == false);
+    }
 }

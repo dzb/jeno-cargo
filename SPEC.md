@@ -919,6 +919,10 @@ Jeno 只把 pom 当作 Central 的**线路格式**读取,不追求 Maven 语义�
 - 非 jar/pom/bundle 的 packaging
 - pom 中声明的 `<repositories>`:不跟随(仓库只能由 `jeno.toml` 的 `[repos]` 指定)
 
+**迁移例外**:`jeno init --pom` 仍不迁移 build plugins,但 `maven-compiler-plugin` 的
+`annotationProcessorPaths/path` 是例外:它们迁到 `[build].processors`,同一坐标的 provided 依赖
+从 `[deps]` 移除并给 note。
+
 **范围**:只保证"把库拖下来且传递依赖正确";scopes 只关心 compile/runtime。
 
 ### 7.3 release 布局与 bootstrap

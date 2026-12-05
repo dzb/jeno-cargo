@@ -381,7 +381,14 @@ public final class PomMigration {
                     + ") — migrate each module separately, or write jeno.ws.toml and run"
                     + " this again inside each module; Jeno does not recurse");
         }
-        noteUnrepresentable(project, notes);
+        List<String> processors = processorPaths(project, properties, notes);
+        Set<String> processorIds = new LinkedHashSet<>();
+        for (String coordinate : processors) {
+            int lastColon = coordinate.lastIndexOf(':');
+            processorIds.add(coordinate.substring(0, lastColon));
+        }
+        noteUnrepresentable(project, notes,
+                processors.isEmpty() ? Set.of() : Set.of("maven-compiler-plugin"));
 
         List<String> main = new ArrayList<>();
         List<String> dev = new ArrayList<>();
@@ -394,6 +401,11 @@ public final class PomMigration {
             String classifier = interpolate(dependency.text("classifier"), properties);
 
             String id = depGroup + ":" + depArtifact;
+            if (processorIds.contains(id)) {
+                addNote(notes, id + " is an annotation processor — moved from [deps] to"
+                        + " [build].processors (it is a build tool, not a runtime dependency)");
+                continue;
+            }
             if (depVersion == null || depVersion.isBlank()) {
                 String fromManagement = managed.get(id);
                 if (fromManagement != null) {
@@ -460,6 +472,14 @@ public final class PomMigration {
         if (javaVersion != null) {
             out.append("\n[java]\nversion = ").append(javaVersion).append('\n');
         }
+        if (!processors.isEmpty()) {
+            out.append("\n[build]\nprocessors = [");
+            for (int i = 0; i < processors.size(); i++) {
+                out.append(i == 0 ? "" : ", ").append('"')
+                        .append(processors.get(i)).append('"');
+            }
+            out.append("]\n");
+        }
         if (!main.isEmpty()) {
             out.append("\n[deps]\n");
             main.forEach(line -> out.append(line).append('\n'));
@@ -475,17 +495,78 @@ public final class PomMigration {
     // notes for what jeno cannot carry
     // ------------------------------------------------------------------
 
-    private static void noteUnrepresentable(PomXml.Node project, List<String> notes) {
+    /**
+     * The {@code maven-compiler-plugin} annotationProcessorPaths entries, with
+     * their versions interpolated. A coordinate without a concrete version is
+     * reported and skipped; jeno.toml has no interpolation either.
+     */
+    private static List<String> processorPaths(PomXml.Node project,
+                                               Map<String, String> properties,
+                                               List<String> notes) {
+        List<String> coordinates = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        PomXml.Node build = project.first("build");
+        PomXml.Node plugins = build == null ? null : build.first("plugins");
+        if (plugins == null) {
+            return coordinates;
+        }
+        for (PomXml.Node plugin : plugins.all("plugin")) {
+            if (!"maven-compiler-plugin".equals(plugin.text("artifactId"))) {
+                continue;
+            }
+            PomXml.Node configuration = plugin.first("configuration");
+            PomXml.Node paths = configuration == null ? null
+                    : configuration.first("annotationProcessorPaths");
+            if (paths == null) {
+                continue;
+            }
+            for (PomXml.Node path : paths.all("path")) {
+                String group = interpolate(path.text("groupId"), properties);
+                String artifact = interpolate(path.text("artifactId"), properties);
+                String version = interpolate(path.text("version"), properties);
+                String id = group + ":" + artifact;
+                if (group == null || group.isBlank() || artifact == null || artifact.isBlank()
+                        || version == null || version.isBlank()) {
+                    addNote(notes, "annotationProcessorPaths entry '" + id
+                            + "' has incomplete coordinates or version — not migrated");
+                    continue;
+                }
+                if (version.contains("${") || version.endsWith("-SNAPSHOT")) {
+                    addNote(notes, "annotationProcessorPaths entry '" + id + "' version '"
+                            + version + "' is not a concrete release — not migrated");
+                    continue;
+                }
+                String coordinate = id + ":" + version;
+                if (seen.add(coordinate)) {
+                    coordinates.add(coordinate);
+                }
+            }
+        }
+        if (!coordinates.isEmpty()) {
+            addNote(notes, "maven-compiler-plugin annotationProcessorPaths migrated to"
+                    + " [build].processors — processors are build tools, not dependencies");
+        }
+        return coordinates;
+    }
+
+    private static void noteUnrepresentable(PomXml.Node project, List<String> notes,
+                                            Set<String> handledPlugins) {
         PomXml.Node build = project.first("build");
         if (build != null && build.first("plugins") != null
                 && !build.first("plugins").all("plugin").isEmpty()) {
             List<String> names = new ArrayList<>();
             for (PomXml.Node plugin : build.first("plugins").all("plugin")) {
+                String artifact = plugin.text("artifactId");
+                if (handledPlugins.contains(artifact)) {
+                    continue;
+                }
                 names.add((plugin.text("groupId") == null ? "" : plugin.text("groupId") + ":")
-                        + plugin.text("artifactId"));
+                        + artifact);
             }
-            addNote(notes, "build plugins are not migrated (" + String.join(", ", names)
-                    + ") — run them before jeno build, or replace them with Jeno commands");
+            if (!names.isEmpty()) {
+                addNote(notes, "build plugins are not migrated (" + String.join(", ", names)
+                        + ") — run them before jeno build, or replace them with Jeno commands");
+            }
         }
         PomXml.Node repositories = project.first("repositories");
         if (repositories != null && !repositories.all("repository").isEmpty()) {
