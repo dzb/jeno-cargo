@@ -564,7 +564,8 @@ carry `<tar>.minisig`, `install.sh.minisig`, `install.ps1.minisig`,
 `release.json.minisig` and `minisign.pub`; their bootstrap embeds the public key,
 verifies the tar's signature after the sha256 check, and refuses to install if
 minisign is missing or the signature is wrong. Unsigned releases check sha256
-and print a warning. A host can still alter the installer and key together:
+and print a warning; on Windows that fallback still executes the downloaded,
+unsigned `install.ps1`. A host can still alter the installer and key together:
 check the key fingerprint from this README or the release tag out of band — a
 signature proves the artifact came from that key, not that the host is honest.
 

@@ -587,4 +587,14 @@ class ReleaseCommandTest {
             return true;
         }
     }
+
+    @Test
+    void theRunbookShaCommandCanReadAHashOnlyAsset() throws Exception {
+        String runbook = Files.readString(Path.of("RELEASE.md"));
+        assertFalse(runbook.contains("sha256sum -c jeno-{version}.tar.gz.sha256"),
+                "release .sha256 assets contain only a hash; checksum -c needs a file name");
+        assertTrue(runbook.contains(
+                "echo \"$(cat jeno-{version}.tar.gz.sha256)  jeno-{version}.tar.gz\""
+                        + " | sha256sum -c -"), runbook);
+    }
 }
