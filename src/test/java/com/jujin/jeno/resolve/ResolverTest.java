@@ -673,6 +673,26 @@ class ResolverTest {
     }
 
     @Test
+    void anOverrideMustMatchTheDeclaredVersionByteForByte() {
+        ResolveException ex = assertThrows(ResolveException.class, () ->
+                Resolver.resolve(project("""
+                    [project]
+                    name = "demo"
+                    version = "0.1.0"
+
+                    [deps]
+                    "com.example:lib-a" = "1.0"
+
+                    [overrides]
+                    "com.example:lib-a" = "1.0.0"
+                    """), pomSource(), descriptorSource()));
+        assertTrue(ex.getMessage().contains("declared at 1.0"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("pinned at 1.0.0"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("identical version string"),
+                "got: " + ex.getMessage());
+    }
+
+    @Test
     void aDevOverrideMustAgreeWithTheDeclaredVersion() {
         ResolveException ex = assertThrows(ResolveException.class, () ->
                 Resolver.resolve(project("""

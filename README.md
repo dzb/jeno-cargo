@@ -64,7 +64,7 @@ The reasoning: silently taking the max across a major version boundary is
 exactly how a program compiles cleanly and dies at runtime. Jeno refuses to be
 an accomplice. The exits are named: align the versions, or pin one in
 `[overrides]`. A declared dependency may also be pinned in `[overrides]` when
-the two versions are identical; the override then unifies every transitive path
+the two version strings are byte-identical; the override then unifies every transitive path
 on that version.
 
 ### 2. A depth budget

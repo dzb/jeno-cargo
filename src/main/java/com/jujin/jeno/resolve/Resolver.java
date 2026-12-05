@@ -187,7 +187,7 @@ public final class Resolver {
             if (!pinned.equals(requirement.version())) {
                 throw new ResolveException("'" + requirement.id() + "' is declared at "
                         + requirement.version() + " in " + group + " but pinned at " + pinned
-                        + " in [overrides] — make them the same");
+                        + " in [overrides] — make them the same (identical version string)");
             }
         }
 

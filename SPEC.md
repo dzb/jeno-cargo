@@ -248,7 +248,7 @@ Maven 必须显式写 `type = "maven"`。
 - 语义:MVS 之上的显式钉定——收敛时该 id 直接取 override 版本,忽略其他来源的版本约束;跨 major 硬冲突在 override 应用**之后**检查(它是合法出口)
 - 解析后闭包中不存在该 id → 告警(提示清理残留声明)
 - 被 override 的 id 必须在 `jeno tree` / `jeno why` 输出中标注：人类行追加 `, pinned`，JSON 为布尔 `pinned`（与版本无关，同版本 override 也标）
-- 可与 `[deps]`/`[deps-dev]` 中的 id 同键,但版本必须一致;不一致报
+- 可与 `[deps]`/`[deps-dev]` 中的 id 同键,但版本必须**逐字节相同**;不一致报
   `declared at X but pinned at Y in [overrides] — make them the same`;同版本时 override
   负责把该版本统一到所有传递路径
 - value 为 version ranges → 报错(与 deps 一致)
