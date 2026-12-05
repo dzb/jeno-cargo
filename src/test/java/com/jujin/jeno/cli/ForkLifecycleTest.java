@@ -43,6 +43,14 @@ class ForkLifecycleTest {
         return Files.readString(project.resolve("results/TEST-Example.xml"));
     }
 
+    private String reportContaining(String fragment) throws Exception {
+        try (var files = Files.list(project.resolve("results"))) {
+            Path report = files.filter(path -> path.getFileName().toString().contains(fragment))
+                    .findFirst().orElseThrow();
+            return Files.readString(report);
+        }
+    }
+
     @Test void repeatedTestsAreDiscoveredWithoutAnOrdinaryTest() throws Exception {
         assertEquals(1, run("""
                 class Example {
@@ -93,6 +101,97 @@ class ForkLifecycleTest {
                 }
                 """, false), output);
         assertTrue(report().contains("setup failed"));
+    }
+
+    @Test void testTemplateInvocationProviderRunsEveryInvocation() throws Exception {
+        assertEquals(0, run("""
+                class Example {
+                    @org.junit.jupiter.api.TestTemplate
+                    @org.junit.jupiter.api.extension.ExtendWith(Provider.class)
+                    void template() {}
+
+                    static class Provider implements
+                            org.junit.jupiter.api.extension.TestTemplateInvocationContextProvider {
+                        public boolean supportsTestTemplate(
+                                org.junit.jupiter.api.extension.ExtensionContext context) {
+                            return true;
+                        }
+                        public java.util.stream.Stream<
+                                org.junit.jupiter.api.extension.TestTemplateInvocationContext>
+                                provideTestTemplateInvocationContexts(
+                                        org.junit.jupiter.api.extension.ExtensionContext context) {
+                            return java.util.stream.Stream.of(context("one"), context("two"));
+                        }
+                        static org.junit.jupiter.api.extension.TestTemplateInvocationContext
+                                context(String name) {
+                            return new org.junit.jupiter.api.extension.TestTemplateInvocationContext() {
+                                public String getDisplayName(int invocationIndex) {
+                                    return name + "-" + invocationIndex;
+                                }
+                            };
+                        }
+                    }
+                }
+                """, false), output);
+        assertTrue(report().contains("tests=\"2\""), report());
+    }
+
+    @Test void nestedClassesAreDiscoveredAndReported() throws Exception {
+        assertEquals(0, run("""
+                class Example {
+                    @org.junit.jupiter.api.Nested
+                    class Inner {
+                        @org.junit.jupiter.api.Test void nested() {}
+                    }
+                }
+                """, false), output);
+        String xml = reportContaining("Inner");
+        assertTrue(xml.contains("tests=\"1\""), xml);
+        assertTrue(xml.contains("nested"), xml);
+    }
+
+    @Test void afterEachFailureIsReportedWithoutLosingTheTestCount() throws Exception {
+        assertEquals(1, run("""
+                class Example {
+                    @org.junit.jupiter.api.Test void passes() {}
+                    @org.junit.jupiter.api.AfterEach void cleanup() {
+                        throw new AssertionError("after each failed");
+                    }
+                }
+                """, false), output);
+        String xml = report();
+        assertTrue(xml.contains("tests=\"1\""), xml);
+        assertTrue(xml.contains("after each failed"), xml);
+    }
+
+    @Test void afterAllFailureIsAContainerFailureInTheReport() throws Exception {
+        assertEquals(1, run("""
+                class Example {
+                    @org.junit.jupiter.api.Test void passes() {}
+                    @org.junit.jupiter.api.AfterAll static void cleanup() {
+                        throw new AssertionError("after all failed");
+                    }
+                }
+                """, false), output);
+        String xml = report();
+        assertTrue(xml.contains("passes()"), xml);
+        assertTrue(xml.contains("failures=\"1\""), xml);
+        assertTrue(xml.contains("after all failed"), xml);
+    }
+
+    @Test void testFactoryDynamicTestsAreCountedAndReported() throws Exception {
+        assertEquals(0, run("""
+                import java.util.stream.Stream;
+                class Example {
+                    @org.junit.jupiter.api.TestFactory
+                    Stream<org.junit.jupiter.api.DynamicTest> factory() {
+                        return Stream.of(
+                            org.junit.jupiter.api.DynamicTest.dynamicTest("a", () -> {}),
+                            org.junit.jupiter.api.DynamicTest.dynamicTest("b", () -> {}));
+                    }
+                }
+                """, false), output);
+        assertTrue(report().contains("tests=\"2\""), report());
     }
 
     @Test void disabledSuitesReportTheirSkippedChildren() throws Exception {

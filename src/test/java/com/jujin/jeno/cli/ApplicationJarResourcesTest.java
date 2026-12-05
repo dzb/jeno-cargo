@@ -43,6 +43,23 @@ class ApplicationJarResourcesTest {
         }
     }
 
+    @Test void mergesTheSameServiceFromProjectAndTwoDependenciesInStableOrder() throws Exception {
+        Path project = dir.resolve("classes");
+        Path first = dir.resolve("first");
+        Path second = dir.resolve("second");
+        String service = "META-INF/services/example.Provider";
+        resource(project, service, "example.App\n");
+        resource(first, service, "example.Library\n");
+        resource(second, service, "example.Other\nexample.Library\n");
+
+        try (var jar = pack(project, List.of(first, second))) {
+            var providers = new String(jar.getInputStream(jar.getJarEntry(service)).readAllBytes(),
+                    StandardCharsets.UTF_8).lines().toList();
+            assertEquals(List.of("example.App", "example.Library", "example.Other"), providers);
+            assertEquals("app", jar.getManifest().getMainAttributes().getValue("Implementation-Title"));
+        }
+    }
+
     @Test void generatedManifestDoesNotClashWithProjectResources() throws Exception {
         Path project = dir.resolve("classes");
         resource(project, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n\n");
