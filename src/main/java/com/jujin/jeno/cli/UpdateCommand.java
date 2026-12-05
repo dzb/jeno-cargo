@@ -34,6 +34,9 @@ public final class UpdateCommand implements Command {
             "https://api.github.com/repos/dzb/jeno-cargo/releases/latest";
 
     /** The release trust anchor embedded in the binary (key id 32E14D9E14549456). */
+    /** Set only by the tar verifier, so the Windows installer does not refetch it. */
+    private Minisign.PublicKeyValue verifiedPublicKey;
+
     private static final String RELEASE_MINISIGN_PUBLIC_KEY =
             "RWQy4U2eFFSUVox2uuaOTOifXR2xXfRtcC8m35DwGG0KwEgJhtoc/ETP";
 
@@ -466,6 +469,21 @@ public final class UpdateCommand implements Command {
     }
 
     /**
+     * The embedded trust anchor. The override exists for crypto tests only and
+     * requires {@code jeno.update.test}; production ignores any publickey
+     * property, so an attacker cannot swap the key through JVM options.
+     */
+    static String trustedPublicKeyText() {
+        return Boolean.getBoolean("jeno.update.test")
+                ? System.getProperty("jeno.update.publickey", RELEASE_MINISIGN_PUBLIC_KEY)
+                : RELEASE_MINISIGN_PUBLIC_KEY;
+    }
+
+    private static Minisign.PublicKeyValue trustedPublicKey() {
+        return Minisign.parsePublicKey(trustedPublicKeyText());
+    }
+
+    /**
      * Verifies the tar if the release carries both signature assets. A release
      * with neither falls back to sha256 with an explicit warning; a release
      * with only one is malformed. The downloaded public key must equal the key
@@ -473,6 +491,7 @@ public final class UpdateCommand implements Command {
      */
     private String verifyReleaseSignature(ReleaseAsset asset, byte[] tar)
             throws InterruptedException {
+        verifiedPublicKey = null;
         if (asset.signatureUrl() == null && asset.publicKeyUrl() == null) {
             System.err.println("warning: this release is unsigned — only sha256 was checked");
             return null;
@@ -489,8 +508,7 @@ public final class UpdateCommand implements Command {
             return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
         }
         try {
-            Minisign.PublicKeyValue trusted = Minisign.parsePublicKey(
-                    System.getProperty("jeno.update.publickey", RELEASE_MINISIGN_PUBLIC_KEY));
+            Minisign.PublicKeyValue trusted = trustedPublicKey();
             Minisign.PublicKeyValue downloaded = Minisign.parsePublicKey(
                     new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
             if (!downloaded.sameAs(trusted)) {
@@ -500,6 +518,7 @@ public final class UpdateCommand implements Command {
                     java.nio.charset.StandardCharsets.UTF_8), downloaded)) {
                 return "release signature verification failed for " + asset.tarUrl();
             }
+            verifiedPublicKey = downloaded;
         } catch (RuntimeException e) {
             return "release signature could not be verified — " + e.getMessage();
         }
@@ -524,15 +543,17 @@ public final class UpdateCommand implements Command {
         if (signature.body() == null) {
             return "cannot read " + asset.installerSigUrl() + " — " + signature.failure();
         }
-        Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
-        if (publicKey.body() == null) {
-            return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
+        Minisign.PublicKeyValue downloaded = verifiedPublicKey;
+        if (downloaded == null) {
+            Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
+            if (publicKey.body() == null) {
+                return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
+            }
+            downloaded = Minisign.parsePublicKey(
+                    new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
         }
         try {
-            Minisign.PublicKeyValue trusted = Minisign.parsePublicKey(
-                    System.getProperty("jeno.update.publickey", RELEASE_MINISIGN_PUBLIC_KEY));
-            Minisign.PublicKeyValue downloaded = Minisign.parsePublicKey(
-                    new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
+            Minisign.PublicKeyValue trusted = trustedPublicKey();
             if (!downloaded.sameAs(trusted)) {
                 return "release signing key changed — verify the new key out of band before upgrading";
             }

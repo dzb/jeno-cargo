@@ -660,6 +660,7 @@ class UpdateTest {
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
         System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", key.publicText());
         int exit;
         try {
@@ -669,6 +670,7 @@ class UpdateTest {
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.os");
             System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
         }
         assertEquals(0, exit);
@@ -691,6 +693,7 @@ class UpdateTest {
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
         System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", key.publicText());
         int exit;
         try {
@@ -700,6 +703,7 @@ class UpdateTest {
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.os");
             System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
         }
         assertEquals(1, exit);
@@ -721,6 +725,7 @@ class UpdateTest {
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
         System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", key.publicText());
         int exit;
         try {
@@ -730,6 +735,7 @@ class UpdateTest {
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.os");
             System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
         }
         assertEquals(1, exit);
@@ -751,6 +757,7 @@ class UpdateTest {
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
         System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", newKey().publicText());
         int exit;
         try {
@@ -760,6 +767,7 @@ class UpdateTest {
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.os");
             System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
         }
         assertEquals(1, exit);
@@ -776,6 +784,7 @@ class UpdateTest {
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.home", home.toString());
+        System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", key.publicText());
         int exit;
         try {
@@ -784,10 +793,70 @@ class UpdateTest {
             server.stop(0);
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.home");
+            System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
         }
         assertEquals(0, exit);
         assertTrue(Files.exists(home.resolve(".jeno/marker")));
+    }
+
+    @Test
+    void anInstallerSignatureWithoutATarSignatureIsRefused(@TempDir Path home)
+            throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("install.ps1"));
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+        }
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dir.resolve("ps-ran")));
+    }
+
+    @Test
+    void aProductionRunIgnoresTheTestPublicKeyOverride(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("install.ps1"));
+        Files.writeString(dir.resolve("minisign.pub"), key.publicText());
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        // no jeno.update.test: production must keep the embedded trust anchor
+        System.setProperty("jeno.update.publickey", key.publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dir.resolve("ps-ran")),
+                "the test-key override must not be honoured in production");
     }
 
     @Test
