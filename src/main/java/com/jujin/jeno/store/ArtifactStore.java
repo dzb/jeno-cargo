@@ -275,6 +275,28 @@ public final class ArtifactStore {
         return "file:" + absolute;
     }
 
+    /**
+     * The bytes at {@code url} if this store's URL index already knows them.
+     * Unlike {@link #ensure}, this never fetches and never writes: a miss is
+     * null. It is the read-only path used by {@code verify} for parent/BOM
+     * metadata that the lock itself does not list.
+     */
+    public byte[] readBytesIfCached(String url, Kind kind) {
+        String indexed = index.lookup(url, kind.extension(), root);
+        if (indexed == null) {
+            return null;
+        }
+        Path target = root.resolve(indexed + "." + kind.extension());
+        if (!Files.exists(target)) {
+            return null;
+        }
+        try {
+            return Files.readAllBytes(target);
+        } catch (IOException e) {
+            throw new StoreException("cannot read cached " + url + " from the store", e);
+        }
+    }
+
     /** The text at {@code url}, through the store. */
     public String readText(String url, Kind kind) {
         try {

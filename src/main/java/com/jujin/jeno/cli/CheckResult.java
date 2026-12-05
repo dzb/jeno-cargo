@@ -15,6 +15,7 @@ record CheckResult(String id, Status status, String message, JsonObject details)
     enum Status {
         OK,
         FAILED,
+        UNVERIFIED,
         SKIPPED
     }
 
@@ -34,12 +35,16 @@ record CheckResult(String id, Status status, String message, JsonObject details)
         return new CheckResult(id, Status.FAILED, message, details);
     }
 
+    static CheckResult unverified(String id, String message) {
+        return new CheckResult(id, Status.UNVERIFIED, message, null);
+    }
+
     static CheckResult skipped(String id, String message) {
         return new CheckResult(id, Status.SKIPPED, message, null);
     }
 
     boolean failed() {
-        return status == Status.FAILED;
+        return status == Status.FAILED || status == Status.UNVERIFIED;
     }
 
     JsonObject json() {

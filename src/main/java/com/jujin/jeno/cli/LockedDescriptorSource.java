@@ -22,29 +22,41 @@ final class LockedDescriptorSource implements DescriptorSource {
             if (row.metaSha256() == null) {
                 continue;
             }
-            String url = row.url();
-            if (url.endsWith(".jar")) {
-                digests.put(url.substring(0, url.length() - 4) + ".jeno.toml",
-                        row.metaSha256());
-            }
+            digests.putIfAbsent(descriptorKey(row.url()), row.metaSha256());
         }
     }
 
     @Override
     public String descriptor(String url) {
-        String digest = digests.get(url);
-        if (digest == null) {
-            throw new IllegalStateException("no locked descriptor metadata for " + url);
+        String key = descriptorKey(url);
+        String digest = digests.get(key);
+        if (digest != null) {
+            Path descriptor = store.findByDigest(digest, ArtifactStore.Kind.DESCRIPTOR);
+            if (descriptor != null) {
+                try {
+                    return Files.readString(descriptor);
+                } catch (java.io.IOException e) {
+                    throw new LockedMetadataUnavailable(
+                            "cannot read locked descriptor metadata for " + key
+                                    + " — " + e.getMessage());
+                }
+            }
         }
-        Path descriptor = store.findByDigest(digest, ArtifactStore.Kind.DESCRIPTOR);
-        if (descriptor == null) {
-            throw new IllegalStateException("locked descriptor metadata is not in the store for "
-                    + url);
+        byte[] cached = store.readBytesIfCached(key, ArtifactStore.Kind.DESCRIPTOR);
+        if (cached != null) {
+            return new String(cached, java.nio.charset.StandardCharsets.UTF_8);
         }
-        try {
-            return Files.readString(descriptor);
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException("cannot read locked descriptor metadata for " + url, e);
-        }
+        throw new LockedMetadataUnavailable("locked metadata for " + key
+                + " is not cached — run jeno lock with network (or jeno tree) to populate it");
+    }
+
+    /** Map the jar URL to the sibling descriptor URL, dropping query/fragment. */
+    static String descriptorKey(String url) {
+        int query = url.indexOf('?');
+        int fragment = url.indexOf('#');
+        int cut = query < 0 ? fragment : fragment < 0 ? query : Math.min(query, fragment);
+        String base = cut < 0 ? url : url.substring(0, cut);
+        return base.endsWith(".jar")
+                ? base.substring(0, base.length() - 4) + ".jeno.toml" : url;
     }
 }

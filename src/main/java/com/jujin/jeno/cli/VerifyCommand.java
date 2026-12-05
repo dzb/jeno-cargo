@@ -182,6 +182,7 @@ public final class VerifyCommand implements Command {
         int totalChecks = 0;
         int passedChecks = 0;
         int failedChecks = 0;
+        int unverifiedChecks = 0;
         int skippedChecks = 0;
         JenoProject singleProject = null;
 
@@ -201,6 +202,10 @@ public final class VerifyCommand implements Command {
                     case FAILED -> {
                         failedChecks++;
                         result.diagnostic("error", check.id(), check.message(), List.of());
+                    }
+                    case UNVERIFIED -> {
+                        unverifiedChecks++;
+                        result.diagnostic("warning", check.id(), check.message(), List.of());
                     }
                     case SKIPPED -> skippedChecks++;
                 }
@@ -222,6 +227,7 @@ public final class VerifyCommand implements Command {
         summary.put("checks", totalChecks);
         summary.put("passedChecks", passedChecks);
         summary.put("failedChecks", failedChecks);
+        summary.put("unverifiedChecks", unverifiedChecks);
         summary.put("skippedChecks", skippedChecks);
         result.put("summary", summary);
 
@@ -395,9 +401,18 @@ public final class VerifyCommand implements Command {
         } catch (LockedGraphView.OutOfDateException e) {
             return List.of(CheckResult.failed("lock.processor-closure", e.getMessage()));
         } catch (RuntimeException e) {
-            return List.of(CheckResult.failed("lock.processor-closure",
-                    "cannot verify processor closure from locked metadata (" + e.getMessage()
-                            + ") — run jeno lock"));
+            Throwable cause = e;
+            while (cause != null && !(cause instanceof LockedMetadataUnavailable)) {
+                cause = cause.getCause();
+            }
+            if (cause instanceof LockedMetadataUnavailable) {
+                return List.of(CheckResult.unverified("lock.processor-closure",
+                        cause.getMessage()));
+            }
+            return List.of(CheckResult.unverified("lock.processor-closure",
+                    "processor closure could not be parsed from locked metadata ("
+                            + e.getMessage() + ") — run jeno lock with network (or jeno tree)"
+                            + " to populate it"));
         }
     }
 
@@ -632,6 +647,7 @@ public final class VerifyCommand implements Command {
         switch (check.status()) {
             case OK -> System.out.println("  " + Ui.check(check.message()));
             case FAILED -> System.out.println("  " + Ui.cross(check.message()));
+            case UNVERIFIED -> System.out.println("  " + Ui.dim("? " + check.message()));
             case SKIPPED -> System.out.println("  " + Ui.dim("- " + check.message()));
         }
     }

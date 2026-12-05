@@ -421,9 +421,10 @@ processor path 收 `scope == processor || processor`。共享工件仍是 main�
 v3 锁没有该事实，`[build].processors` 非空时 build/test 要求重新 lock。
 
 **校验分工**：build/test 只离线查“processor 根在锁里且 processor=true”（不解析全图，保持
-network=NEVER/writes=TARGET）；完整闭包由 tree/verify 用完整 Resolver 校验（exclusion、parent、
-BOM、property 都正确），shared 行缺 processor 事实由它们拒绝。verify 从锁内 metadata 解析，
-解析失败报无法核实，不报 matches。
+network=NEVER/writes=TARGET）；完整闭包由 tree/verify 用完整 Resolver 校验，shared 行缺
+processor 事实由它们拒绝。tree 可联网 fetch parent/BOM；verify 不联网，只读锁行 metadata
+和 store URL index 已缓存的 parent/BOM，缓存未命中或解析失败标记 `unverified`（exit 1，
+下一步：联网 `jeno lock` 或运行 `jeno tree`），不报 matches，也不是 drift/网络错误。
 
 **代价**：锁格式升 v4；处理器闭包与 scope 两个事实必须同时解释，不能只看 scope。
 

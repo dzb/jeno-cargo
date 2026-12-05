@@ -247,6 +247,7 @@ public final class DoctorCommand implements Command {
         switch (check.status()) {
             case OK -> System.out.println("  " + Ui.check(check.message()));
             case FAILED -> System.out.println("  " + Ui.cross(check.message()));
+            case UNVERIFIED -> System.out.println("  " + Ui.dim("? " + check.message()));
             case SKIPPED -> System.out.println("  " + Ui.dim("- " + check.message()));
         }
     }
@@ -289,6 +290,7 @@ public final class DoctorCommand implements Command {
                         failedChecks++;
                         result.diagnostic("error", check.id(), check.message(), List.of());
                     }
+                    case UNVERIFIED -> skippedChecks++;
                     case SKIPPED -> skippedChecks++;
                 }
             }

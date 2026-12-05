@@ -508,7 +508,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno outdated [--json] [--dev]` | **只读 `jeno.lock`**(不需要 `jeno.toml`);已钉版本 vs 仓库可用版本;默认只查 MAIN,`--dev` 含 dev/processor;Central 用 `maven-metadata.xml`,named Jeno-native 用 `<base>/<group path>/<name>/index.jeno.toml`;索引缺失的 Jeno row 列为 `not checked`;`gh:`/`url:` 以及 Maven-layout 的 `local:` 仍不可检查(local Jeno repo 有 index 时可比较);跨 major 单列;完成即 exit 0(有更新也是 0) |
 | `jeno doctor` | **只读**本地诊断:检查当前项目或 workspace 每个模块的 `jeno.toml`/`jeno.lock` 是否存在且可解析,报告旧名文件(Jeno **不会**读取它们,命令会给出改名提示),并检查 XDG store/sources/locks 路径可写性;不解析依赖、不写文件、不访问网络。健康 exit 0,有问题 exit 1,带参数 exit 2 |
 | `jeno audit [--json] [--dev]` | OSV 漏洞查询;默认只查 MAIN,`--dev` 才含 dev/processor;只查 Central 坐标,其余列 `notChecked` 并给原因;漏洞或查询失败 exit 1 |
-| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;有 processors 时用锁内 metadata 跑完整 Resolver,比较全图(含 shared 行的 processor 事实),v3+processors 直接失败;metadata 不完整/解析失败报 failed/无法核实,绝不报 matches。按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
+| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;有 processors 时用**锁行 + store URL index 已缓存**的 metadata 跑完整 Resolver(因此能读缓存的 parent/BOM),比较全图(含 shared 行的 processor 事实),v3+processors 直接失败;metadata 未缓存/解析失败报 unverified(exit 1),绝不报 matches,也绝不联网。按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
 | `jeno publish [target\|repo-name] [--json] [--dry-run]` | 写三件套;target 可接受 `gh:`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字(先按 `[repos.<name>]` 解析，§6.6)。命令上下文只能写 Jeno layout;Maven target 必须显式写成 `maven:<declaration>` 并会被拒绝。named 私有 http 仓库可写 `insecure = true` 显式允许 token。Jeno 布局逐文件 PUT 后立即 GET 回读,三个文件的字节必须完全一致,否则 exit 1;`--dry-run` 不写 descriptor/sha256、不创建目标、不上传 |
 | `jeno upgrade` / `jeno update`(alias) | 自升级(同一实现):只认 `jeno-<version>.tar.gz` + `.sha256`,下载后先校验 sha256;有 `.minisig` + `minisign.pub` 时用内嵌 key(`32E14D9E14549456`)验 minisign(ED/Ed),验签失败不安装;Windows 还必须有并通过 `install.ps1.minisig`(同一 key),缺失/失败即 exit 1、绝不执行;tar 与 installer 都无签名才退回 sha256 并 warning;此时 Windows 仍执行下载到的未签名 `install.ps1`(sha256 回退,不是签名校验)。Windows 执行 release 的 `install.ps1`,POSIX 解压后执行包内 `install.sh` |
 | `jeno release [target\|repo-name] [--json] [--dry-run] [--sign] [--notes-file <path>]` | 发布 `jeno bundle` 产生的安装包;**默认不签名**,只有 `--sign` 才要求 minisign key 并生成签名:`gh:<owner>/<repo>`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字;无 target 只准备 `target/dist/release/` 并打印上传清单。**不隐式 build/test/bundle**;发布后回读并校验 tar 的 sha256(§7.3) |
@@ -896,9 +896,10 @@ target/dist/<name>-<version>.tar.gz
 
 **lock v4 兼容性**：v3 锁在没有 `[build].processors` 时仍可用；v3 锁 + processors 必须
 `jeno lock`。**processor 根**由 build/test 在离线锁上检查；**完整处理器闭包**（含共享行的
-`processor = true`）由 `jeno tree`/`jeno verify` 用完整 Resolver 校验，因而正确处理 exclusion、
-parent、BOM 和 property。v4 缺共享行 processor 事实时由 tree/verify 拒绝；verify 所需的锁内
-metadata 缺失或解析失败时，verify 报 failed/无法核实，绝不报 matches，也不会联网。
+`processor = true`）由 `jeno tree`/`jeno verify` 用完整 Resolver 校验。tree 可以联网 fetch，
+因此 parent/BOM 不在缓存时仍能解析；verify 不联网，只读锁行 metadata 和 store URL index
+已缓存的 parent/BOM。v4 缺共享行 processor 事实时由 tree/verify 拒绝；verify 缓存未命中
+或解析失败时标记 `unverified`（exit 1），绝不报 matches，也不会伪装成网络错误。
 0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
 
 **其他**:

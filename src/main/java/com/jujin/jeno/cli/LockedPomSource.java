@@ -1,6 +1,7 @@
 package com.jujin.jeno.cli;
 
 import com.jujin.jeno.pom.PomSource;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockedArtifact;
 
@@ -33,22 +34,28 @@ final class LockedPomSource implements PomSource {
     @Override
     public String pomXml(String groupId, String artifactId, String version,
                          String repositoryBase) {
-        LockedArtifact row = rows.get(groupId + ":" + artifactId + ":" + version);
-        if (row == null || row.metaSha256() == null) {
-            throw new IllegalStateException("no locked pom metadata for "
-                    + groupId + ":" + artifactId + ":" + version);
+        String coordinate = groupId + ":" + artifactId + ":" + version;
+        LockedArtifact row = rows.get(coordinate);
+        if (row != null && row.metaSha256() != null) {
+            Path pom = store.findByDigest(row.metaSha256(), ArtifactStore.Kind.POM);
+            if (pom != null) {
+                try {
+                    return Files.readString(pom);
+                } catch (java.io.IOException e) {
+                    throw new LockedMetadataUnavailable("cannot read locked pom metadata for "
+                            + coordinate + " — " + e.getMessage());
+                }
+            }
         }
-        Path pom = store.findByDigest(row.metaSha256(), ArtifactStore.Kind.POM);
-        if (pom == null) {
-            throw new IllegalStateException("locked pom metadata is not in the store for "
-                    + groupId + ":" + artifactId + ":" + version);
+        String url = ArtifactLocations.mavenFile(
+                repositoryBase, groupId, artifactId, version, "pom");
+        byte[] cached = store.readBytesIfCached(url, ArtifactStore.Kind.POM);
+        if (cached != null) {
+            return new String(cached, java.nio.charset.StandardCharsets.UTF_8);
         }
-        try {
-            return Files.readString(pom);
-        } catch (java.io.IOException e) {
-            throw new IllegalStateException("cannot read locked pom metadata for "
-                    + groupId + ":" + artifactId + ":" + version, e);
-        }
+        throw new LockedMetadataUnavailable("locked metadata for " + coordinate
+                + " is not cached — run jeno lock with network (or jeno tree) to populate it");
+
     }
 
     private static String coordinate(LockedArtifact row) {

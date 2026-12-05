@@ -394,7 +394,10 @@ usable when the project has no `[build].processors`; they lack the processor
 closure, so a v3 lock with processors must be refreshed. The writer always emits
 v4 and the v4 file never contains `jeno:`. `jeno build`/`test` check only the
 processor roots; `jeno tree`/`verify` validate the full processor closure.
-Regenerate an old lock with `jeno lock`.
+`tree` may fetch missing parent/BOM metadata; `verify` is offline and reads only
+locked rows plus the store's URL cache, reporting `unverified` (exit 1) rather
+than a false match when that cache is incomplete. Regenerate an old lock with
+`jeno lock`.
 
 ## Self-hosting
 
