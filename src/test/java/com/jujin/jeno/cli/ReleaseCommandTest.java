@@ -108,6 +108,8 @@ class ReleaseCommandTest {
         assertTrue(ps1.contains("Get-ChildItem $Lib -Filter"), ps1);
         assertTrue(ps1.contains("$_.Name -ne $MainJar"), ps1);
         assertTrue(ps1.contains("$_.Name -match \"^$Name-\\d\""), ps1);
+        assertTrue(ps1.contains("is in use and will be removed on the next $Name start"), ps1);
+        assertFalse(ps1.contains("Remove-Item -Force -ErrorAction SilentlyContinue"), ps1);
         assertTrue(ps1.contains("TrimEnd(\"\\\")"), ps1);
         assertTrue(ps1.contains("-ieq"), ps1);
         assertTrue(ps1.contains("-ine"), ps1);

@@ -462,3 +462,23 @@ stock 5.1 路径；uninstall.ps1 顶部同样设置。sha256 改用 .NET `SHA256
 
 **代价**：Windows 子进程不再继承用户自定义的 PowerShell 5.1 模块路径；升级只需要内置 cmdlet，
 这个取舍比继续受 pwsh 污染更安全。
+
+
+---
+
+## 20. Windows 锁住的旧 jar 与升级超时（2026-06-07）
+
+**位置**：`ReleaseCommand` 生成的 `install.ps1`、`OldJarCleanup`、`UpdateCommand`。
+
+**问题**：Windows 升级时旧 `jeno-<version>.jar` 被运行中的 JVM 锁住，install.ps1 的
+`Remove-Item -ErrorAction SilentlyContinue` 静默吞掉失败，旧 jar 残留；direct install 没有锁
+所以能删。另一个问题是 upgrade 的 HttpClient 没有超时，冷 CDN/挂起连接可能无限等待。
+
+**现在的行为**：installer 对主 jar 删除失败打印明确 warning
+（“is in use and will be removed on the next … start”），不静默；任意 jeno 启动在自身来自
+`lib/<name>-<version>.jar` 时清理同前缀、数字版本开头、非当前的旧 jar（`<name>-config.jar`/
+其他名字/`toolchain/` 不动），失败留给下次。 upgrade 的 connect timeout 10s、每请求 120s，
+超时走既有 transient 重试，整体有界。
+
+**代价**：旧进程不死时，旧 jar 会保留到下一次启动；清理失败不提示，因为无法可靠区分占用和
+真正的权限问题，且不影响新版本启动。

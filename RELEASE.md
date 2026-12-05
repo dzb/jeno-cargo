@@ -116,6 +116,19 @@ minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
 **key 轮换**：生成新 key → 更新 `JENO_MINISIGN_KEY` secret → 下一次 tag 用新 key；旧 release 保留旧
 公钥与签名，不追溯重签。key id 变更需同步本文档与 README 的 fingerprint。
 
+## Windows 旧 jar 清理与升级下载超时（0.3.12）
+
+Windows 升级时，正在运行的旧 `lib/jeno-<version>.jar` 会被进程锁住，install.ps1 无法删除；
+0.3.12 的 installer 不再静默吞掉这个失败，而是打印
+`old <name>-<ver>.jar is in use and will be removed on the next <name> start`。
+随后任意一次 `jeno` 启动会在自身来自 `lib/<name>-<version>.jar` 时，best-effort 删除同目录下
+同前缀、数字版本开头且不是当前 jar 的旧主 jar；`<name>-config.jar`、其他 artifact 和
+`toolchain/` 不动。删除失败静默，下次启动重试。
+
+`jeno upgrade` 的 HTTP 客户端现在 connect timeout 10s、每个请求 120s（可用
+`-Djeno.update.connect.timeout.ms` / `-Djeno.update.request.timeout.ms` 缩短测试）；超时按现有
+瞬时错误重试，整体有界，不会无限挂起。冷 CDN 实测约 35s，仍在预算内。
+
 ## Windows PSModulePath 事故（0.3.11）
 
 0.3.9 → 0.3.10 的 `jeno upgrade` 由旧二进制启动 Windows PowerShell 5.1 执行新 release 的
@@ -173,13 +186,15 @@ JENO_GITHUB_TOKEN=... JENO_MINISIGN_KEY="$HOME/.jeno-signing/jeno.key" \
 - Windows `install.ps1` 已实现（33fdca7）：安装后只清理 `lib` 中属于本产品、匹配
   `^<name>-\d` 且不是本次主 jar 的版本化文件；因为要求数字开头，非 semver 的旧版本 jar
   会被刻意保留（需要时手工删除）。User PATH 读取/去重/卸载使用规范化比较
-  （去尾随 `\`、忽略大小写）。**真机待验**：运行中的旧主 jar 可能删不掉而被静默保留；
-  PATH 带引号或尾随空格的行为需要 Windows 实机确认。
+  （去尾随 `\`、忽略大小写）。**真机待验**：运行中的旧主 jar 删除失败应打印 warning，
+  并在下一次 jeno 启动时由 `OldJarCleanup` 清掉；PATH 带引号或尾随空格的行为需要 Windows
+  实机确认。
 - Central 仍是 Maven 通道；GitHub Pages 是 Jeno 通道，二者字节可能不同。
 
 ## Windows 真机检查清单
 
-- [ ] 运行中的旧 `jeno-<version>.jar` 删除失败时，安装是否静默保留旧文件（预期：保留，不影响新版本）。
+- [ ] 运行中的旧 `jeno-<version>.jar` 删除失败时应打印 “is in use … next … start” warning；
+      下一次 jeno 启动后旧 jar 应消失。
 - [ ] PATH 带引号或尾随空格时，读取、去重与卸载仍使用规范化比较。
 - [ ] 篡改 `install.ps1` 后 `jeno upgrade` 必须 exit 1 且不启动 PowerShell（marker 不出现）。
 - [ ] 正确签名的 tar + install.ps1 正常安装；只有 tar 签名或只有 installer 签名时拒绝执行；

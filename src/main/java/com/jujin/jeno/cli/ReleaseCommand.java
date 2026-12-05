@@ -923,7 +923,13 @@ public final class ReleaseCommand implements Command {
                 $MainJar = "$Name-$Version.jar"
                 Get-ChildItem $Lib -Filter "$Name-*.jar" -File |
                     Where-Object { $_.Name -ne $MainJar -and $_.Name -match "^$Name-\\d" } |
-                    Remove-Item -Force -ErrorAction SilentlyContinue
+                    ForEach-Object {
+                        try {
+                            Remove-Item -Force -ErrorAction Stop -Path $_.FullName
+                        } catch {
+                            Write-Warning "old $($_.Name) is in use and will be removed on the next $Name start"
+                        }
+                    }
                 $SrcBin = Join-Path $Src "bin"
                 Copy-Item (Join-Path $SrcBin "$Name.cmd") (Join-Path $Bin "$Name.cmd") -Force
 

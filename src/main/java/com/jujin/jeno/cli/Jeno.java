@@ -40,6 +40,7 @@ public final class Jeno {
     private Jeno() {}
 
     public static void main(String[] args) {
+        OldJarCleanup.clean();
         if (args.length == 1 && (args[0].equals("--version") || args[0].equals("-v"))) {
             System.out.println(Ui.heading("Jeno " + VERSION)
                     + Ui.dim(" — " + TAGLINE));

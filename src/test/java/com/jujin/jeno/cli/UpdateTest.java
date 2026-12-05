@@ -901,6 +901,41 @@ class UpdateTest {
     }
 
     @Test
+    void updateCheckTimesOutInsteadOfHanging() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/repos/dzb/jeno-cargo/releases/latest", exchange -> {
+            try {
+                Thread.sleep(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            exchange.sendResponseHeaders(200, 0);
+            exchange.close();
+        });
+        server.start();
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.request.timeout.ms", "100");
+        System.setProperty("jeno.update.connect.timeout.ms", "100");
+        long started = System.nanoTime();
+        int exit;
+        long elapsedMs;
+        try {
+            exit = new UpdateCommand().execute(List.of("--check"));
+            elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.request.timeout.ms");
+            System.clearProperty("jeno.update.connect.timeout.ms");
+        }
+        assertEquals(1, exit);
+        assertTrue(elapsedMs < 3_000,
+                "a stalled update check must time out in bounded time, took " + elapsedMs + "ms");
+    }
+
+    @Test
     void upgradeIsTheNameAndUpdateIsAnAlias() throws Exception {
         UpdateCommand command = new UpdateCommand();
         assertEquals("upgrade", command.name());

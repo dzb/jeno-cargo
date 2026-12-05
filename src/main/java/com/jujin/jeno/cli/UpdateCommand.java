@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -52,12 +53,17 @@ public final class UpdateCommand implements Command {
     private static final int DOWNLOAD_ATTEMPTS = 5;
     private static final long[] BACKOFF_MS = {500L, 2_000L, 4_000L, 8_000L};
 
+    /** Bounds for every update HTTP request; tests shorten these by property. */
+    private static final long CONNECT_TIMEOUT_MS = 10_000L;
+    private static final long REQUEST_TIMEOUT_MS = 120_000L;
+
     // HTTP/1.1 on purpose: the update check reads one JSON document; HTTP/2's
     // multiplexing buys nothing and it failed on this machine where HTTP/1.1
     // succeeded on every attempt (the same GitHub release path the store hit).
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(connectTimeout())
             .build();
 
     @Inject
@@ -138,7 +144,8 @@ public final class UpdateCommand implements Command {
         boolean legacyLayout = false;
         try {
             HttpResponse<String> response = http.send(
-                    HttpRequest.newBuilder(URI.create(releasesApi())).GET().build(),
+                    HttpRequest.newBuilder(URI.create(releasesApi()))
+                            .timeout(requestTimeout()).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 return fail(json, 1, "UPDATE_CHECK_FAILED",
@@ -382,7 +389,8 @@ public final class UpdateCommand implements Command {
         for (int attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt++) {
             try {
                 HttpResponse<byte[]> response = http.send(
-                        HttpRequest.newBuilder(URI.create(url)).GET().build(),
+                        HttpRequest.newBuilder(URI.create(url))
+                                .timeout(requestTimeout()).GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 int status = response.statusCode();
                 if (status == 200) {
@@ -406,6 +414,29 @@ public final class UpdateCommand implements Command {
             }
         }
         return new Fetch(null, lastFailure, propagationLikely);
+    }
+
+    static Duration connectTimeout() {
+        return Duration.ofMillis(timeoutMillis("jeno.update.connect.timeout.ms",
+                CONNECT_TIMEOUT_MS));
+    }
+
+    static Duration requestTimeout() {
+        return Duration.ofMillis(timeoutMillis("jeno.update.request.timeout.ms",
+                REQUEST_TIMEOUT_MS));
+    }
+
+    private static long timeoutMillis(String property, long fallback) {
+        String value = System.getProperty(property);
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            long parsed = Long.parseLong(value.strip());
+            return parsed > 0 ? parsed : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     /** The shipped back-off, or the test override when one is set. */
