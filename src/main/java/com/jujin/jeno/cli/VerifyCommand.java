@@ -265,9 +265,12 @@ public final class VerifyCommand implements Command {
     private VerifyModule inspectModule(Path dir) {
         JenoProject project;
         List<LockedArtifact> locked;
+        int lockVersion;
         try {
             project = ProjectReader.parse(Files.readString(dir.resolve("jeno.toml")));
-            locked = LockFileReader.read(Files.readString(dir.resolve("jeno.lock")));
+            String lockText = Files.readString(dir.resolve("jeno.lock"));
+            locked = LockFileReader.read(lockText);
+            lockVersion = LockFileReader.version(lockText);
         } catch (IOException e) {
             return VerifyModule.fatal(dir, "MANIFEST_OR_LOCK_UNREADABLE",
                     "cannot read jeno.toml/jeno.lock — run jeno lock");
@@ -279,6 +282,7 @@ public final class VerifyCommand implements Command {
 
         List<CheckResult> checks = new ArrayList<>();
         checks.addAll(declarations(project, locked));
+        checks.addAll(processorClosure(project, locked, lockVersion));
         checks.addAll(storeBytes(project, locked, dir));
         checks.addAll(artifacts(project, dir));
         return new VerifyModule(dir, project, List.copyOf(checks), null, null);
@@ -349,6 +353,10 @@ public final class VerifyCommand implements Command {
                 checks.add(CheckResult.failed("declaration.processor-version-mismatch",
                         "declared processor '" + requirement.id()
                         + "' does not match jeno.lock — run jeno lock"));
+            } else if (!row.processor()) {
+                checks.add(CheckResult.failed("declaration.processor-flag-missing",
+                        "declared processor '" + requirement.id()
+                        + "' has no processor = true in jeno.lock — run jeno lock"));
             } else {
                 String source = expectedSource(project, requirement);
                 if (source != null && !row.source().equals(source)) {
@@ -366,6 +374,22 @@ public final class VerifyCommand implements Command {
                     "direct declarations match the lock (" + checked + ")", details));
         }
         return checks;
+    }
+
+    private List<CheckResult> processorClosure(JenoProject project,
+                                               List<LockedArtifact> locked, int lockVersion) {
+        if (project.processorRequirements().isEmpty()) {
+            return List.of();
+        }
+        if (lockVersion < 4) {
+            return List.of(CheckResult.failed("lock.processor-closure",
+                    "jeno.lock predates processor-closure tracking — run jeno lock"));
+        }
+        String problem = ProcessorClosureCheck.problem(project, locked, store);
+        return problem == null
+                ? List.of(CheckResult.ok("lock.processor-closure",
+                        "processor closure matches jeno.lock"))
+                : List.of(CheckResult.failed("lock.processor-closure", problem));
     }
 
     /** The lock's jar and metadata digests must still be present and correct. */

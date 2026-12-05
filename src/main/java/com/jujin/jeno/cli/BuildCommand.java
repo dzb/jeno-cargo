@@ -154,16 +154,10 @@ public final class BuildCommand implements Command {
             System.err.println(Ui.errPrefix() + processorProblem);
             return 1;
         }
-        if (!project.processorRequirements().isEmpty()
-                && metadataComplete(locked)) {
-            try {
-                LockedGraphView.graph(projectDir, project,
-                        new com.jujin.jeno.store.StorePomSource(store),
-                        new com.jujin.jeno.store.StoreDescriptorSource(store));
-            } catch (LockedGraphView.OutOfDateException e) {
-                System.err.println(Ui.errPrefix() + e.getMessage());
-                return 1;
-            }
+        String closureProblem = ProcessorClosureCheck.problem(project, locked, store);
+        if (closureProblem != null) {
+            System.err.println(Ui.errPrefix() + closureProblem);
+            return 1;
         }
 
         // SPEC §2.1: [java].version means (a) produce bytecode for that major
@@ -332,20 +326,6 @@ public final class BuildCommand implements Command {
         } catch (IOException e) {
             throw new IllegalStateException("cannot write " + target, e);
         }
-    }
-
-    private boolean metadataComplete(List<LockedArtifact> locked) {
-        for (LockedArtifact artifact : locked) {
-            if (artifact.metaSha256() == null) {
-                return false;
-            }
-            if (store.findByDigest(artifact.metaSha256(), ArtifactStore.Kind.POM) == null
-                    && store.findByDigest(artifact.metaSha256(),
-                            ArtifactStore.Kind.DESCRIPTOR) == null) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static String processorProblem(JenoProject project,

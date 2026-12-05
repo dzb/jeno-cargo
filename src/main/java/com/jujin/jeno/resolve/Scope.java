@@ -7,8 +7,10 @@ package com.jujin.jeno.resolve;
  * only — they resolve into the same lockfile, but never leak into a build,
  * a run, a package, a dist or a published descriptor.
  *
- * <p>An artifact reachable from both scopes is MAIN: production use wins
- * over test-only use (the same rule Cargo applies to dev-dependencies).
+ * <p>Precedence is <b>MAIN &gt; DEV &gt; PROCESSOR</b>: production reach wins
+ * over test-only reach, which wins over processor-only reach. The processor
+ * flag is independent of this enum, so a shared DEV/PROCESSOR artifact keeps
+ * scope DEV and {@code processor = true}.
  */
 public enum Scope {
     MAIN,
@@ -17,8 +19,9 @@ public enum Scope {
      * Annotation-processor reach ({@code [build].processors}). Resolves into
      * the lockfile and is handed to javac's {@code -processorpath}, and
      * nowhere else: not the compile classpath (a processor is not an API), not
-     * the runtime closure, not a published descriptor. An artifact reachable
-     * from MAIN is MAIN — production reach always wins.
+     * the runtime closure, not a published descriptor. Precedence is
+     * MAIN &gt; DEV &gt; PROCESSOR; this scope is used only when no MAIN or
+     * DEV root reaches the artifact.
      */
     PROCESSOR
 }

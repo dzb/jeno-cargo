@@ -1166,6 +1166,63 @@ class PomMigrationTest {
         assertTrue(result.mjToml().contains(
                 "processors = [\"org.mapstruct:mapstruct-processor:1.6.0\"]"),
                 result.mjToml());
+        assertTrue(result.notes().stream().anyMatch(n ->
+                        n.contains("annotation processors inherited from parent")),
+                result.notes().toString());
+    }
+
+    @Test
+    void processorsInARemoteNestedParentAreMigratedWithANote(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        Map<String, String> poms = poms(
+                "com.example:parent:1.0.0", """
+                    <project>
+                      <groupId>com.example</groupId>
+                      <artifactId>parent</artifactId>
+                      <version>1.0.0</version>
+                      <parent>
+                        <groupId>com.example</groupId>
+                        <artifactId>grandparent</artifactId>
+                        <version>1.0.0</version>
+                      </parent>
+                    </project>
+                    """,
+                "com.example:grandparent:1.0.0", """
+                    <project>
+                      <groupId>com.example</groupId>
+                      <artifactId>grandparent</artifactId>
+                      <version>1.0.0</version>
+                      <build><plugins><plugin>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration><annotationProcessorPaths><path>
+                          <groupId>org.mapstruct</groupId>
+                          <artifactId>mapstruct-processor</artifactId>
+                          <version>1.6.0</version>
+                        </path></annotationProcessorPaths></configuration>
+                      </plugin></plugins></build>
+                    </project>
+                    """);
+        Path pom = root.resolve("pom.xml");
+        Files.writeString(pom, """
+            <project>
+              <parent>
+                <groupId>com.example</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+                <relativePath/>
+              </parent>
+              <artifactId>child</artifactId>
+            </project>
+            """);
+
+        PomMigration.Result result = PomMigration.translate(pom, source(poms));
+
+        assertTrue(result.mjToml().contains(
+                "processors = [\"org.mapstruct:mapstruct-processor:1.6.0\"]"),
+                result.mjToml());
+        assertTrue(result.notes().stream().anyMatch(n ->
+                        n.contains("annotation processors inherited from parent")),
+                result.notes().toString());
     }
 
     @Test

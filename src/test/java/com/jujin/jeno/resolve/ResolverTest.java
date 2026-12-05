@@ -233,6 +233,101 @@ class ResolverTest {
     }
 
     @Test
+    void aDevAndProcessorSharedArtifactStaysDevWithTheProcessorFlag() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps-dev]
+            "com.example:shared" = "1.0.0"
+
+            [build]
+            processors = ["com.example:proc:1.0.0"]
+            """), pomSource(
+                "com.example:shared:1.0.0", pom("com.example", "shared", "1.0.0", ""),
+                "com.example:proc:1.0.0", pom("com.example", "proc", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>shared</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """)),
+            descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact shared =
+                byId(graph.artifacts(), "com.example:shared");
+        assertEquals(Scope.DEV, shared.scope(),
+                "dev+processor reach is DEV, not PROCESSOR");
+        assertTrue(shared.processor(), "the independent processor fact stays true");
+        assertTrue(graph.mainArtifacts().isEmpty());
+    }
+
+    @Test
+    void aMainDevAndProcessorSharedArtifactStaysMain() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:shared" = "1.0.0"
+
+            [deps-dev]
+            "com.example:test-kit" = "1.0.0"
+
+            [build]
+            processors = ["com.example:proc:1.0.0"]
+            """), pomSource(
+                "com.example:shared:1.0.0", pom("com.example", "shared", "1.0.0", ""),
+                "com.example:test-kit:1.0.0", pom("com.example", "test-kit", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>shared</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:proc:1.0.0", pom("com.example", "proc", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>shared</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """)),
+            descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact shared =
+                byId(graph.artifacts(), "com.example:shared");
+        assertEquals(Scope.MAIN, shared.scope(), "MAIN wins over DEV and PROCESSOR");
+        assertTrue(shared.processor());
+    }
+
+    @Test
+    void aDevOnlyArtifactIsNotMarkedAsAProcessor() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps-dev]
+            "com.example:test-kit" = "1.0.0"
+            """), pomSource(
+                "com.example:test-kit:1.0.0", pom("com.example", "test-kit", "1.0.0", "")),
+            descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact kit =
+                byId(graph.artifacts(), "com.example:test-kit");
+        assertEquals(Scope.DEV, kit.scope());
+        assertFalse(kit.processor(), "dev reach does not imply processor reach");
+    }
+
+    @Test
     void devArtifactsCountAgainstTheDepthBudgetWithTheirFullPath() {
         // SPEC.md §2.1: the budget treats [deps] and [deps-dev] alike — the
         // "test-scope" SPEC §2.3 excludes is a pom <scope>, dropped at decode.

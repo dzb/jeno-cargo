@@ -163,8 +163,12 @@ public final class PomMigration {
                         + " by hand");
                 return;
             }
+            int before = processors.size();
             read(candidate, pomSource, properties, managed, notes, chain, remoteChain,
                     processors);
+            if (processors.size() > before) {
+                addNote(notes, "annotation processors inherited from parent " + declared);
+            }
             addNote(notes, "parent " + declared + " read from " + candidate);
             return;
         }
@@ -237,11 +241,15 @@ public final class PomMigration {
             return;
         }
         addNote(notes, "parent " + declared + " read from Central");
+        int before = processors.size();
         // the remote parent may have its own parent: resolve that first
         noteParent(remote, null, pomSource, properties, managed, notes,
                 new LinkedHashSet<>(), remoteChain, processors);
         collect(remote, properties, managed, notes, pomSource, new LinkedHashSet<>(), 0);
         processors.addAll(processorPaths(remote, properties, notes));
+        if (processors.size() > before) {
+            addNote(notes, "annotation processors inherited from parent " + declared);
+        }
     }
 
     private static boolean remoteCoordinatesMatch(PomXml.Node remote, String group,
@@ -411,8 +419,10 @@ public final class PomMigration {
             String classifier = interpolate(dependency.text("classifier"), properties);
 
             String id = depGroup + ":" + depArtifact;
+            boolean keptProvidedProcessor = false;
             if (processorIds.contains(id)) {
                 if ("provided".equals(scope)) {
+                    keptProvidedProcessor = true;
                     addNote(notes, id + " is both a provided dependency and an annotation"
                             + " processor — kept in [deps] for compile-time annotations and"
                             + " also listed in [build].processors");
@@ -461,7 +471,7 @@ public final class PomMigration {
                         + " — Jeno resolves plain jars only; that artifact is skipped");
                 continue;
             }
-            if ("provided".equals(scope)) {
+            if ("provided".equals(scope) && !keptProvidedProcessor) {
                 addNote(notes, id + " has scope provided — it is a compile-time contract the"
                         + " container supplies; add it to [deps] only if you compile against it");
             }

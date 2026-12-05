@@ -389,11 +389,11 @@ source = "maven:https://nexus.corp/repository/" # Maven layout
 source = "maven:local:../maven-vendor"          # Maven layout, local transport
 ```
 
-v1–v3 lock files are migration-only input: readers can inspect them, but the
-writer always emits v4 and the v4 file never contains `jeno:`. v3 locks lack the
-processor closure: projects with `[build].processors` must run `jeno lock`.
-Regenerate an old lock with `jeno lock`; legacy lock grammar is not the
-supported current spelling.
+v1/v2 lock files are migration-only input. v3 locks remain readable and are
+usable when the project has no `[build].processors`; they lack the processor
+closure, so a v3 lock with processors must be refreshed. The writer always emits
+v4 and the v4 file never contains `jeno:`. Regenerate an old lock with
+`jeno lock`.
 
 ## Self-hosting
 

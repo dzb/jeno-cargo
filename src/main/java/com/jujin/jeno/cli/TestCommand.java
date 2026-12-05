@@ -151,12 +151,15 @@ public final class TestCommand implements Command {
                 System.err.println(Ui.errPrefix() + problem);
                 return 1;
             }
-            if (metadataComplete()) try {
-                LockedGraphView.graph(projectDir, processorProject,
-                        new com.jujin.jeno.store.StorePomSource(store),
-                        new com.jujin.jeno.store.StoreDescriptorSource(store));
-            } catch (LockedGraphView.OutOfDateException e) {
-                System.err.println(Ui.errPrefix() + e.getMessage());
+            String closureProblem;
+            try {
+                closureProblem = ProcessorClosureCheck.problem(
+                        processorProject, lock(), store);
+            } catch (RuntimeException e) {
+                closureProblem = null;  // the normal read path reports an unreadable lock
+            }
+            if (closureProblem != null) {
+                System.err.println(Ui.errPrefix() + closureProblem);
                 return 1;
             }
         }
@@ -486,20 +489,6 @@ public final class TestCommand implements Command {
         } catch (IOException | RuntimeException e) {
             return null;
         }
-    }
-
-    private boolean metadataComplete() {
-        for (LockedArtifact artifact : lock()) {
-            if (artifact.metaSha256() == null) {
-                return false;
-            }
-            if (store.findByDigest(artifact.metaSha256(), ArtifactStore.Kind.POM) == null
-                    && store.findByDigest(artifact.metaSha256(),
-                            ArtifactStore.Kind.DESCRIPTOR) == null) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static String processorProblem(JenoProject project, List<LockedArtifact> locked) {

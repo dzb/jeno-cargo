@@ -269,6 +269,95 @@ class JavaFeaturesTest {
     }
 
     @Test
+    void aProvidedAnnotationStaysOnTheCompileClasspath(@TempDir Path storeDir)
+            throws Exception {
+        Path work = Files.createDirectories(dir.resolve("annotation-work"));
+        Path annotationClasses = Files.createDirectories(work.resolve("annotation-classes"));
+        Path annotationSource = work.resolve("annotation/demo/Marker.java");
+        Files.createDirectories(annotationSource.getParent());
+        Files.writeString(annotationSource, """
+            package demo;
+            public @interface Marker {}
+            """);
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", annotationClasses.toString(), annotationSource.toString()));
+        Path annotationJar = jarWith(work.resolve("annotations.jar"), annotationClasses,
+                java.util.Map.of());
+
+        Path processorClasses = Files.createDirectories(work.resolve("noop-classes"));
+        Path processorSource = work.resolve("noop/p/Noop.java");
+        Files.createDirectories(processorSource.getParent());
+        Files.writeString(processorSource, """
+            package p;
+            import java.util.Set;
+            import javax.annotation.processing.AbstractProcessor;
+            import javax.annotation.processing.RoundEnvironment;
+            import javax.lang.model.SourceVersion;
+            import javax.lang.model.element.TypeElement;
+
+            public final class Noop extends AbstractProcessor {
+                public Set<String> getSupportedAnnotationTypes() { return Set.of("*"); }
+                public SourceVersion getSupportedSourceVersion() {
+                    return SourceVersion.latestSupported();
+                }
+                public boolean process(Set<? extends TypeElement> annotations,
+                                       RoundEnvironment round) { return false; }
+            }
+            """);
+        assertEquals(0, javax.tools.ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", processorClasses.toString(), processorSource.toString()));
+        Path processorJar = jarWith(work.resolve("noop.jar"), processorClasses,
+                java.util.Map.of("META-INF/services/javax.annotation.processing.Processor",
+                        "p.Noop\n"));
+
+        String annotationSha = ArtifactStore.sha256(annotationJar);
+        String processorSha = ArtifactStore.sha256(processorJar);
+        Files.copy(annotationJar, storeDir.resolve(annotationSha + ".jar"));
+        Files.copy(processorJar, storeDir.resolve(processorSha + ".jar"));
+        Files.createDirectories(dir.resolve("src/main/java/demo"));
+        Files.writeString(dir.resolve("src/main/java/demo/App.java"), """
+            package demo;
+            @Marker
+            public final class App {}
+            """);
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0.0"
+
+            [deps]
+            "com.example:annotations" = "1.0.0"
+
+            [build]
+            processors = ["com.example:noop:1.0.0"]
+            """);
+        Files.writeString(dir.resolve("jeno.lock"), """
+            # jeno-lockfile-version: 4
+            [[artifacts]]
+            id = "com.example:annotations"
+            version = "1.0.0"
+            source = "central"
+            url = "https://example.invalid/annotations-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+
+            [[artifacts]]
+            id = "com.example:noop"
+            version = "1.0.0"
+            source = "central"
+            url = "https://example.invalid/noop-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            scope = "processor"
+            processor = true
+            """.formatted(annotationSha, processorSha));
+
+        assertEquals(0, new BuildCommand(new ArtifactStore(storeDir), dir).execute(List.of()),
+                "a provided annotation kept in [deps] must be visible to javac");
+        assertTrue(Files.exists(dir.resolve("target/classes/demo/App.class")));
+    }
+
+    @Test
     void aV4LockWithoutTheProcessorRootAsksForRelock() throws Exception {
         Files.writeString(dir.resolve("jeno.toml"), """
             [project]

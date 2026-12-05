@@ -436,11 +436,11 @@ processor = true          # 可选;从 [build].processors 根可达(闭包含共
 6. 一致性:lock 的依赖集合与 jeno.toml + 描述符闭包一致;不一致 → 拒绝 build/run,提示 `jeno lock`。`tree`/`why` 也以锁为权威:二者先读锁、再解析 manifest 只为补父子边,id/version/source/depth/scope/api/processor 任一不一致即 exit 1(至多 10 行差异,不输出图);无锁 → exit 1
 7. 命中策略:lock 有效 → 直接采用(sha256 权威,不重新解析);`jeno lock` **总是重解**并重写锁,
    `--check` 只比较
-8. 当前 lock grammar 是 v4:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包。v1-v3 只作为升级迁移输入
-   被 reader 识别(内部归一成 canonical source),不是当前可写/可采用的格式;新 lock 文件永不写
+8. 当前 lock grammar 是 v4:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包。v1/v2 只作为升级迁移输入;
+   v3 仍可兼容读取(无 `[build].processors` 时可直接使用),但不是当前写出的格式;新 lock 文件永不写
    `jeno:` 前缀
 9. 兼容性:旧锁里 `source` 以 `gitee:` 开头的行,**读锁即报**可执行的迁移错误(gitee: 物种已移除),而不是留给下游命令各自报 URI 错误
-10. 版本 marker:`# jeno-lockfile-version: 4` 是注释,不是 TOML key;新版对高于自己支持的版本直接拒绝。无 marker 的旧锁按 version 1 识别为迁移输入,并通过 `jeno lock` 重写为 v4;v1-v3 grammar 不是当前格式。v3 锁没有 processor 闭包:项目仍有 `[build].processors` 时,build/test 必须报“lock 早于处理器闭包跟踪,请重跑 jeno lock”,不能静默漏处理器
+10. 版本 marker:`# jeno-lockfile-version: 4` 是注释,不是 TOML key;新版对高于自己支持的版本直接拒绝。无 marker 的旧锁按 version 1 识别为迁移输入,并通过 `jeno lock` 重写为 v4;v1/v2 grammar 是迁移输入,v3 兼容读取。v3 锁没有 processor 闭包:项目仍有 `[build].processors` 时,build/test 必须报“lock 早于处理器闭包跟踪,请重跑 jeno lock”,不能静默漏处理器
 
 ---
 
@@ -895,7 +895,9 @@ target/dist/<name>-<version>.tar.gz
   它只校验 sha256,需手工核对或先用发布页 installer 装一次。
 
 **lock v4 兼容性**：v3 锁在没有 `[build].processors` 时仍可用；v3 锁 + processors 必须
-`jeno lock`。v4 锁缺 processor 事实（processor 根行或共享行的 `processor = true`）按 stale 拒绝。
+`jeno lock`。v4 锁缺 processor 事实（processor 根行或共享行的 `processor = true`）按 stale 拒绝；
+但校验只读 store 里已有的 metadata：能解析到的行逐行比较，缺 metadata 的行跳过并保持未核实，
+不会因此联网、写 store 或把整张图判成 stale。
 0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
 
 **其他**:
