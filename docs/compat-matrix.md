@@ -4,6 +4,7 @@
 **方法**：每个库一个独立临时项目，先 `jeno lock`，再用一个只引用该库公开类型的
 `compat.Main` 跑 `jeno build`。本次使用 `v0.3.2` tag 的临时 worktree，从 tag 源码 bootstrap 出二进制，
 并使用全新的 XDG cache/state；不是 CI 门禁，这是某个时点的真机快照。
+此后未重跑；当前工具版本见 README。矩阵是历史证据，不是当前承诺。
 
 ## 结果
 

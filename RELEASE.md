@@ -42,7 +42,7 @@ tag 段用同一份 freshly-built classes 执行 `jeno bundle` 与 `jeno release
 
 ```bash
 # 1. 改版本（major.minor 由人决定；新增语法/命令算 minor，纯修复算 patch）
-VERSION=0.3.2
+VERSION="x.y.z"  # replace with the tag you are publishing
 sed -i "s/^version = \".*\"$/version = \"$VERSION\"/" jeno.toml
 
 # 2. 本机验一遍，和 CI 跑同一套

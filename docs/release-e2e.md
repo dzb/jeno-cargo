@@ -5,7 +5,7 @@
 这是 `mjm release gh:` 的一次端到端记录：demo app → `bundle` → 真实 GitHub Release →
 干净 HOME 里 `curl | bash` 安装 → 运行。它不是 CI 门禁；是一次带网络条件的真机快照。
 
-公网验证时，工具名为 `mjm`，发布的安装脚本名为 `setup.sh`。原始终端记录里的 `latest` 指当时的最新版本。分别复核两次发布时，可使用固定版本的脚本。[v0.1.0 安装脚本](https://github.com/dzb/mjm-release-demo/releases/download/v0.1.0/setup.sh) · [v0.1.1 安装脚本](https://github.com/dzb/mjm-release-demo/releases/download/v0.1.1/setup.sh)
+公网验证时，工具名为 `mjm`，发布的安装脚本名为 `setup.sh`。原始终端记录里的 `latest` 指当时的最新版本；固定版本分别是 `v0.1.0` / `v0.1.1`。示例仓库后来已被删除，这些链接不可访问；终端记录按原样保留。
 
 当前版本的发布签名参数见 [Jeno 使用说明](../README.md#signing-a-release)。
 
