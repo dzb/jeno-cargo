@@ -613,7 +613,48 @@ class ResolverTest {
     }
 
     @Test
-    void declaringAndOverridingTheSameIdIsRejected() {
+    void anOverrideMayPinADeclaredDependencyAtItsOwnVersion() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+            "com.example:lib-d" = "1.0.0"
+            "org.example:lib-x" = "2.0.0"
+
+            [overrides]
+            "org.example:lib-x" = "2.0.0"
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>lib-x</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:lib-d:1.0.0", pom("com.example", "lib-d", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>lib-x</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:lib-x:1.0.0", pom("org.example", "lib-x", "1.0.0", ""),
+                "org.example:lib-x:2.0.0", pom("org.example", "lib-x", "2.0.0", "")),
+            descriptorSource());
+
+        assertEquals("2.0.0", artifact(graph, "org.example:lib-x").version(),
+                "the override unifies every transitive path on the declared version");
+    }
+
+    @Test
+    void anOverrideMustAgreeWithTheDeclaredVersion() {
         ResolveException ex = assertThrows(ResolveException.class, () ->
                 Resolver.resolve(project("""
                     [project]
@@ -621,12 +662,50 @@ class ResolverTest {
                     version = "0.1.0"
 
                     [deps]
-                    "com.example:lib-a" = "1.0.0"
+                    "com.example:lib-a" = "2.0.0"
 
                     [overrides]
-                    "com.example:lib-a" = "2.0.0"
+                    "com.example:lib-a" = "1.0.0"
                     """), pomSource(), descriptorSource()));
-        assertTrue(ex.getMessage().contains("never both"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("declared at 2.0.0"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("pinned at 1.0.0"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("make them the same"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void aDevOverrideMustAgreeWithTheDeclaredVersion() {
+        ResolveException ex = assertThrows(ResolveException.class, () ->
+                Resolver.resolve(project("""
+                    [project]
+                    name = "demo"
+                    version = "0.1.0"
+
+                    [deps-dev]
+                    "com.example:lib-a" = "2.0.0"
+
+                    [overrides]
+                    "com.example:lib-a" = "1.0.0"
+                    """), pomSource(), descriptorSource()));
+        assertTrue(ex.getMessage().contains("[deps-dev]"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("make them the same"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void aNoConflictOverrideAtTheSameVersionStillWorks() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+
+            [overrides]
+            "com.example:lib-a" = "1.0.0"
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", "")),
+            descriptorSource());
+        assertEquals("1.0.0", artifact(graph, "com.example:lib-a").version());
     }
 
     // ------------------------------------------------------------------

@@ -126,21 +126,13 @@ public final class Resolver {
             // MAIN first: a dev declaration that meets a main artifact one
             // scope later must not flip it to DEV (MAIN wins, Cargo's rule).
             for (Requirement requirement : project.requirements()) {
-                if (project.overrides().containsKey(requirement.id())) {
-                    throw new ResolveException("'" + requirement.id()
-                            + "' is declared in [deps] and pinned in [overrides] — change the "
-                            + "declaration or drop the override, never both");
-                }
+                checkOverride(requirement, "[deps]");
                 queue.add(constraint(requirement.id(), requirement.version(),
                         List.of(display(requirement.id(), requirement.version())),
                         true, Set.of(), requirement));
             }
             for (Requirement requirement : project.devRequirements()) {
-                if (project.overrides().containsKey(requirement.id())) {
-                    throw new ResolveException("'" + requirement.id()
-                            + "' is declared in [deps-dev] and pinned in [overrides] — change the "
-                            + "declaration or drop the override, never both");
-                }
+                checkOverride(requirement, "[deps-dev]");
                 queue.add(constraint(requirement.id(), requirement.version(),
                         List.of(display(requirement.id(), requirement.version())),
                         true, Set.of(), requirement));
@@ -179,6 +171,23 @@ public final class Resolver {
                                     edge.requirement().version())),
                             false, Set.copyOf(inherited), edge.requirement()));
                 }
+            }
+        }
+
+        /**
+         * A declared dependency may also be named in [overrides] when the two
+         * versions agree: the override then unifies every transitive path on
+         * that one version. Different versions are a contradiction.
+         */
+        private void checkOverride(Requirement requirement, String group) {
+            String pinned = project.overrides().get(requirement.id());
+            if (pinned == null) {
+                return;
+            }
+            if (!pinned.equals(requirement.version())) {
+                throw new ResolveException("'" + requirement.id() + "' is declared at "
+                        + requirement.version() + " in " + group + " but pinned at " + pinned
+                        + " in [overrides] — make them the same");
             }
         }
 
