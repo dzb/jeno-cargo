@@ -11,7 +11,12 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 
-/** Minimal minisign verification for upgrade and tests (no signing). */
+/**
+ * Minimal minisign verification for upgrade and tests (no signing).
+ *
+ * <p>Only the file's primary signature is verified. A trusted comment's global
+ * signature is parsed past but does not participate in any decision.
+ */
 final class Minisign {
 
     private static final byte[] ED25519_SPKI_PREFIX = {

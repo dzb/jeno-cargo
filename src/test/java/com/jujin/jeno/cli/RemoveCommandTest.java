@@ -179,6 +179,29 @@ class RemoveCommandTest {
     }
 
     @Test
+    void aFailedLockWritePutsTheManifestBack(@TempDir Path storeDir) throws Exception {
+        vendorProject();
+        ArtifactStore store = new ArtifactStore(storeDir);
+        LockService lock = new LockService(store, new StorePomSource(store),
+                new StoreDescriptorSource(store));
+        lock.refresh(dir);
+        byte[] before = Files.readAllBytes(dir.resolve("jeno.toml"));
+        Files.delete(dir.resolve("jeno.lock"));
+        Files.createDirectories(dir.resolve("jeno.lock"));
+        Files.writeString(dir.resolve("jeno.lock/keep"), "x");
+
+        int exit = new RemoveCommand(lock, dir).execute(List.of("com.example:lib-b"));
+
+        assertEquals(1, exit, "the lock cannot be written");
+        assertArrayEquals(before, Files.readAllBytes(dir.resolve("jeno.toml")),
+                "the manifest is restored byte for byte");
+        try (var files = Files.list(dir)) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")),
+                    "no temporary file is left behind");
+        }
+    }
+
+    @Test
     void jsonRemoveReportsTheRemovedDependencyAndUpdatedLock(@TempDir Path storeDir) throws Exception {
         vendorProject();
         ByteArrayOutputStream out = new ByteArrayOutputStream();

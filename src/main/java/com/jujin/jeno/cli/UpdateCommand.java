@@ -280,14 +280,25 @@ public final class UpdateCommand implements Command {
                             + installer.failure());
                     return 1;
                 }
-                Path ps1 = Files.createTempFile("jeno-install-", ".ps1");
-                Files.write(ps1, installer.body());
-                Process install = installProcess(ps1);
-                int exit = install.waitFor();
-                Files.deleteIfExists(ps1);
-                if (exit != 0) {
-                    System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
+                String installerFailure = verifyInstallerSignature(asset, installer.body());
+                if (installerFailure != null) {
+                    System.err.println(Ui.errPrefix() + installerFailure);
                     return 1;
+                }
+                Path ps1 = null;
+                try {
+                    ps1 = Files.createTempFile("jeno-install-", ".ps1");
+                    Files.write(ps1, installer.body());
+                    Process install = installProcess(ps1);
+                    int exit = install.waitFor();
+                    if (exit != 0) {
+                        System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
+                        return 1;
+                    }
+                } finally {
+                    if (ps1 != null) {
+                        Files.deleteIfExists(ps1);
+                    }
                 }
                 System.out.println("upgraded to Jeno " + latestVersion
                         + " — takes effect on the next Jeno invocation");
@@ -478,8 +489,8 @@ public final class UpdateCommand implements Command {
             return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
         }
         try {
-            Minisign.PublicKeyValue trusted =
-                    Minisign.parsePublicKey(RELEASE_MINISIGN_PUBLIC_KEY);
+            Minisign.PublicKeyValue trusted = Minisign.parsePublicKey(
+                    System.getProperty("jeno.update.publickey", RELEASE_MINISIGN_PUBLIC_KEY));
             Minisign.PublicKeyValue downloaded = Minisign.parsePublicKey(
                     new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
             if (!downloaded.sameAs(trusted)) {
@@ -495,8 +506,49 @@ public final class UpdateCommand implements Command {
         return null;
     }
 
+    /**
+     * The Windows installer is code, so it needs its own signature. A signed
+     * tar with an unsigned installer is rejected; a wholly unsigned release
+     * keeps the sha256-only warning path (the tar verifier already printed it).
+     */
+    private String verifyInstallerSignature(ReleaseAsset asset, byte[] installer)
+            throws InterruptedException {
+        if (asset.installerSigUrl() == null) {
+            return asset.signatureUrl() == null ? null
+                    : "signed release has no install.ps1.minisig — refusing to execute it";
+        }
+        if (asset.signatureUrl() == null || asset.publicKeyUrl() == null) {
+            return "install.ps1.minisig exists without a tar signature or minisign.pub";
+        }
+        Fetch signature = downloadWithRetry(asset.installerSigUrl());
+        if (signature.body() == null) {
+            return "cannot read " + asset.installerSigUrl() + " — " + signature.failure();
+        }
+        Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
+        if (publicKey.body() == null) {
+            return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
+        }
+        try {
+            Minisign.PublicKeyValue trusted = Minisign.parsePublicKey(
+                    System.getProperty("jeno.update.publickey", RELEASE_MINISIGN_PUBLIC_KEY));
+            Minisign.PublicKeyValue downloaded = Minisign.parsePublicKey(
+                    new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
+            if (!downloaded.sameAs(trusted)) {
+                return "release signing key changed — verify the new key out of band before upgrading";
+            }
+            if (!Minisign.verify(installer, new String(signature.body(),
+                    java.nio.charset.StandardCharsets.UTF_8), downloaded)) {
+                return "install.ps1 signature verification failed — refusing to execute it";
+            }
+        } catch (RuntimeException e) {
+            return "install.ps1 signature could not be verified — " + e.getMessage();
+        }
+        return null;
+    }
+
     private record ReleaseAsset(String tarUrl, String shaUrl, String installerUrl,
-                                String signatureUrl, String publicKeyUrl) {}
+                                String signatureUrl, String publicKeyUrl,
+                                String installerSigUrl) {}
 
     private java.util.List<String> missingAssets(Map<String, Object> release, String version) {
         java.util.Set<String> present = new java.util.HashSet<>();
@@ -536,11 +588,13 @@ public final class UpdateCommand implements Command {
             String ps1Name = "install.ps1";
             String sigName = tarName + ".minisig";
             String pubName = "minisign.pub";
+            String installerSigName = "install.ps1.minisig";
             String tar = null;
             String sha = null;
             String ps1 = null;
             String sig = null;
             String pub = null;
+            String installerSig = null;
             for (Object asset : assets) {
                 if (asset instanceof Map<?, ?> assetMap) {
                     String name = String.valueOf(assetMap.get("name"));
@@ -555,11 +609,13 @@ public final class UpdateCommand implements Command {
                         sig = url;
                     } else if (name.equals(pubName)) {
                         pub = url;
+                    } else if (name.equals(installerSigName)) {
+                        installerSig = url;
                     }
                 }
             }
             if (tar != null && sha != null && ps1 != null) {
-                return new ReleaseAsset(tar, sha, ps1, sig, pub);
+                return new ReleaseAsset(tar, sha, ps1, sig, pub, installerSig);
             }
         }
         return null;

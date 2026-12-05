@@ -108,13 +108,27 @@ minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
 先确认 `minisign.pub` 的 fingerprint 与本文档/README 的 key id 一致（带外核对），签名只证明
 “这个 tar 由该密钥签过”，不证明发布主机本身诚实。
 
-**Windows**：PowerShell 安装器没有 minisign 依赖；它校验 tar 的 sha256，信任模型与
-`jeno upgrade` 内嵌的 key id `32E14D9E14549456`：下载的 `minisign.pub` 必须与它一致，
-再校验 tar 的 `ED` 签名；key 变更必须带外核对。Windows `install.ps1` 没有 minisign/Ed25519 原语，
-仍只校验 sha256。
+**Windows bootstrap**：`install.ps1` 没有 minisign/Ed25519 原语，只校验 tar 的 sha256；
+它不下载 `minisign.pub`、不验 `ED` 签名。Windows 上真正做签名决策的是**已在运行的
+0.3.10+ `jeno upgrade`**：它用内嵌 key id `32E14D9E14549456` 同时验 tar 与本期 `install.ps1`
+自身，key 变更必须带外核对后才执行 install.ps1。
 
 **key 轮换**：生成新 key → 更新 `JENO_MINISIGN_KEY` secret → 下一次 tag 用新 key；旧 release 保留旧
 公钥与签名，不追溯重签。key id 变更需同步本文档与 README 的 fingerprint。
+
+## 从 0.3.9 或更早第一次升级
+
+0.3.10+ 的 `jeno upgrade` 才验 tar 与 `install.ps1` 的 minisign；**第一次**从 0.3.9 或更早升级时，
+执行升级的是旧二进制，它只校验 sha256、不验签。做一次性核对再升级：
+
+```bash
+# 从 release 页面下载后手工核对（key id 32E14D9E14549456）
+sha256sum -c jeno-{version}.tar.gz.sha256
+minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
+  -x jeno-{version}.tar.gz.minisig
+```
+
+或者直接用发布页的 `install.sh` / `install.ps1` 手动安装一次；之后 `jeno upgrade` 才走验签路径。
 
 ## 逃生舱（本机二进制读不了当前树时）
 
@@ -138,8 +152,18 @@ JENO_GITHUB_TOKEN=... JENO_MINISIGN_KEY="$HOME/.jeno-signing/jeno.key" \
 
 - `jeno publish` 与本管线无关：它是“把库发布给消费方”的三件套命令；
   Jeno 自身的工具发行走 `jeno release`，两个语义不混用。
-- `jeno upgrade` 验 minisign（ED/Ed，内嵌 key id `32E14D9E14549456`）；Windows `install.ps1`
-  只校验 sha256（无 minisign/Ed25519 原语）。
-- Windows `install.ps1` 的后续项：安装后清理 `lib` 中不属于本次版本的主 jar；User PATH 的读取、
-  去重与卸载改为规范化比较（去尾随 `\`、忽略大小写）。本轮为保持 Windows 真机验证字节一致，暂不改。
+- 0.3.10+ 的 `jeno upgrade` 验 tar 与 Windows `install.ps1` 的 minisign 主签名（ED/Ed，内嵌
+  key id `32E14D9E14549456`）；只验文件主签名，trusted comment 的全局签名不参与决策。
+  Windows bootstrap `install.ps1` 本身仍只校验 tar 的 sha256（无 minisign/Ed25519 原语）。
+- Windows `install.ps1` 已实现（33fdca7）：安装后只清理 `lib` 中属于本产品、匹配
+  `^<name>-\d` 且不是本次主 jar 的版本化文件；User PATH 读取/去重/卸载使用规范化比较
+  （去尾随 `\`、忽略大小写）。**真机待验**：运行中的旧主 jar 可能删不掉而被静默保留；
+  PATH 带引号或尾随空格的行为需要 Windows 实机确认。
 - Central 仍是 Maven 通道；GitHub Pages 是 Jeno 通道，二者字节可能不同。
+
+## Windows 真机检查清单
+
+- [ ] 运行中的旧 `jeno-<version>.jar` 删除失败时，安装是否静默保留旧文件（预期：保留，不影响新版本）。
+- [ ] PATH 带引号或尾随空格时，读取、去重与卸载仍使用规范化比较。
+- [ ] 篡改 `install.ps1` 后 `jeno upgrade` 必须 exit 1 且不启动 PowerShell（marker 不出现）。
+- [ ] 正确签名的 tar + install.ps1 正常安装；只有 tar 签名或 key id 变更时拒绝执行。

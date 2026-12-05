@@ -380,9 +380,12 @@ processor 自身的类（而不是它生成的东西）。
 
 **位置**：`ReleaseCommand` 生成的 `install.ps1`。
 
-**当前状态**：安装后清理 `lib` 里不属于本次版本的主 jar（`Get-ChildItem $Lib -Filter "$Name-*.jar"`
-保留 `$Name-$Version.jar`，正在运行的旧 jar 删不掉就静默保留）。User PATH 的读取、去重与卸载使用
-去尾随 `\`、大小写不敏感的规范化比较。
+**当前状态（33fdca7 已实施）**：安装后清理 `lib` 里不属于本次版本的主 jar
+（`Get-ChildItem $Lib -Filter "$Name-*.jar"` 再匹配 `^$Name-\d`，保留 `$Name-$Version.jar`；
+`<name>-config.jar` 这类非版本文件不会被误删）。正在运行的旧 jar 删不掉就静默保留。
+User PATH 的读取、去重与卸载使用去尾随 `\`、大小写不敏感的规范化比较。
+
+**真机待验**：运行中的旧进程删除失败是否确实静默保留；PATH 带引号/尾随空格时规范化是否仍成立。
 
 **代价**：仍在运行的旧进程可能短暂留下旧 jar；这比中断升级更安全。
 

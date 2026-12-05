@@ -25,7 +25,10 @@ jeno --version
 ```
 
 Both installers need JDK 25+. Windows appends `%USERPROFILE%\.jeno\bin` to the
-user PATH; `jeno upgrade` verifies the release's minisign signature and sha256 before installing.
+user PATH; `jeno upgrade` verifies the release's tar and `install.ps1` minisign signatures plus
+sha256 before installing. If you are still on 0.3.9 or earlier, the *old* binary performs the
+first upgrade and only checks sha256 — verify the release manually or run the published
+installer once (see RELEASE.md).
 
 **Docs** · [DESIGN.md](DESIGN.md) (ADR summary D1–D33, every decision traceable) · [SPEC.md](SPEC.md) (the contract: files, CLI, artifacts) · [RELEASE.md](RELEASE.md) (release runbook) · [REMINDS.md](REMINDS.md) (deliberate tradeoffs) · [docs/history-0.2.md](docs/history-0.2.md) (why the 0.2 line looks the way it does) · [docs/compat-matrix.md](docs/compat-matrix.md) (real POMs against Central) · [docs/pom-migration.md](docs/pom-migration.md) (init --pom on real projects; [java] + local/Central parents + BOM imports) · [docs/release-e2e.md](docs/release-e2e.md) (a real gh release + clean-HOME install) · [LESSONS.md](LESSONS.md) (what each incident taught)
 
@@ -461,8 +464,8 @@ takes effect on the next invocation.
 
 Jeno's own release tarball is signed: each release carries
 `jeno-{version}.tar.gz.minisig`, `install.sh.minisig`, `install.ps1.minisig`
-and `minisign.pub`. Verify manually before
-installing:
+and `minisign.pub`. Verify manually before installing (required for the first jump from
+0.3.9 or earlier, whose old `jeno upgrade` only checks sha256):
 
 ```bash
 minisign -V -P "$(tail -1 minisign.pub)" \
@@ -470,9 +473,10 @@ minisign -V -P "$(tail -1 minisign.pub)" \
 ```
 
 The key id is documented in [RELEASE.md](RELEASE.md); compare the fingerprint
-out of band. `jeno upgrade` verifies the release's minisign signature (embedded key
-`32E14D9E14549456`) and sha256; the Windows `install.ps1` verifies sha256 only
-(Windows has no minisign/Ed25519 dependency).
+out of band. 0.3.10+ `jeno upgrade` verifies the tar's and, on Windows, the
+`install.ps1`'s minisign signature (embedded key `32E14D9E14549456`) plus sha256;
+the standalone Windows bootstrap `install.ps1` still verifies sha256 only (Windows
+has no minisign/Ed25519 dependency).
 
 ## Commands
 

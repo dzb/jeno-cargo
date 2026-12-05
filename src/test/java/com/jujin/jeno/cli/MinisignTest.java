@@ -6,7 +6,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MinisignTest {
@@ -67,6 +69,53 @@ class MinisignTest {
                 + java.util.Base64.getEncoder().encodeToString(sigBytes);
         var key = new Minisign.PublicKeyValue(keyId, rawPublic);
         assertTrue(Minisign.verify(data, signatureText, key));
+    }
+
+    @Test
+    void blake2bHandlesLongInputsAcrossBlocks() {
+        byte[] data = new byte[2_200_000];
+        for (int i = 0; i < data.length; i++) {
+            data[i] = (byte) (i % 251);
+        }
+        assertEquals("ca3edb85381eb384741140751bf7175dbdc2d4c4a6e1f96829092211cbf0daf1"
+                        + "7e7340aa3cd29d60de1e28950172f3bba32b7317d153b94a1f4f517f7657f491",
+                HexFormat.of().formatHex(Blake2b.hash512(data)));
+    }
+
+    @Test
+    void aSignatureFromAnotherKeyIdDoesNotVerify() throws Exception {
+        byte[] data = resource("minisign/install.sh");
+        String signature = new String(resource("minisign/install.sh.minisig"),
+                StandardCharsets.UTF_8);
+        Minisign.PublicKeyValue key = Minisign.parsePublicKey(new String(
+                resource("minisign/minisign.pub"), StandardCharsets.UTF_8));
+        byte[] otherId = key.keyId().clone();
+        otherId[0] ^= 1;
+        assertFalse(Minisign.verify(data, signature,
+                new Minisign.PublicKeyValue(otherId, key.key().clone())));
+    }
+
+    @Test
+    void malformedKeysAndSignaturesAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> Minisign.parsePublicKey(
+                java.util.Base64.getEncoder().encodeToString(new byte[41])));
+        assertThrows(IllegalArgumentException.class, () -> Minisign.parsePublicKey("!!!"));
+        byte[] wrongAlgorithm = new byte[42];
+        wrongAlgorithm[0] = 'X';
+        wrongAlgorithm[1] = 'X';
+        assertThrows(IllegalArgumentException.class, () -> Minisign.parsePublicKey(
+                java.util.Base64.getEncoder().encodeToString(wrongAlgorithm)));
+        assertThrows(IllegalArgumentException.class, () -> Minisign.verify(
+                new byte[0], java.util.Base64.getEncoder().encodeToString(new byte[73]),
+                new Minisign.PublicKeyValue(new byte[8], new byte[32])));
+        byte[] signature = new byte[74];
+        signature[0] = 'Z';
+        signature[1] = 'Z';
+        assertThrows(IllegalArgumentException.class, () -> Minisign.verify(
+                new byte[0], java.util.Base64.getEncoder().encodeToString(signature),
+                new Minisign.PublicKeyValue(new byte[8], new byte[32])));
+        assertThrows(IllegalArgumentException.class, () -> Minisign.verify(
+                new byte[0], "!!!", new Minisign.PublicKeyValue(new byte[8], new byte[32])));
     }
 
     private static byte[] resource(String path) throws Exception {

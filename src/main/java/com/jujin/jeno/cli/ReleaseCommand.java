@@ -915,7 +915,7 @@ public final class ReleaseCommand implements Command {
                 Get-ChildItem $SrcLib -Force | Copy-Item -Destination $Lib -Recurse -Force
                 $MainJar = "$Name-$Version.jar"
                 Get-ChildItem $Lib -Filter "$Name-*.jar" -File |
-                    Where-Object { $_.Name -ne $MainJar } |
+                    Where-Object { $_.Name -ne $MainJar -and $_.Name -match "^$Name-\\d" } |
                     Remove-Item -Force -ErrorAction SilentlyContinue
                 $SrcBin = Join-Path $Src "bin"
                 Copy-Item (Join-Path $SrcBin "$Name.cmd") (Join-Path $Bin "$Name.cmd") -Force

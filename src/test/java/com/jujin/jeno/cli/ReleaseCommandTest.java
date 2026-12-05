@@ -90,6 +90,8 @@ class ReleaseCommandTest {
         assertTrue(ps1.contains("SetEnvironmentVariable(\"Path\", $UserPath, \"User\")"), ps1);
         assertTrue(ps1.contains("$MainJar = \"$Name-$Version.jar\""), ps1);
         assertTrue(ps1.contains("Get-ChildItem $Lib -Filter"), ps1);
+        assertTrue(ps1.contains("$_.Name -ne $MainJar"), ps1);
+        assertTrue(ps1.contains("$_.Name -match \"^$Name-\\d\""), ps1);
         assertTrue(ps1.contains("TrimEnd(\"\\\")"), ps1);
         assertTrue(ps1.contains("-ieq"), ps1);
         assertTrue(ps1.contains("-ine"), ps1);

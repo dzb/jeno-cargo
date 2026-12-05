@@ -238,6 +238,39 @@ class UpdateTest {
         }
     }
 
+    private record TestKey(java.security.PrivateKey privateKey, byte[] keyId,
+                            byte[] rawPublic) {
+        String publicText() {
+            byte[] bytes = new byte[42];
+            bytes[0] = 'E'; bytes[1] = 'd';
+            System.arraycopy(keyId, 0, bytes, 2, 8);
+            System.arraycopy(rawPublic, 0, bytes, 10, 32);
+            return "untrusted comment: test key\n"
+                    + java.util.Base64.getEncoder().encodeToString(bytes) + "\n";
+        }
+    }
+
+    private static TestKey newKey() throws Exception {
+        var pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        byte[] encoded = pair.getPublic().getEncoded();
+        byte[] raw = java.util.Arrays.copyOfRange(encoded, encoded.length - 32, encoded.length);
+        return new TestKey(pair.getPrivate(), new byte[]{9, 8, 7, 6, 5, 4, 3, 2}, raw);
+    }
+
+    private static void signAsset(TestKey key, Path file) throws Exception {
+        byte[] data = Files.readAllBytes(file);
+        var signer = java.security.Signature.getInstance("Ed25519");
+        signer.initSign(key.privateKey());
+        signer.update(Blake2b.hash512(data));
+        byte[] signature = signer.sign();
+        byte[] bytes = new byte[74];
+        bytes[0] = 'E'; bytes[1] = 'D';
+        System.arraycopy(key.keyId(), 0, bytes, 2, 8);
+        System.arraycopy(signature, 0, bytes, 10, 64);
+        Files.writeString(Path.of(file + ".minisig"), "untrusted comment: signature\n"
+                + java.util.Base64.getEncoder().encodeToString(bytes) + "\n");
+    }
+
     private void packageDist(String version) throws IOException, InterruptedException {
         Path dist = Files.createDirectories(dir.resolve("jeno-" + version));
         Files.writeString(dist.resolve("install.sh"), """
@@ -306,6 +339,10 @@ class UpdateTest {
         if (Files.isRegularFile(dir.resolve("minisign.pub"))) {
             assets.add("{\"name\":\"minisign.pub\",\"browser_download_url\":\""
                     + baseUrl + "minisign.pub\"}");
+        }
+        if (Files.isRegularFile(dir.resolve("install.ps1.minisig"))) {
+            assets.add("{\"name\":\"install.ps1.minisig\","
+                    + "\"browser_download_url\":\"" + baseUrl + "install.ps1.minisig\"}");
         }
         String json = "{\"tag_name\":\"" + tag + "\",\"assets\":["
                 + String.join(",", assets) + "]}";
@@ -605,6 +642,152 @@ class UpdateTest {
         assertTrue(errors.toString(StandardCharsets.UTF_8).contains("signature"),
                 errors.toString());
         assertFalse(Files.exists(home.resolve(".jeno/marker")));
+    }
+
+    @Test
+    void aSignedWindowsInstallerRunsAfterBothSignaturesVerify(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("install.ps1"));
+        Files.writeString(dir.resolve("minisign.pub"), key.publicText());
+        Path args = dir.resolve("ps-args.txt");
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.publickey", key.publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(0, exit);
+        assertTrue(Files.exists(dir.resolve("ps-ran")), "the signed installer executed");
+    }
+
+    @Test
+    void aReplacedWindowsInstallerIsRefused(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("install.ps1"));
+        Files.writeString(dir.resolve("install.ps1"), "# replaced after signing\n");
+        Files.writeString(dir.resolve("minisign.pub"), key.publicText());
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.publickey", key.publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dir.resolve("ps-ran")), "unsigned installer must not run");
+    }
+
+    @Test
+    void aSignedTarWithoutAnInstallerSignatureStopsOnWindows(@TempDir Path home)
+            throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        Files.writeString(dir.resolve("minisign.pub"), key.publicText());
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.publickey", key.publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dir.resolve("ps-ran")));
+    }
+
+    @Test
+    void aChangedSigningKeyStopsBeforeInstalling(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        TestKey signer = newKey();
+        signAsset(signer, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(signer, dir.resolve("install.ps1"));
+        Files.writeString(dir.resolve("minisign.pub"), signer.publicText());
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        System.setProperty("jeno.update.publickey", newKey().publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dir.resolve("ps-ran")));
+    }
+
+    @Test
+    void aSignedPosixReleaseInstallsWithTheSameKey(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        TestKey key = newKey();
+        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        Files.writeString(dir.resolve("minisign.pub"), key.publicText());
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.home", home.toString());
+        System.setProperty("jeno.update.publickey", key.publicText());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.home");
+            System.clearProperty("jeno.update.publickey");
+        }
+        assertEquals(0, exit);
+        assertTrue(Files.exists(home.resolve(".jeno/marker")));
     }
 
     @Test
