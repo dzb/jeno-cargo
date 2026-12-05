@@ -199,7 +199,11 @@ class RemoveCommandTest {
         assertEquals(1, json.getInt("artifactCount"));
         assertEquals(true, json.getBoolean("lockUpdated"));
         assertFalse(Files.readString(dir.resolve("jeno.toml")).contains("lib-a"));
-        assertTrue(Files.exists(dir.resolve("jeno.lock")));
+        assertFalse(Files.readString(dir.resolve("jeno.lock")).contains("com.example:lib-a"));
+        try (var files = Files.list(dir)) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")),
+                    "a successful remove leaves no temporary file behind");
+        }
     }
 
     @Test

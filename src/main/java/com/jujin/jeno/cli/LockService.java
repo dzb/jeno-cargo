@@ -50,6 +50,11 @@ public final class LockService {
      * but writes nothing into the project. {@code add}/{@code remove} call this
      * with the edited manifest so a failure leaves the disk untouched.
      */
+    /** The project-scoped spelling: the project directory is not needed for preparation. */
+    public Prepared prepare(Path projectDir, String jenoTomlText) {
+        return prepare(jenoTomlText);
+    }
+
     public Prepared prepare(String jenoTomlText) {
         JenoProject project = ProjectReader.parse(jenoTomlText);
         ResolvedGraph graph = Resolver.resolve(project, pomSource, descriptorSource);
@@ -87,6 +92,12 @@ public final class LockService {
             restore(manifest, previous);
             throw e;
         }
+    }
+
+    /** Commit a prepared graph via its explicit manifest text. */
+    public void commit(Path projectDir, String jenoTomlText, ResolvedGraph graph) {
+        commit(projectDir, new Prepared(graph, jenoTomlText,
+                LockFile.serialize(graph, store::digestOf)));
     }
 
     /** The lock command's flow: read the manifest, prepare, commit. */

@@ -418,3 +418,16 @@ processor path 收 `scope == processor || processor`。共享工件仍是 main�
 v3 锁没有该事实，`[build].processors` 非空时 build/test 要求重新 lock。
 
 **代价**：锁格式升 v4；处理器闭包与 scope 两个事实必须同时解释，不能只看 scope。
+
+
+---
+
+## 18. `add`/`remove` 先 prepare 再 commit（2026-12-05）
+
+**位置**：`LockService.prepare/commit`、`AddCommand`、`RemoveCommand`。
+
+**行为**：新声明先在内存 parse、完整 resolve、`store.ensure` 所有工件，全部成功后才写
+jeno.toml 和 jeno.lock；任一步 prepare 失败，磁盘零改动。lock 写入失败会写回旧 jeno.toml。
+
+**为什么**：失败的 add/remove 不能留下“声明已改、锁没更新”的半状态；用户没有第二条恢复路径。
+成功路径的两个文件都以原子 rename 写入，不留下 `*.tmp`。

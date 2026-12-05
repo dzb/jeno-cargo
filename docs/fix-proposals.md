@@ -2,8 +2,8 @@
 
 # 修复方案
 
-本文件记录两个缺陷的方案。**F1 已按方案 ① 实施**（原文保留作为决策记录，现状一节记录的是
-实施前的问题）；**F6 仍是方案，代码未动。**
+本文件记录两个缺陷的方案。**F1 已按方案 ① 实施**；**F6a 已按 prepare-then-commit 实施**
+（F6b 也已实施）。原文保留作为决策记录，现状一节记录的是实施前的问题。
 
 ---
 
@@ -82,7 +82,7 @@
 
 ## F6 — `add` / `remove` 失败后不回滚
 
-### F6a：prepare-then-commit（推荐主方案）
+### F6a：prepare-then-commit（**已实施**）
 
 **现状**：`AddCommand` 与 `RemoveCommand` 的次序都是
 "读 jeno.toml → 算出新文本 → 内存里 parse 校验 → **写 jeno.toml** → `lockService.refresh`"。
@@ -109,6 +109,10 @@
 
 **为什么不是只做原子 rename**：rename 只能保证"文件是完整的"，不能保证"语义是成功的"——
 下载失败时仍需要一次明确的回滚点，而 prepare-then-commit 让失败路径根本不产生写。
+
+**实施状态（2026-12-05）**：`LockService.prepare(projectDir, text)` 完成 parse/resolve/store.ensure，
+`commit(projectDir, text, graph)` 写两个文件并在 lock 失败时写回旧 jeno.toml；`add`/`remove` 已改走
+这两个入口。回归覆盖 add 不存在坐标、remove 导致 refresh 失败、成功路径无 `*.tmp`，均比对文件字节。
 
 **回归断言**：
 - 在一个只有 `[repos] vendor` 的 fixture 项目里 `add` 一个不存在的坐标 → exit 1，

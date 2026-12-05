@@ -420,13 +420,13 @@ public final class AddCommand implements Command {
         try {
             // parse + resolve + download first: a failure here leaves the disk
             // exactly as it was
-            prepared = lockService.prepare(updated);
+            prepared = lockService.prepare(projectDir, updated);
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
         }
         try {
-            lockService.commit(projectDir, prepared);
+            lockService.commit(projectDir, updated, prepared.graph());
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
