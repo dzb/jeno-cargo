@@ -440,3 +440,24 @@ jeno.toml 和 jeno.lock；任一步 prepare 失败，磁盘零改动。lock 写�
 
 **为什么**：失败的 add/remove 不能留下“声明已改、锁没更新”的半状态；用户没有第二条恢复路径。
 成功路径的两个文件都以原子 rename 写入，不留下 `*.tmp`。
+
+
+---
+
+## 19. Windows PowerShell 子进程的模块路径（2026-06-07）
+
+**位置**：`ReleaseCommand` 生成的 `install.ps1`、`UpdateCommand.installProcess`。
+
+**问题**：java 启动 Windows PowerShell 5.1 时继承调用者的 `PSModulePath`。装过 pwsh 的机器
+会把 `PowerShell\7\Modules` 放在前面，`Get-FileHash` 因而解析到 pwsh 的
+`Microsoft.PowerShell.Utility` 并在脚本第 37 行失败。直接运行脚本没有污染，所以真机曾出现
+“同脚本手动可过、upgrade 不可过”。
+
+**现在的行为**：install.ps1 的 sha256 改用 .NET `SHA256.Create()` + `[IO.File]::ReadAllBytes()`，
+没有 `Get-FileHash` 依赖；0.3.11+ 的 `installProcess` 还把子进程 `PSModulePath` 覆盖为
+`%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules` 和
+`%ProgramFiles%\WindowsPowerShell\Modules`。旧二进制不会清理，但 0.3.11 的 installer
+已经能独立于模块路径运行。
+
+**代价**：Windows 子进程不再继承用户自定义的 PowerShell 5.1 模块路径；升级只需要内置 cmdlet，
+这个取舍比继续受 pwsh 污染更安全。

@@ -84,7 +84,9 @@ class ReleaseCommandTest {
         assertTrue(Files.exists(release.resolve("install.sh")));
         assertTrue(Files.exists(release.resolve("install.ps1")));
         String ps1 = Files.readString(release.resolve("install.ps1"));
-        assertTrue(ps1.contains("Get-FileHash -Algorithm SHA256"), ps1);
+        assertFalse(ps1.contains("Get-FileHash"), ps1);
+        assertTrue(ps1.contains("[System.Security.Cryptography.SHA256]::Create()"), ps1);
+        assertTrue(ps1.contains("ComputeHash([IO.File]::ReadAllBytes($Tar))"), ps1);
         assertTrue(ps1.contains("tar.exe"), ps1);
         assertTrue(ps1.contains("$env:USERPROFILE\\.app"), ps1);
         assertTrue(ps1.contains("SetEnvironmentVariable(\"Path\", $UserPath, \"User\")"), ps1);

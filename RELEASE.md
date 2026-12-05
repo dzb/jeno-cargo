@@ -116,6 +116,19 @@ minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
 **key 轮换**：生成新 key → 更新 `JENO_MINISIGN_KEY` secret → 下一次 tag 用新 key；旧 release 保留旧
 公钥与签名，不追溯重签。key id 变更需同步本文档与 README 的 fingerprint。
 
+## Windows PSModulePath 事故（0.3.11）
+
+0.3.9 → 0.3.10 的 `jeno upgrade` 由旧二进制启动 Windows PowerShell 5.1 执行新 release 的
+`install.ps1`。如果机器上装过 pwsh，子进程继承的 `PSModulePath` 把 pwsh 的
+`Microsoft.PowerShell.Utility` 排在前面，`Get-FileHash` 在第 37 行加载到不兼容版本而失败；
+直接运行同一脚本（干净 `PSModulePath`）则正常。
+
+0.3.11 的 `install.ps1` 不再使用 `Get-FileHash`，改为 .NET `SHA256.Create()` +
+`[IO.File]::ReadAllBytes()`，不依赖模块自动加载。0.3.11+ 的 `jeno upgrade` 还会为
+Windows 子进程显式设置干净的 5.1 `PSModulePath`（排除 pwsh 路径），作为纵深防御。
+0.3.9/0.3.10 的旧二进制不会做这个清理，但 0.3.9→0.3.11 执行的是新的、无
+`Get-FileHash` 的 installer，因此不必先手动清环境。
+
 ## 从 0.3.9 或更早第一次升级
 
 0.3.10+ 的 `jeno upgrade` 才验 tar 与 `install.ps1` 的 minisign；**第一次**从 0.3.9 或更早升级时，

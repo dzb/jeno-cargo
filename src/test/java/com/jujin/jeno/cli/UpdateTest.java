@@ -434,6 +434,47 @@ class UpdateTest {
     }
 
     @Test
+    void cleanModulePathDropsPwshModules() {
+        String clean = UpdateCommand.cleanModulePath(java.util.Map.of(
+                "SystemRoot", "C:\\Windows",
+                "ProgramFiles", "C:\\Program Files",
+                "PSModulePath", "C:\\Program Files\\PowerShell\\7\\Modules"));
+        assertTrue(clean.contains(
+                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules"), clean);
+        assertTrue(clean.contains(
+                "C:\\Program Files\\WindowsPowerShell\\Modules"), clean);
+        assertFalse(clean.contains("PowerShell\\7"), clean);
+    }
+
+    @Test
+    void theWindowsInstallerGetsTheCleanModulePath(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        Path seen = dir.resolve("psmodulepath.txt");
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\nprintf '%s' \"$PSModulePath\" > "
+                + seen + "\n");
+        fake.toFile().setExecutable(true);
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api", "http://localhost:"
+                + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.os", "windows");
+        System.setProperty("jeno.update.powershell", fake.toString());
+        int exit;
+        try {
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.powershell");
+        }
+        assertEquals(0, exit);
+        String path = Files.readString(seen);
+        assertTrue(path.contains("WindowsPowerShell\\v1.0\\Modules"), path);
+        assertFalse(path.contains("PowerShell\\7"), path);
+    }
+
+    @Test
     void theWindowsInstallerUsesPowerShellArguments(@TempDir Path home) throws Exception {
         packageDist("0.1.99");
         HttpServer server = serveLatest("v0.1.99");

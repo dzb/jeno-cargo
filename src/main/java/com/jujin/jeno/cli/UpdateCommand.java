@@ -449,6 +449,12 @@ public final class UpdateCommand implements Command {
             String powershell = System.getProperty("jeno.update.powershell", "powershell");
             builder = new ProcessBuilder(powershell, "-NoProfile",
                     "-ExecutionPolicy", "Bypass", "-File", installScript.toString());
+            // pwsh prepends its own modules to PSModulePath. A child Windows
+            // PowerShell 5.1 then resolves Microsoft.PowerShell.Utility from
+            // pwsh's incompatible module and Get-FileHash fails. Give the
+            // child the stock 5.1 module path; install.ps1 itself no longer
+            // depends on that cmdlet (0.3.11), but the old one did.
+            builder.environment().put("PSModulePath", cleanModulePath(System.getenv()));
         } else {
             builder = new ProcessBuilder("bash", installScript.toString());
             String home = System.getProperty("jeno.update.home");
@@ -457,6 +463,14 @@ public final class UpdateCommand implements Command {
             }
         }
         return builder.inheritIO().start();
+    }
+
+    /** The stock Windows PowerShell 5.1 module path, never pwsh's. */
+    static String cleanModulePath(java.util.Map<String, String> env) {
+        String systemRoot = env.getOrDefault("SystemRoot", "C:\\Windows");
+        String programFiles = env.getOrDefault("ProgramFiles", "C:\\Program Files");
+        return systemRoot + "\\System32\\WindowsPowerShell\\v1.0\\Modules;"
+                + programFiles + "\\WindowsPowerShell\\Modules";
     }
 
     private static boolean isWindows() {

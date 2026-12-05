@@ -892,7 +892,13 @@ public final class ReleaseCommand implements Command {
                 } else {
                     Invoke-WebRequest -Uri $Url -OutFile $Tar -UseBasicParsing
                 }
-                $Hash = (Get-FileHash -Algorithm SHA256 -Path $Tar).Hash.ToLowerInvariant()
+                $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+                try {
+                    $Hash = (($Sha256.ComputeHash([IO.File]::ReadAllBytes($Tar)) |
+                        ForEach-Object { $_.ToString('x2') }) -join '')
+                } finally {
+                    $Sha256.Dispose()
+                }
                 if ($Hash -ne $Sha.ToLowerInvariant()) {
                     throw "${Name}: sha256 mismatch — expected $Sha, got $Hash"
                 }
