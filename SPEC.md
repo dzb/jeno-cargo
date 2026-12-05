@@ -494,10 +494,10 @@ modules = ["libs/core", "apps/web"]
 | `jeno add <key> [value] [--repo <name>]` | key: Maven `group:artifact`(Central)、native `group/name`、裸名(搜索)、`owner/repo@tag`(GitHub 原生简写)。value: `1.2.3`、`<repo>:1.2.3`、`gh:owner/repo@tag`、absolute native `https://repo.example/@1.2.3`、裸 `https://...jar`。无 value 时:`group:artifact`/裸名只查询,不写 `jeno.toml`(查询成功 exit 0);`--repo <name>` 读取该 named Jeno-native repository 的 `group/name` index 并列出版本;`owner/repo@tag` 会写入 `[deps]` 并重锁。prepare(解析/解析依赖/下载)失败时磁盘零改动；lock 写失败会写回旧 jeno.toml |
 | `jeno remove <id>` | 删除一行声明并重锁；与 add 相同，prepare 失败磁盘零改动，lock 写失败回滚 jeno.toml |
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |
-| `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
-| `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
+| `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。**只离线校验 processor 根**:每个 `[build].processors` id 在锁里且 `processor = true`;不解析全图,shared 行的 processor 事实由 `jeno tree`/`jeno verify` 校验。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
+| `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
 | `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
-| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api 任一不一致 → exit 1、至多 10 行差异、不输出图 |
+| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |
 | `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);路径指向 store 内容寻址 jar,不拷贝 |
@@ -508,7 +508,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno outdated [--json] [--dev]` | **只读 `jeno.lock`**(不需要 `jeno.toml`);已钉版本 vs 仓库可用版本;默认只查 MAIN,`--dev` 含 dev/processor;Central 用 `maven-metadata.xml`,named Jeno-native 用 `<base>/<group path>/<name>/index.jeno.toml`;索引缺失的 Jeno row 列为 `not checked`;`gh:`/`url:` 以及 Maven-layout 的 `local:` 仍不可检查(local Jeno repo 有 index 时可比较);跨 major 单列;完成即 exit 0(有更新也是 0) |
 | `jeno doctor` | **只读**本地诊断:检查当前项目或 workspace 每个模块的 `jeno.toml`/`jeno.lock` 是否存在且可解析,报告旧名文件(Jeno **不会**读取它们,命令会给出改名提示),并检查 XDG store/sources/locks 路径可写性;不解析依赖、不写文件、不访问网络。健康 exit 0,有问题 exit 1,带参数 exit 2 |
 | `jeno audit [--json] [--dev]` | OSV 漏洞查询;默认只查 MAIN,`--dev` 才含 dev/processor;只查 Central 坐标,其余列 `notChecked` 并给原因;漏洞或查询失败 exit 1 |
-| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不解析依赖、不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
+| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;有 processors 时用锁内 metadata 跑完整 Resolver,比较全图(含 shared 行的 processor 事实),v3+processors 直接失败;metadata 不完整/解析失败报 failed/无法核实,绝不报 matches。按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
 | `jeno publish [target\|repo-name] [--json] [--dry-run]` | 写三件套;target 可接受 `gh:`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字(先按 `[repos.<name>]` 解析，§6.6)。命令上下文只能写 Jeno layout;Maven target 必须显式写成 `maven:<declaration>` 并会被拒绝。named 私有 http 仓库可写 `insecure = true` 显式允许 token。Jeno 布局逐文件 PUT 后立即 GET 回读,三个文件的字节必须完全一致,否则 exit 1;`--dry-run` 不写 descriptor/sha256、不创建目标、不上传 |
 | `jeno upgrade` / `jeno update`(alias) | 自升级(同一实现):只认 `jeno-<version>.tar.gz` + `.sha256`,下载后先校验 sha256;有 `.minisig` + `minisign.pub` 时用内嵌 key(`32E14D9E14549456`)验 minisign(ED/Ed),验签失败不安装;Windows 还必须有并通过 `install.ps1.minisig`(同一 key),缺失/失败即 exit 1、绝不执行;tar 与 installer 都无签名才退回 sha256 并 warning;此时 Windows 仍执行下载到的未签名 `install.ps1`(sha256 回退,不是签名校验)。Windows 执行 release 的 `install.ps1`,POSIX 解压后执行包内 `install.sh` |
 | `jeno release [target\|repo-name] [--json] [--dry-run] [--sign] [--notes-file <path>]` | 发布 `jeno bundle` 产生的安装包;**默认不签名**,只有 `--sign` 才要求 minisign key 并生成签名:`gh:<owner>/<repo>`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字;无 target 只准备 `target/dist/release/` 并打印上传清单。**不隐式 build/test/bundle**;发布后回读并校验 tar 的 sha256(§7.3) |
@@ -895,9 +895,10 @@ target/dist/<name>-<version>.tar.gz
   它只校验 sha256,需手工核对或先用发布页 installer 装一次。
 
 **lock v4 兼容性**：v3 锁在没有 `[build].processors` 时仍可用；v3 锁 + processors 必须
-`jeno lock`。v4 锁缺 processor 事实（processor 根行或共享行的 `processor = true`）按 stale 拒绝；
-但校验只读 store 里已有的 metadata：能解析到的行逐行比较，缺 metadata 的行跳过并保持未核实，
-不会因此联网、写 store 或把整张图判成 stale。
+`jeno lock`。**processor 根**由 build/test 在离线锁上检查；**完整处理器闭包**（含共享行的
+`processor = true`）由 `jeno tree`/`jeno verify` 用完整 Resolver 校验，因而正确处理 exclusion、
+parent、BOM 和 property。v4 缺共享行 processor 事实时由 tree/verify 拒绝；verify 所需的锁内
+metadata 缺失或解析失败时，verify 报 failed/无法核实，绝不报 matches，也不会联网。
 0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
 
 **其他**:

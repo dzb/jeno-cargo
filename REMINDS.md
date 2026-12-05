@@ -420,6 +420,11 @@ parent 与 BOM import 的菱形共享同一 parent 不是循环；`[overrides]` 
 processor path 收 `scope == processor || processor`。共享工件仍是 main，编译 classpath 不变。
 v3 锁没有该事实，`[build].processors` 非空时 build/test 要求重新 lock。
 
+**校验分工**：build/test 只离线查“processor 根在锁里且 processor=true”（不解析全图，保持
+network=NEVER/writes=TARGET）；完整闭包由 tree/verify 用完整 Resolver 校验（exclusion、parent、
+BOM、property 都正确），shared 行缺 processor 事实由它们拒绝。verify 从锁内 metadata 解析，
+解析失败报无法核实，不报 matches。
+
 **代价**：锁格式升 v4；处理器闭包与 scope 两个事实必须同时解释，不能只看 scope。
 
 

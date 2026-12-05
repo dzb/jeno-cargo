@@ -392,8 +392,9 @@ source = "maven:local:../maven-vendor"          # Maven layout, local transport
 v1/v2 lock files are migration-only input. v3 locks remain readable and are
 usable when the project has no `[build].processors`; they lack the processor
 closure, so a v3 lock with processors must be refreshed. The writer always emits
-v4 and the v4 file never contains `jeno:`. Regenerate an old lock with
-`jeno lock`.
+v4 and the v4 file never contains `jeno:`. `jeno build`/`test` check only the
+processor roots; `jeno tree`/`verify` validate the full processor closure.
+Regenerate an old lock with `jeno lock`.
 
 ## Self-hosting
 

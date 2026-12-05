@@ -154,11 +154,6 @@ public final class BuildCommand implements Command {
             System.err.println(Ui.errPrefix() + processorProblem);
             return 1;
         }
-        String closureProblem = ProcessorClosureCheck.problem(project, locked, store);
-        if (closureProblem != null) {
-            System.err.println(Ui.errPrefix() + closureProblem);
-            return 1;
-        }
 
         // SPEC §2.1: [java].version means (a) produce bytecode for that major
         // via --release, and (b) require the running JDK to be at least that.

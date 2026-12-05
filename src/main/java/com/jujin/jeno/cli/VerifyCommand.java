@@ -29,8 +29,9 @@ import java.util.Map;
  * <p>It answers the questions a lockfile cannot answer by itself: do the
  * declared requirements still match the pinned rows, are the bytes the lock
  * names actually in the content-addressed store, and is a locally produced
- * publish triple/bundle internally consistent? It never resolves, downloads,
- * writes, or contacts a repository.
+ * publish triple/bundle internally consistent? For projects with processors it
+ * runs the full resolver from metadata already named by the lock. It never
+ * downloads, writes, or contacts a repository.
  */
 public final class VerifyCommand implements Command {
 
@@ -60,10 +61,10 @@ public final class VerifyCommand implements Command {
     @Override
     public String help() {
         return """
-               local only: it does not resolve, download, modify project files, or
-               contact a repository. It checks manifest/lock direct declarations,
-               pinned store bytes, workspace replacements, and any target/dist
-               publish triple or bundle SHA256SUMS.""";
+               local only: it does not download, modify project files, or contact a
+               repository. It checks manifest/lock direct declarations, pinned store
+               bytes, workspace replacements, the processor closure from locked
+               metadata, and any target/dist publish triple or bundle SHA256SUMS.""";
     }
 
     @Override
@@ -385,11 +386,19 @@ public final class VerifyCommand implements Command {
             return List.of(CheckResult.failed("lock.processor-closure",
                     "jeno.lock predates processor-closure tracking — run jeno lock"));
         }
-        String problem = ProcessorClosureCheck.problem(project, locked, store);
-        return problem == null
-                ? List.of(CheckResult.ok("lock.processor-closure",
-                        "processor closure matches jeno.lock"))
-                : List.of(CheckResult.failed("lock.processor-closure", problem));
+        try {
+            LockedGraphView.graph(projectDir, project,
+                    new LockedPomSource(locked, store),
+                    new LockedDescriptorSource(locked, store));
+            return List.of(CheckResult.ok("lock.processor-closure",
+                    "processor closure matches jeno.lock"));
+        } catch (LockedGraphView.OutOfDateException e) {
+            return List.of(CheckResult.failed("lock.processor-closure", e.getMessage()));
+        } catch (RuntimeException e) {
+            return List.of(CheckResult.failed("lock.processor-closure",
+                    "cannot verify processor closure from locked metadata (" + e.getMessage()
+                            + ") — run jeno lock"));
+        }
     }
 
     /** The lock's jar and metadata digests must still be present and correct. */

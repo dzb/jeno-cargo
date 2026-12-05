@@ -151,17 +151,6 @@ public final class TestCommand implements Command {
                 System.err.println(Ui.errPrefix() + problem);
                 return 1;
             }
-            String closureProblem;
-            try {
-                closureProblem = ProcessorClosureCheck.problem(
-                        processorProject, lock(), store);
-            } catch (RuntimeException e) {
-                closureProblem = null;  // the normal read path reports an unreadable lock
-            }
-            if (closureProblem != null) {
-                System.err.println(Ui.errPrefix() + closureProblem);
-                return 1;
-            }
         }
         Filter filter = Filter.from(projectDir);
         List<String> testSources = sources(projectDir.resolve(TEST_SOURCES), filter);
