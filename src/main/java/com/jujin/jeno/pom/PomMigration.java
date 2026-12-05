@@ -74,9 +74,10 @@ public final class PomMigration {
         List<String> notes = new ArrayList<>();
         Set<Path> chain = new LinkedHashSet<>();
         Set<String> remoteChain = new LinkedHashSet<>();
+        List<String> processors = new ArrayList<>();
         PomXml.Node project = read(pomFile, pomSource, properties, managed, notes,
-                chain, remoteChain);
-        return translate(project, properties, managed, notes);
+                chain, remoteChain, processors);
+        return translate(project, properties, managed, notes, processors);
     }
 
     /** Translates pom text without a file: no local parent can be followed. */
@@ -86,9 +87,9 @@ public final class PomMigration {
         List<String> notes = new ArrayList<>();
         PomXml.Node project = PomXml.parse(pomText);
         noteParent(project, null, null, properties, managed, notes,
-                new LinkedHashSet<>(), new LinkedHashSet<>());
+                new LinkedHashSet<>(), new LinkedHashSet<>(), new ArrayList<>());
         collect(project, properties, managed, notes);
-        return translate(project, properties, managed, notes);
+        return translate(project, properties, managed, notes, List.of());
     }
 
     // ------------------------------------------------------------------
@@ -98,7 +99,8 @@ public final class PomMigration {
     private static PomXml.Node read(Path pomFile, PomSource pomSource,
                                     Map<String, String> properties,
                                     Map<String, String> managed, List<String> notes,
-                                    Set<Path> chain, Set<String> remoteChain) {
+                                    Set<Path> chain, Set<String> remoteChain,
+                                    List<String> processors) {
         Path normalized;
         try {
             normalized = pomFile.toRealPath();
@@ -120,8 +122,9 @@ public final class PomMigration {
         }
 
         noteParent(project, pomFile.toAbsolutePath(), pomSource, properties, managed, notes, chain,
-                remoteChain);
+                remoteChain, processors);
         collect(project, properties, managed, notes, pomSource, new LinkedHashSet<>(), 0);
+        processors.addAll(processorPaths(project, properties, notes));
         return project;
     }
 
@@ -129,7 +132,7 @@ public final class PomMigration {
     private static void noteParent(PomXml.Node project, Path pomFile, PomSource pomSource,
                                    Map<String, String> properties, Map<String, String> managed,
                                    List<String> notes, Set<Path> chain,
-                                   Set<String> remoteChain) {
+                                   Set<String> remoteChain, List<String> processors) {
         PomXml.Node parent = project.first("parent");
         if (parent == null) {
             return;
@@ -160,11 +163,13 @@ public final class PomMigration {
                         + " by hand");
                 return;
             }
-            read(candidate, pomSource, properties, managed, notes, chain, remoteChain);
+            read(candidate, pomSource, properties, managed, notes, chain, remoteChain,
+                    processors);
             addNote(notes, "parent " + declared + " read from " + candidate);
             return;
         }
-        readRemote(parent, declared, pomSource, properties, managed, notes, remoteChain);
+        readRemote(parent, declared, pomSource, properties, managed, notes, remoteChain,
+                processors);
     }
 
     /**
@@ -174,7 +179,8 @@ public final class PomMigration {
      */
     private static void readRemote(PomXml.Node parent, String declared, PomSource pomSource,
                                    Map<String, String> properties, Map<String, String> managed,
-                                   List<String> notes, Set<String> remoteChain) {
+                                   List<String> notes, Set<String> remoteChain,
+                                   List<String> processors) {
         String group = parent.text("groupId");
         String artifact = parent.text("artifactId");
         String version = parent.text("version");
@@ -233,8 +239,9 @@ public final class PomMigration {
         addNote(notes, "parent " + declared + " read from Central");
         // the remote parent may have its own parent: resolve that first
         noteParent(remote, null, pomSource, properties, managed, notes,
-                new LinkedHashSet<>(), remoteChain);
+                new LinkedHashSet<>(), remoteChain, processors);
         collect(remote, properties, managed, notes, pomSource, new LinkedHashSet<>(), 0);
+        processors.addAll(processorPaths(remote, properties, notes));
     }
 
     private static boolean remoteCoordinatesMatch(PomXml.Node remote, String group,
@@ -343,7 +350,8 @@ public final class PomMigration {
     // ------------------------------------------------------------------
 
     private static Result translate(PomXml.Node project, Map<String, String> properties,
-                                    Map<String, String> managed, List<String> notes) {
+                                    Map<String, String> managed, List<String> notes,
+                                    List<String> inheritedProcessors) {
         String artifactId = text(project, "artifactId");
         String groupId = text(project, "groupId");
         String version = text(project, "version");
@@ -381,7 +389,9 @@ public final class PomMigration {
                     + ") — migrate each module separately, or write jeno.ws.toml and run"
                     + " this again inside each module; Jeno does not recurse");
         }
-        List<String> processors = processorPaths(project, properties, notes);
+        Set<String> processorSet = new LinkedHashSet<>(inheritedProcessors);
+        processorSet.addAll(processorPaths(project, properties, notes));
+        List<String> processors = List.copyOf(processorSet);
         Set<String> processorIds = new LinkedHashSet<>();
         for (String coordinate : processors) {
             int lastColon = coordinate.lastIndexOf(':');
@@ -402,9 +412,15 @@ public final class PomMigration {
 
             String id = depGroup + ":" + depArtifact;
             if (processorIds.contains(id)) {
-                addNote(notes, id + " is an annotation processor — moved from [deps] to"
-                        + " [build].processors (it is a build tool, not a runtime dependency)");
-                continue;
+                if ("provided".equals(scope)) {
+                    addNote(notes, id + " is both a provided dependency and an annotation"
+                            + " processor — kept in [deps] for compile-time annotations and"
+                            + " also listed in [build].processors");
+                } else {
+                    addNote(notes, id + " is an annotation processor — moved from [deps] to"
+                            + " [build].processors (it is a build tool, not a runtime dependency)");
+                    continue;
+                }
             }
             if (depVersion == null || depVersion.isBlank()) {
                 String fromManagement = managed.get(id);
@@ -506,10 +522,17 @@ public final class PomMigration {
         List<String> coordinates = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
         PomXml.Node build = project.first("build");
-        PomXml.Node plugins = build == null ? null : build.first("plugins");
-        if (plugins == null) {
-            return coordinates;
+        List<PomXml.Node> pluginSections = new ArrayList<>();
+        if (build != null) {
+            if (build.first("plugins") != null) {
+                pluginSections.add(build.first("plugins"));
+            }
+            PomXml.Node management = build.first("pluginManagement");
+            if (management != null && management.first("plugins") != null) {
+                pluginSections.add(management.first("plugins"));
+            }
         }
+        for (PomXml.Node plugins : pluginSections) {
         for (PomXml.Node plugin : plugins.all("plugin")) {
             if (!"maven-compiler-plugin".equals(plugin.text("artifactId"))) {
                 continue;
@@ -519,6 +542,17 @@ public final class PomMigration {
                     : configuration.first("annotationProcessorPaths");
             if (paths == null) {
                 continue;
+            }
+            List<String> otherConfig = new ArrayList<>();
+            for (PomXml.Node child : configuration.children()) {
+                if (!child.name().equals("annotationProcessorPaths")) {
+                    otherConfig.add(child.name());
+                }
+            }
+            if (!otherConfig.isEmpty()) {
+                addNote(notes, "maven-compiler-plugin configuration besides"
+                        + " annotationProcessorPaths is not migrated ("
+                        + String.join(", ", otherConfig) + ")");
             }
             for (PomXml.Node path : paths.all("path")) {
                 String group = interpolate(path.text("groupId"), properties);
@@ -531,6 +565,11 @@ public final class PomMigration {
                             + "' has incomplete coordinates or version — not migrated");
                     continue;
                 }
+                if (group.contains("${") || artifact.contains("${")) {
+                    addNote(notes, "annotationProcessorPaths entry '" + id
+                            + "' has unresolved group/artifact — not migrated");
+                    continue;
+                }
                 if (version.contains("${") || version.endsWith("-SNAPSHOT")) {
                     addNote(notes, "annotationProcessorPaths entry '" + id + "' version '"
                             + version + "' is not a concrete release — not migrated");
@@ -541,6 +580,7 @@ public final class PomMigration {
                     coordinates.add(coordinate);
                 }
             }
+        }
         }
         if (!coordinates.isEmpty()) {
             addNote(notes, "maven-compiler-plugin annotationProcessorPaths migrated to"
@@ -665,7 +705,7 @@ public final class PomMigration {
         Map<String, String> bomProperties = new LinkedHashMap<>();
         Map<String, String> bomManaged = new LinkedHashMap<>();
         noteParent(bom, null, pomSource, bomProperties, bomManaged, notes,
-                new LinkedHashSet<>(), new LinkedHashSet<>());
+                new LinkedHashSet<>(), new LinkedHashSet<>(), new ArrayList<>());
         collect(bom, bomProperties, bomManaged, notes, pomSource, chain, depth + 1);
         bomManaged.forEach(managed::putIfAbsent);
     }

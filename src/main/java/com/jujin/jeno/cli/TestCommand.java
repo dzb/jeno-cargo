@@ -134,10 +134,31 @@ public final class TestCommand implements Command {
             System.err.println(Ui.errPrefix() + "no jeno.lock in " + projectDir + " — run jeno lock first");
             return 1;
         }
-        if (hasProcessors() && lockVersion() < 4) {
-            System.err.println(Ui.errPrefix() + "jeno.lock predates processor-closure tracking"
-                    + " — run jeno lock before test");
-            return 1;
+        JenoProject processorProject = projectWithProcessors();
+        if (processorProject != null) {
+            if (lockVersion() < 4) {
+                System.err.println(Ui.errPrefix() + "jeno.lock predates processor-closure tracking"
+                        + " — run jeno lock before test");
+                return 1;
+            }
+            String problem;
+            try {
+                problem = processorProblem(processorProject, lock());
+            } catch (RuntimeException e) {
+                problem = null;  // the normal read path reports an unreadable lock
+            }
+            if (problem != null) {
+                System.err.println(Ui.errPrefix() + problem);
+                return 1;
+            }
+            if (metadataComplete()) try {
+                LockedGraphView.graph(projectDir, processorProject,
+                        new com.jujin.jeno.store.StorePomSource(store),
+                        new com.jujin.jeno.store.StoreDescriptorSource(store));
+            } catch (LockedGraphView.OutOfDateException e) {
+                System.err.println(Ui.errPrefix() + e.getMessage());
+                return 1;
+            }
         }
         Filter filter = Filter.from(projectDir);
         List<String> testSources = sources(projectDir.resolve(TEST_SOURCES), filter);
@@ -457,13 +478,43 @@ public final class TestCommand implements Command {
         }
     }
 
-    private boolean hasProcessors() {
+    private JenoProject projectWithProcessors() {
         try {
-            return !ProjectReader.parse(Files.readString(projectDir.resolve("jeno.toml")))
-                    .processorRequirements().isEmpty();
+            JenoProject project = ProjectReader.parse(
+                    Files.readString(projectDir.resolve("jeno.toml")));
+            return project.processorRequirements().isEmpty() ? null : project;
         } catch (IOException | RuntimeException e) {
-            return false;
+            return null;
         }
+    }
+
+    private boolean metadataComplete() {
+        for (LockedArtifact artifact : lock()) {
+            if (artifact.metaSha256() == null) {
+                return false;
+            }
+            if (store.findByDigest(artifact.metaSha256(), ArtifactStore.Kind.POM) == null
+                    && store.findByDigest(artifact.metaSha256(),
+                            ArtifactStore.Kind.DESCRIPTOR) == null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String processorProblem(JenoProject project, List<LockedArtifact> locked) {
+        java.util.Map<String, LockedArtifact> byId = new java.util.HashMap<>();
+        for (LockedArtifact artifact : locked) {
+            byId.put(artifact.id(), artifact);
+        }
+        for (com.jujin.jeno.project.Requirement requirement : project.processorRequirements()) {
+            LockedArtifact row = byId.get(requirement.id());
+            if (row == null || !row.processor()) {
+                return "processor '" + requirement.id() + "' is declared in [build].processors"
+                        + " but jeno.lock has no processor closure for it — run jeno lock";
+            }
+        }
+        return null;
     }
 
     private int lockVersion() {

@@ -27,6 +27,13 @@
 **CI 不装上一个 release 来构建**：javac 引导把“代码在测的树”和“构建发行物的树”合成一棵；
 tag 段用同一份 freshly-built classes 执行 `jeno bundle` 与 `jeno release --sign`。
 
+## lock v4 兼容性（0.3.10）
+
+0.3.10 的 lock 格式升到 v4，新增 `processor = true`（处理器闭包，与 scope 正交）。所有已提交的
+v3 锁需要在发布分支上跑一次 `jeno lock`；release commit 会更新仓库自己的 `jeno.lock`。
+0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
+没有 `[build].processors` 的 v3 锁仍可读；有 processors 的 v3 锁在 build/test 前必须重锁。
+
 ## 版本模型：人决定，写一处
 
 | 层 | 谁管 | 在哪 |

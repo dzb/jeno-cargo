@@ -559,6 +559,7 @@ public final class Resolver {
             // walk runs over the walked edges — the same graph the lockfile
             // records.
             Set<String> mainReachable = reachable(children, project.requirements());
+            Set<String> devReachable = reachable(children, project.devRequirements());
             Set<String> processorReachable =
                     reachable(children, project.processorRequirements());
             Set<String> apiReachable = apiReachable(selected);
@@ -619,6 +620,7 @@ public final class Resolver {
                         jarUrl(template, version), metadataUrl(template, version),
                         depths.depth(id), declaredIds.contains(id),
                         mainReachable.contains(id) ? Scope.MAIN
+                                : devReachable.contains(id) ? Scope.DEV
                                 : processorReachable.contains(id) ? Scope.PROCESSOR
                                 : Scope.DEV,
                         apiExported.contains(id),

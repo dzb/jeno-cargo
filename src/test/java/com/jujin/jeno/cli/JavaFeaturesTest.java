@@ -198,7 +198,7 @@ class JavaFeaturesTest {
             [build]
             processors = ["com.example:processor:1.0.0"]
 
-            [deps]
+            [deps-dev]
             "com.example:shared" = "1.0.0"
             """);
         Files.writeString(dir.resolve("jeno.lock"), """
@@ -210,6 +210,7 @@ class JavaFeaturesTest {
             url = "https://example.invalid/shared-1.0.0.jar"
             sha256 = "%s"
             depth = 1
+            scope = "dev"
             processor = true
 
             [[artifacts]]
@@ -226,6 +227,26 @@ class JavaFeaturesTest {
         assertEquals(0, new BuildCommand(new ArtifactStore(storeDir), dir).execute(List.of()));
         assertEquals("processor-ran:shared",
                 Files.readString(dir.resolve("target/classes/marker.txt")));
+        var rows = com.jujin.jeno.store.LockFileReader.read(
+                Files.readString(dir.resolve("jeno.lock")));
+        var shared = rows.stream().filter(row -> row.id().equals("com.example:shared"))
+                .findFirst().orElseThrow();
+        assertEquals(com.jujin.jeno.resolve.Scope.DEV, shared.scope());
+        assertTrue(shared.processor(), "a dev+processor shared artifact keeps both facts");
+
+        var out = new java.io.ByteArrayOutputStream();
+        var original = System.out;
+        try {
+            System.setOut(new java.io.PrintStream(out, true,
+                    java.nio.charset.StandardCharsets.UTF_8));
+            assertEquals(0, new ClasspathCommand(new ArtifactStore(storeDir), dir)
+                    .execute(List.of("--test")));
+        } finally {
+            System.setOut(original);
+        }
+        assertTrue(out.toString(java.nio.charset.StandardCharsets.UTF_8)
+                        .contains(storeDir.resolve(sharedSha + ".jar").toString()),
+                "classpath --test keeps the dev+processor artifact");
     }
 
     private static Path jarWith(Path jar, Path classes, java.util.Map<String, String> extras)
@@ -245,6 +266,25 @@ class JavaFeaturesTest {
             }
         }
         return jar;
+    }
+
+    @Test
+    void aV4LockWithoutTheProcessorRootAsksForRelock() throws Exception {
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0.0"
+
+            [build]
+            processors = ["org.mapstruct:mapstruct-processor:1.6.0"]
+            """);
+        Files.writeString(dir.resolve("jeno.lock"), """
+            # jeno-lockfile-version: 4
+            """);
+        ArtifactStore store = new ArtifactStore(dir.resolve("store"));
+
+        assertEquals(1, new BuildCommand(store, dir).execute(List.of()));
+        assertEquals(1, new TestCommand(store, dir).execute(List.of()));
     }
 
     @Test

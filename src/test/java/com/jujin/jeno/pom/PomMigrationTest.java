@@ -1054,6 +1054,7 @@ class PomMigrationTest {
                           <version>${jmh.version}</version>
                         </path>
                       </annotationProcessorPaths>
+                      <compilerArgs><arg>-Xlint</arg></compilerArgs>
                     </configuration>
                   </plugin>
                 </plugins>
@@ -1065,13 +1066,17 @@ class PomMigrationTest {
         assertTrue(toml.contains("[build]"), toml);
         assertTrue(toml.contains("processors = [\"org.openjdk.jmh:jmh-generator-annprocess:1.37\"]"),
                 toml);
-        assertFalse(toml.contains("\"org.openjdk.jmh:jmh-generator-annprocess\""), toml);
+        assertTrue(toml.contains("\"org.openjdk.jmh:jmh-generator-annprocess\" = \"1.37\""),
+                "a provided processor stays in [deps] for compile-time annotations: " + toml);
         assertTrue(toml.contains("\"jakarta.servlet:jakarta.servlet-api\" = \"6.1.0\""),
                 "non-processor provided dependencies still land in [deps]: " + toml);
         assertTrue(result.notes().stream().anyMatch(note -> note.contains("[build].processors")),
                 result.notes().toString());
         assertTrue(result.notes().stream().anyMatch(note -> note.contains("annotation processor")),
                 result.notes().toString());
+        assertTrue(result.notes().stream().anyMatch(note -> note.contains("compilerArgs")),
+                "other compiler configuration is named, not silently suppressed: "
+                        + result.notes());
     }
 
     @Test
@@ -1089,5 +1094,99 @@ class PomMigrationTest {
         assertTrue(result.notes().stream().anyMatch(note -> note.contains("build plugins are not migrated")),
                 result.notes().toString());
         assertTrue(result.mjToml().contains("[deps]") == false);
+    }
+
+    @Test
+    void annotationProcessorPathsInPluginManagementAreMigrated() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>managed</artifactId>
+              <version>1.0.0</version>
+              <build>
+                <pluginManagement>
+                  <plugins>
+                    <plugin>
+                      <artifactId>maven-compiler-plugin</artifactId>
+                      <configuration>
+                        <annotationProcessorPaths>
+                          <path>
+                            <groupId>org.mapstruct</groupId>
+                            <artifactId>mapstruct-processor</artifactId>
+                            <version>1.6.0</version>
+                          </path>
+                        </annotationProcessorPaths>
+                      </configuration>
+                    </plugin>
+                  </plugins>
+                </pluginManagement>
+              </build>
+            </project>
+            """);
+        assertTrue(result.mjToml().contains(
+                "processors = [\"org.mapstruct:mapstruct-processor:1.6.0\"]"),
+                result.mjToml());
+    }
+
+    @Test
+    void annotationProcessorPathsInALocalParentAreMigrated(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        Path parent = Files.createDirectories(root.resolve("parent"));
+        Path child = Files.createDirectories(root.resolve("child"));
+        Files.writeString(parent.resolve("pom.xml"), """
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>parent</artifactId>
+              <version>1.0.0</version>
+              <properties><proc.version>1.6.0</proc.version></properties>
+              <build><plugins><plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration><annotationProcessorPaths><path>
+                  <groupId>org.mapstruct</groupId>
+                  <artifactId>mapstruct-processor</artifactId>
+                  <version>${proc.version}</version>
+                </path></annotationProcessorPaths></configuration>
+              </plugin></plugins></build>
+            </project>
+            """);
+        Files.writeString(child.resolve("pom.xml"), """
+            <project>
+              <parent>
+                <groupId>com.example</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+                <relativePath>../parent/pom.xml</relativePath>
+              </parent>
+              <artifactId>child</artifactId>
+            </project>
+            """);
+
+        PomMigration.Result result = PomMigration.translate(child.resolve("pom.xml"));
+
+        assertTrue(result.mjToml().contains(
+                "processors = [\"org.mapstruct:mapstruct-processor:1.6.0\"]"),
+                result.mjToml());
+    }
+
+    @Test
+    void anUnresolvedProcessorGroupIsSkippedWithANote() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>badproc</artifactId>
+              <version>1.0.0</version>
+              <build><plugins><plugin>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration><annotationProcessorPaths><path>
+                  <groupId>${missing.group}</groupId>
+                  <artifactId>processor</artifactId>
+                  <version>1.0.0</version>
+                </path></annotationProcessorPaths></configuration>
+              </plugin></plugins></build>
+            </project>
+            """);
+        assertFalse(result.mjToml().contains("processors"), result.mjToml());
+        assertTrue(result.notes().stream().anyMatch(n -> n.contains("unresolved group")),
+                result.notes().toString());
     }
 }

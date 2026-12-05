@@ -433,7 +433,7 @@ processor = true          # 可选;从 [build].processors 根可达(闭包含共
 3. url 必须 https;明文 http 仅限字面私有网络地址(localhost、127/8、10/8、172.16-31、192.168/16、169.254/16、IPv6 ::1/fc00::/7/fe80::/10),公网 http 与主机名拒绝
 4. depth ≥ 1
 5. 按 id 字典序输出(稳定 diff)
-6. 一致性:lock 的依赖集合与 jeno.toml + 描述符闭包一致;不一致 → 拒绝 build/run,提示 `jeno lock`。`tree`/`why` 也以锁为权威:二者先读锁、再解析 manifest 只为补父子边,id/version/source/depth/scope/api 任一不一致即 exit 1(至多 10 行差异,不输出图);无锁 → exit 1
+6. 一致性:lock 的依赖集合与 jeno.toml + 描述符闭包一致;不一致 → 拒绝 build/run,提示 `jeno lock`。`tree`/`why` 也以锁为权威:二者先读锁、再解析 manifest 只为补父子边,id/version/source/depth/scope/api/processor 任一不一致即 exit 1(至多 10 行差异,不输出图);无锁 → exit 1
 7. 命中策略:lock 有效 → 直接采用(sha256 权威,不重新解析);`jeno lock` **总是重解**并重写锁,
    `--check` 只比较
 8. 当前 lock grammar 是 v4:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包。v1-v3 只作为升级迁移输入
@@ -892,6 +892,10 @@ target/dist/<name>-<version>.tar.gz
 - `jeno upgrade` 已验 minisign(ED/Ed,内嵌 key id `32E14D9E14549456`);Windows `install.ps1`
   仍只校验 sha256(Windows bootstrap 无 minisign/Ed25519 原语)。
 
+**lock v4 兼容性**：v3 锁在没有 `[build].processors` 时仍可用；v3 锁 + processors 必须
+`jeno lock`。v4 锁缺 processor 事实（processor 根行或共享行的 `processor = true`）按 stale 拒绝。
+0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
+
 **其他**:
 
 - `[repos]` 回退链语法与私库排除(V2)
@@ -922,7 +926,7 @@ Jeno 只把 pom 当作 Central 的**线路格式**读取,不追求 Maven 语义�
 
 **迁移例外**:`jeno init --pom` 仍不迁移 build plugins,但 `maven-compiler-plugin` 的
 `annotationProcessorPaths/path` 是例外:它们迁到 `[build].processors`,同一坐标的 provided 依赖
-从 `[deps]` 移除并给 note。
+仍保留在 `[deps]`（注解编译可见）并给 note；只有仅出现在 processor path 的坐标才只进 processors。
 
 **范围**:只保证"把库拖下来且传递依赖正确";scopes 只关心 compile/runtime。
 

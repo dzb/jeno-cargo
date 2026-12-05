@@ -130,9 +130,11 @@ fields stay stable for existing consumers. Human output marks API edges as
 - In structured `[repos.<name>]` tables, omitted `type` means the native Jeno
   layout. Maven repositories must say `type = "maven"`. Old string repository
   declarations were removed.
-- Current locks are v3: Jeno sources are bare URLs/`local:` paths and Maven
-  sources are `maven:...`. Old lock versions are read-only migration input;
-  `jeno lock` rewrites them to v3, whose text never contains `jeno:`.
+- Current locks are v4: Jeno sources are bare URLs/`local:` paths, Maven sources
+  are `maven:...`, and processor-closure rows carry `processor = true`. Old lock
+  versions are read-only migration input; `jeno lock` rewrites them to v4, whose
+  text never contains `jeno:`; a v3 lock with `[build].processors` must be
+  refreshed before build/test.
 - A no-value `add --json` without `--repo` returns `JSON_DISCOVERY_UNSUPPORTED`;
   pass an explicit version for mutation.
 

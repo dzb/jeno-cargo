@@ -128,6 +128,10 @@ final class LockedGraphView {
                 add(differences, id + ": lock api " + row.api()
                         + ", manifest " + artifact.api());
             }
+            if (row.processor() != artifact.processor()) {
+                add(differences, id + ": lock processor " + row.processor()
+                        + ", manifest " + artifact.processor());
+            }
         }
         return differences;
     }
