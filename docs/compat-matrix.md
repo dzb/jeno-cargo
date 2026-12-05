@@ -5,6 +5,8 @@
 `compat.Main` 跑 `jeno build`。本次使用 `v0.3.2` tag 的临时 worktree，从 tag 源码 bootstrap 出二进制，
 并使用全新的 XDG cache/state；不是 CI 门禁，这是某个时点的真机快照。
 此后未重跑；当前工具版本见 README。矩阵是历史证据，不是当前承诺。
+未使用 managed 条目、同版本 override、parent/import 菱形三类兼容问题已加入离线合成回归，
+不需要重跑本矩阵。
 
 ## 结果
 

@@ -248,6 +248,9 @@ Maven 必须显式写 `type = "maven"`。
 - 语义:MVS 之上的显式钉定——收敛时该 id 直接取 override 版本,忽略其他来源的版本约束;跨 major 硬冲突在 override 应用**之后**检查(它是合法出口)
 - 解析后闭包中不存在该 id → 告警(提示清理残留声明)
 - 被 override 的 id 必须在 `jeno tree` / `jeno why` 输出中标注
+- 可与 `[deps]`/`[deps-dev]` 中的 id 同键,但版本必须一致;不一致报
+  `declared at X but pinned at Y in [overrides] — make them the same`;同版本时 override
+  负责把该版本统一到所有传递路径
 - value 为 version ranges → 报错(与 deps 一致)
 
 **[scripts]**
@@ -901,7 +904,9 @@ Jeno 只把 pom 当作 Central 的**线路格式**读取,不追求 Maven 语义�
 
 - parent POM 递归链(版本常藏在 parent)
 - 属性插值(`${project.version}` 等)
-- `dependencyManagement` 与 BOM `<scope>import</scope>`
+- `dependencyManagement` 与 BOM `<scope>import</scope>`;非 import 的 managed 条目允许暂时含
+  未解析属性/version range/snapshot,只有依赖真的使用它时才校验;import BOM 的版本必须立即具体
+- parent 与 import 形成菱形(两条分支共享同一个 parent)允许;同一路径上重复出现的 GAV 才是循环
 - `dependencies` 中 scope = compile / runtime 的条目;`dependencyManagement` 提供的 scope 同样参与决议(依赖自身省略 scope 时生效)
 - exclusions、classifiers(按需)、packaging: jar / pom / bundle(按 jar 处理)
 
