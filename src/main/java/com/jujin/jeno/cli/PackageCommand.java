@@ -263,6 +263,9 @@ public final class PackageCommand implements Command {
                 attrs.put(new java.util.jar.Attributes.Name("Built-By"), "Jeno");
                 attrs.put(new java.util.jar.Attributes.Name("Implementation-Title"), name);
                 attrs.put(new java.util.jar.Attributes.Name("Implementation-Version"), version);
+                if (Files.isDirectory(classes.resolve("META-INF/versions"))) {
+                    attrs.put(java.util.jar.Attributes.Name.MULTI_RELEASE, "true");
+                }
                 out.putNextEntry(ZipEntries.entry("META-INF/MANIFEST.MF"));
                 manifest.write(out);
                 out.closeEntry();
@@ -274,7 +277,9 @@ public final class PackageCommand implements Command {
                             .toList();
                     for (Path file : files) {
                         String entry = classes.relativize(file).toString().replace('\\', '/');
-                        writeEntry(out, entry, Files.readAllBytes(file));
+                        if (!entry.equals("META-INF/MANIFEST.MF")) {
+                            writeEntry(out, entry, Files.readAllBytes(file));
+                        }
                     }
                 }
             }

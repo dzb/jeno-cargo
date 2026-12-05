@@ -1,6 +1,7 @@
 package com.jujin.jeno.cli;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -86,7 +87,8 @@ final class UberJar {
             // are dead weight, and with it set for a jar that has none the JVM
             // just finds nothing to override — both harmless, but only one is
             // correct for a jar that does carry them.
-            if (carriesVersionedEntries(input.jars(), input.classDirs())) {
+            if (Files.isDirectory(input.classes().resolve("META-INF/versions"))
+                    || carriesVersionedEntries(input.jars(), input.classDirs())) {
                 attributes.put(new Attributes.Name("Multi-Release"), "true");
             }
             out.putNextEntry(ZipEntries.entry("META-INF/MANIFEST.MF"));
@@ -95,21 +97,12 @@ final class UberJar {
 
             // the project's own classes win every collision
             Set<String> written = new LinkedHashSet<>();
-            try (Stream<Path> stream = Files.walk(input.classes())) {
-                List<Path> files = stream.filter(Files::isRegularFile)
-                        .sorted(java.util.Comparator.comparing(
-                                file -> input.classes().relativize(file).toString()))
-                        .toList();
-                for (Path file : files) {
-                    String entry = input.classes().relativize(file).toString().replace('\\', '/');
-                    if (written.add(entry)) {
-                        writeEntry(out, entry, Files.readAllBytes(file));
-                    }
-                }
-            }
-
             Map<String, Set<String>> services = new TreeMap<>();
-            for (Path classDir : input.classDirs()) {
+            List<Path> directories = new ArrayList<>();
+            directories.add(input.classes());
+            directories.addAll(input.classDirs());
+            for (Path classDir : directories) {
+                boolean dependency = !classDir.equals(input.classes());
                 try (Stream<Path> stream = Files.walk(classDir)) {
                     List<Path> files = stream.filter(Files::isRegularFile)
                             .sorted(java.util.Comparator.comparing(
@@ -117,8 +110,8 @@ final class UberJar {
                             .toList();
                     for (Path file : files) {
                         String name = classDir.relativize(file).toString().replace('\\', '/');
-                        if (name.equals("META-INF/MANIFEST.MF") || isSignature(name)
-                                || isModuleInfo(name)) {
+                        if (name.equals("META-INF/MANIFEST.MF")
+                                || (dependency && (isSignature(name) || isModuleInfo(name)))) {
                             continue;
                         }
                         byte[] bytes = Files.readAllBytes(file);
@@ -156,7 +149,7 @@ final class UberJar {
             }
             for (Map.Entry<String, Set<String>> service : services.entrySet()) {
                 writeEntry(out, service.getKey(),
-                        String.join("\n", service.getValue()).getBytes());
+                        String.join("\n", service.getValue()).getBytes(StandardCharsets.UTF_8));
             }
         }
     }
@@ -207,7 +200,7 @@ final class UberJar {
     /** A service file's provider class names, comments and blanks dropped. */
     private static Set<String> serviceLines(byte[] bytes) {
         Set<String> lines = new LinkedHashSet<>();
-        for (String line : new String(bytes).split("\r?\n")) {
+        for (String line : new String(bytes, StandardCharsets.UTF_8).split("\r?\n")) {
             String stripped = line.strip();
             if (!stripped.isEmpty() && !stripped.startsWith("#")) {
                 lines.add(stripped);

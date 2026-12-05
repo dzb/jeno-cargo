@@ -1,19 +1,26 @@
 package com.jujin.jeno.test;
 
-import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.commons.annotation.Testable;
+import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
+import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -49,7 +56,7 @@ public final class JenoTestFork {
         Path resultsDir = args.length > 1 ? Path.of(args[1]) : null;
 
         List<Class<?>> mjTests = new ArrayList<>();
-        List<Class<?>> jupiterTests = new ArrayList<>();
+        List<DiscoverySelector> jupiterTests = new ArrayList<>();
 
         try (Stream<Path> stream = Files.walk(testClasses)) {
             for (Path classFile : stream.filter(Files::isRegularFile)
@@ -60,11 +67,12 @@ public final class JenoTestFork {
                         .replace(java.io.File.separatorChar, '.')
                         .replaceAll("\\.class$", "");
                 try {
-                    Class<?> loaded = Class.forName(binary);
+                    Class<?> loaded = Class.forName(binary, false, JenoTestFork.class.getClassLoader());
                     if (hasAnnotation(loaded, JenoTest.class)) {
                         mjTests.add(loaded);
-                    } else if (hasAnnotation(loaded, org.junit.jupiter.api.Test.class)) {
-                        jupiterTests.add(loaded);
+                    }
+                    if (!Modifier.isAbstract(loaded.getModifiers()) && isJupiterCandidate(loaded)) {
+                        jupiterTests.add(DiscoverySelectors.selectClass(loaded));
                     }
                 } catch (ClassNotFoundException | NoClassDefFoundError ignored) {
                     // companion class or unresolvable — skip
@@ -86,22 +94,14 @@ public final class JenoTestFork {
                     var ctor = testClass.getDeclaredConstructor();
                     ctor.setAccessible(true);
                     Object instance = ctor.newInstance();
-                    for (Method before : annotated(testClass, JenoBeforeEach.class)) {
-                        before.setAccessible(true);
-                        before.invoke(instance);
-                    }
-                    test.invoke(instance);
-                    for (Method after : annotated(testClass, JenoAfterEach.class)) {
-                        after.setAccessible(true);
-                        after.invoke(instance);
-                    }
+                    runCase(testClass, instance, test);
                     passed++;
                     cases.add(new TestReports.Case(testClass.getName(), test.getName(),
                             System.nanoTime() - started, null, false));
                     System.out.println("  ok  " + name);
                 } catch (Throwable failure) {
                     failed++;
-                    Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                    Throwable cause = unwrapInvocation(failure);
                     // a failing @JenoBeforeEach belongs to this case, not the suite
                     cases.add(new TestReports.Case(testClass.getName(), test.getName(),
                             System.nanoTime() - started, cause, false));
@@ -112,12 +112,8 @@ public final class JenoTestFork {
 
         // ---- JUnit Platform runner ----
         if (!jupiterTests.isEmpty()) {
-            List<DiscoverySelector> selectors = new ArrayList<>();
-            for (Class<?> testClass : jupiterTests) {
-                selectors.add(DiscoverySelectors.selectClass(testClass));
-            }
             LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
-                    .selectors(selectors)
+                    .selectors(jupiterTests)
                     .build();
             SummaryGeneratingListener listener = new SummaryGeneratingListener();
             XmlListener reporter = new XmlListener(cases);
@@ -130,6 +126,7 @@ public final class JenoTestFork {
             passed += (int) summary.getTestsSucceededCount();
             failed += (int) summary.getTotalFailureCount();
         }
+        long skipped = cases.stream().filter(TestReports.Case::skipped).count();
 
         if (resultsDir != null) {
             try {
@@ -137,12 +134,54 @@ public final class JenoTestFork {
             } catch (IOException e) {
                 System.err.println("Jeno: cannot write test reports to " + resultsDir
                         + " — " + e.getMessage());
+                System.exit(1);
             }
         }
 
-        System.out.println("tests: " + (passed + failed) + ", passed: " + passed
-                + ", failed: " + failed);
+        System.out.println("tests: " + (passed + failed + skipped) + ", passed: " + passed
+                + ", failed: " + failed + ", skipped: " + skipped);
         System.exit(failed > 0 ? 1 : 0);
+    }
+
+    private static boolean isJupiterCandidate(Class<?> type) {
+        return AnnotationSupport.isAnnotated(type, Testable.class)
+                || !AnnotationSupport.findAnnotatedMethods(type, Testable.class,
+                        HierarchyTraversalMode.TOP_DOWN).isEmpty()
+                || !ReflectionSupport.findNestedClasses(type, nested ->
+                        AnnotationSupport.isAnnotated(nested, org.junit.jupiter.api.Nested.class)).isEmpty();
+    }
+
+    private static Throwable unwrapInvocation(Throwable failure) {
+        return failure instanceof InvocationTargetException e ? e.getTargetException() : failure;
+    }
+
+    private static void runCase(Class<?> type, Object instance, Method test) throws Throwable {
+        Throwable failure = null;
+        try {
+            for (Method before : annotated(type, JenoBeforeEach.class)) {
+                before.setAccessible(true);
+                before.invoke(instance);
+            }
+            test.invoke(instance);
+        } catch (Throwable e) {
+            failure = unwrapInvocation(e);
+        }
+        for (Method after : annotated(type, JenoAfterEach.class)) {
+            try {
+                after.setAccessible(true);
+                after.invoke(instance);
+            } catch (Throwable e) {
+                Throwable cleanup = unwrapInvocation(e);
+                if (failure == null) {
+                    failure = cleanup;
+                } else if (failure != cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /**
@@ -151,10 +190,16 @@ public final class JenoTestFork {
      */
     private static final class XmlListener implements TestExecutionListener {
         private final List<TestReports.Case> cases;
+        private TestPlan plan;
         private final java.util.Map<String, Long> started = new java.util.HashMap<>();
 
         XmlListener(List<TestReports.Case> cases) {
             this.cases = cases;
+        }
+
+        @Override
+        public void testPlanExecutionStarted(TestPlan plan) {
+            this.plan = plan;
         }
 
         @Override
@@ -167,6 +212,10 @@ public final class JenoTestFork {
         @Override
         public void executionFinished(TestIdentifier identifier, TestExecutionResult result) {
             if (!identifier.isTest()) {
+                if (result.getStatus() == TestExecutionResult.Status.FAILED) {
+                    cases.add(new TestReports.Case(className(identifier), identifier.getDisplayName(),
+                            durationOf(identifier), result.getThrowable().orElseThrow(), false));
+                }
                 return;
             }
             String className = className(identifier);
@@ -185,9 +234,16 @@ public final class JenoTestFork {
         @Override
         public void executionSkipped(TestIdentifier identifier, String reason) {
             if (identifier.isTest()) {
-                cases.add(new TestReports.Case(className(identifier),
-                        identifier.getDisplayName(), durationOf(identifier), null, true));
+                recordSkip(identifier);
+            } else {
+                plan.getDescendants(identifier).stream().filter(TestIdentifier::isTest)
+                        .forEach(this::recordSkip);
             }
+        }
+
+        private void recordSkip(TestIdentifier identifier) {
+            cases.add(new TestReports.Case(className(identifier), identifier.getDisplayName(),
+                    durationOf(identifier), null, true));
         }
 
         private long durationOf(TestIdentifier identifier) {
