@@ -517,7 +517,40 @@ class PomsTest {
     }
 
     @Test
-    void rejectsVersionRangesInManagedEntries() {
+    void unusedManagedEntriesAreTolerated() {
+        Pom pom = Poms.decode("com.example", "lib", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <dependencyManagement>
+                            <dependencies>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>property</artifactId>
+                                <version>${undefined.version}</version>
+                              </dependency>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>range</artifactId>
+                                <version>[1.0,2.0)</version>
+                              </dependency>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>snapshot</artifactId>
+                                <version>1.0-SNAPSHOT</version>
+                              </dependency>
+                            </dependencies>
+                          </dependencyManagement>
+                        </project>
+                        """));
+        assertTrue(pom.dependencies().isEmpty());
+    }
+
+    @Test
+    void rejectsVersionRangesInManagedEntriesWhenUsed() {
         PomException ex = assertThrows(PomException.class, () ->
                 Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/", source(
                         "com.example:lib:1.0.0", """
@@ -534,9 +567,78 @@ class PomsTest {
                               </dependency>
                             </dependencies>
                           </dependencyManagement>
+                          <dependencies>
+                            <dependency>
+                              <groupId>org.example</groupId>
+                              <artifactId>other</artifactId>
+                            </dependency>
+                          </dependencies>
                         </project>
                         """)));
         assertTrue(ex.getMessage().contains("version ranges are not supported"),
+                "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("managed entry"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void anUndefinedManagedPropertyNamesTheDependencyAndProperty() {
+        PomException ex = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <dependencyManagement>
+                            <dependencies>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>other</artifactId>
+                                <version>${undefined.version}</version>
+                              </dependency>
+                            </dependencies>
+                          </dependencyManagement>
+                          <dependencies>
+                            <dependency>
+                              <groupId>org.example</groupId>
+                              <artifactId>other</artifactId>
+                            </dependency>
+                          </dependencies>
+                        </project>
+                        """)));
+        assertTrue(ex.getMessage().contains("org.example:other"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("undefined.version"), "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("managed entry"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void rejectsASnapshotInAManagedEntryWhenUsed() {
+        PomException ex = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0",
+                        "https://repo.maven.apache.org/maven2/", source(
+                                "com.example:lib:1.0.0", """
+                                <project>
+                                  <groupId>com.example</groupId>
+                                  <artifactId>lib</artifactId>
+                                  <version>1.0.0</version>
+                                  <dependencyManagement>
+                                    <dependencies>
+                                      <dependency>
+                                        <groupId>org.example</groupId>
+                                        <artifactId>other</artifactId>
+                                        <version>2.0-SNAPSHOT</version>
+                                      </dependency>
+                                    </dependencies>
+                                  </dependencyManagement>
+                                  <dependencies>
+                                    <dependency>
+                                      <groupId>org.example</groupId>
+                                      <artifactId>other</artifactId>
+                                    </dependency>
+                                  </dependencies>
+                                </project>
+                                """)));
+        assertTrue(ex.getMessage().contains("snapshots are not supported"),
                 "got: " + ex.getMessage());
     }
 

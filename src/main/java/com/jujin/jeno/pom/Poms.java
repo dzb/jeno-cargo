@@ -183,11 +183,10 @@ public final class Poms {
                 requireConcrete(groupId, artifactId, version, "the imported BOM");
                 importedBoms.add(load(groupId, artifactId, version, repositoryBase, source, chain));
             } else {
-                if (blank(version)) {
-                    throw new PomException("managed dependency " + key(groupId, artifactId)
-                            + " has no version");
-                }
-                requireConcrete(groupId, artifactId, version, "the managed dependency");
+                // An unmanaged entry nobody uses must not reject the whole POM
+                // (undertow-parent manages ${version.jakarta...} without using
+                // it here). Keep the raw value; dependencies() validates it at
+                // the point where a dependency actually consumes it.
                 // Maven keys a managed entry by group:artifact:type:classifier,
                 // not by coordinate alone: log4j's parent manages log4j-api
                 // (compile) and log4j-api as a test-jar in the same section,
@@ -277,6 +276,8 @@ public final class Poms {
                             + self + " has no version and none is managed");
                 }
                 version = byManagement.version();
+                requireConcrete(groupId, artifactId, version,
+                        "the dependency (version supplied by the managed entry)");
             } else {
                 requireConcrete(groupId, artifactId, version, "the dependency");
             }
