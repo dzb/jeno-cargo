@@ -33,6 +33,10 @@ public final class UpdateCommand implements Command {
     private static final String RELEASES_API_DEFAULT =
             "https://api.github.com/repos/dzb/jeno-cargo/releases/latest";
 
+    /** The release trust anchor embedded in the binary (key id 32E14D9E14549456). */
+    private static final String RELEASE_MINISIGN_PUBLIC_KEY =
+            "RWQy4U2eFFSUVox2uuaOTOifXR2xXfRtcC8m35DwGG0KwEgJhtoc/ETP";
+
     /**
      * GitHub's release assets have taken tens of seconds to appear at the CDN
      * edge (two releases measured 20–60s). Five tries with 500ms, 2s, 4s and 8s
@@ -232,27 +236,6 @@ public final class UpdateCommand implements Command {
         Path tempTar = null;
         Path tempDir = null;
         try {
-            if (isWindows()) {
-                Fetch installer = downloadWithRetry(asset.installerUrl());
-                if (installer.body() == null) {
-                    System.err.println(Ui.errPrefix() + "download of install.ps1 failed: "
-                            + installer.failure());
-                    return 1;
-                }
-                Path ps1 = Files.createTempFile("jeno-install-", ".ps1");
-                Files.write(ps1, installer.body());
-                Process install = installProcess(ps1);
-                int exit = install.waitFor();
-                Files.deleteIfExists(ps1);
-                if (exit != 0) {
-                    System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
-                    return 1;
-                }
-                System.out.println("upgraded to Jeno " + latestVersion
-                        + " — takes effect on the next Jeno invocation");
-                return 0;
-            }
-
             Fetch fetch = downloadWithRetry(asset.tarUrl());
             if (fetch.body() == null) {
                 System.err.println(Ui.errPrefix() + "download failed: " + fetch.failure());
@@ -282,6 +265,33 @@ public final class UpdateCommand implements Command {
                 System.err.println(Ui.errPrefix() + "sha256 mismatch for " + asset.tarUrl()
                         + " — expected " + expected + ", got " + actual);
                 return 1;
+            }
+
+            String signatureFailure = verifyReleaseSignature(asset, fetch.body());
+            if (signatureFailure != null) {
+                System.err.println(Ui.errPrefix() + signatureFailure);
+                return 1;
+            }
+
+            if (isWindows()) {
+                Fetch installer = downloadWithRetry(asset.installerUrl());
+                if (installer.body() == null) {
+                    System.err.println(Ui.errPrefix() + "download of install.ps1 failed: "
+                            + installer.failure());
+                    return 1;
+                }
+                Path ps1 = Files.createTempFile("jeno-install-", ".ps1");
+                Files.write(ps1, installer.body());
+                Process install = installProcess(ps1);
+                int exit = install.waitFor();
+                Files.deleteIfExists(ps1);
+                if (exit != 0) {
+                    System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
+                    return 1;
+                }
+                System.out.println("upgraded to Jeno " + latestVersion
+                        + " — takes effect on the next Jeno invocation");
+                return 0;
             }
 
             // download to temp
@@ -444,7 +454,49 @@ public final class UpdateCommand implements Command {
                 .contains("win");
     }
 
-    private record ReleaseAsset(String tarUrl, String shaUrl, String installerUrl) {}
+    /**
+     * Verifies the tar if the release carries both signature assets. A release
+     * with neither falls back to sha256 with an explicit warning; a release
+     * with only one is malformed. The downloaded public key must equal the key
+     * embedded in this binary — key rotation is an out-of-band decision.
+     */
+    private String verifyReleaseSignature(ReleaseAsset asset, byte[] tar)
+            throws InterruptedException {
+        if (asset.signatureUrl() == null && asset.publicKeyUrl() == null) {
+            System.err.println("warning: this release is unsigned — only sha256 was checked");
+            return null;
+        }
+        if (asset.signatureUrl() == null || asset.publicKeyUrl() == null) {
+            return "release has only one signature asset — expected both .minisig and minisign.pub";
+        }
+        Fetch signature = downloadWithRetry(asset.signatureUrl());
+        if (signature.body() == null) {
+            return "cannot read " + asset.signatureUrl() + " — " + signature.failure();
+        }
+        Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
+        if (publicKey.body() == null) {
+            return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
+        }
+        try {
+            Minisign.PublicKeyValue trusted =
+                    Minisign.parsePublicKey(RELEASE_MINISIGN_PUBLIC_KEY);
+            Minisign.PublicKeyValue downloaded = Minisign.parsePublicKey(
+                    new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
+            if (!downloaded.sameAs(trusted)) {
+                return "release signing key changed — verify the new key out of band before upgrading";
+            }
+            if (!Minisign.verify(tar, new String(signature.body(),
+                    java.nio.charset.StandardCharsets.UTF_8), downloaded)) {
+                return "release signature verification failed for " + asset.tarUrl();
+            }
+        } catch (RuntimeException e) {
+            return "release signature could not be verified — " + e.getMessage();
+        }
+        return null;
+    }
+
+    private record ReleaseAsset(String tarUrl, String shaUrl, String installerUrl,
+                                String signatureUrl, String publicKeyUrl) {}
 
     private java.util.List<String> missingAssets(Map<String, Object> release, String version) {
         java.util.Set<String> present = new java.util.HashSet<>();
@@ -482,9 +534,13 @@ public final class UpdateCommand implements Command {
             String tarName = "jeno-" + version + ".tar.gz";
             String shaName = tarName + ".sha256";
             String ps1Name = "install.ps1";
+            String sigName = tarName + ".minisig";
+            String pubName = "minisign.pub";
             String tar = null;
             String sha = null;
             String ps1 = null;
+            String sig = null;
+            String pub = null;
             for (Object asset : assets) {
                 if (asset instanceof Map<?, ?> assetMap) {
                     String name = String.valueOf(assetMap.get("name"));
@@ -495,11 +551,15 @@ public final class UpdateCommand implements Command {
                         sha = url;
                     } else if (name.equals(ps1Name)) {
                         ps1 = url;
+                    } else if (name.equals(sigName)) {
+                        sig = url;
+                    } else if (name.equals(pubName)) {
+                        pub = url;
                     }
                 }
             }
             if (tar != null && sha != null && ps1 != null) {
-                return new ReleaseAsset(tar, sha, ps1);
+                return new ReleaseAsset(tar, sha, ps1, sig, pub);
             }
         }
         return null;

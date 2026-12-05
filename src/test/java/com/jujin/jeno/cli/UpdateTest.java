@@ -227,6 +227,17 @@ class UpdateTest {
      * drops the marker — the installer is the artifact under test. The sha256
      * file is part of the jeno release layout.
      */
+    private static Path resource(String name) throws Exception {
+        try (var in = UpdateTest.class.getClassLoader().getResourceAsStream(name)) {
+            if (in == null) {
+                throw new IllegalStateException("missing test resource " + name);
+            }
+            Path target = Files.createTempFile("jeno-resource-", ".tmp");
+            Files.write(target, in.readAllBytes());
+            return target;
+        }
+    }
+
     private void packageDist(String version) throws IOException, InterruptedException {
         Path dist = Files.createDirectories(dir.resolve("jeno-" + version));
         Files.writeString(dist.resolve("install.sh"), """
@@ -278,16 +289,26 @@ class UpdateTest {
                                    boolean alwaysNotFound) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         String version = tag.substring(1);
+        java.util.List<String> assets = new java.util.ArrayList<>();
+        String baseUrl = "http://localhost:" + server.getAddress().getPort() + "/assets/";
+        assets.add("{\"name\":\"jeno-" + version + ".tar.gz\",\"browser_download_url\":\""
+                + baseUrl + "jeno-" + version + ".tar.gz\"}");
+        assets.add("{\"name\":\"jeno-" + version + ".tar.gz.sha256\","
+                + "\"browser_download_url\":\"" + baseUrl + "jeno-" + version
+                + ".tar.gz.sha256\"}");
+        assets.add("{\"name\":\"install.ps1\",\"browser_download_url\":\""
+                + baseUrl + "install.ps1\"}");
+        if (Files.isRegularFile(dir.resolve("jeno-" + version + ".tar.gz.minisig"))) {
+            assets.add("{\"name\":\"jeno-" + version + ".tar.gz.minisig\","
+                    + "\"browser_download_url\":\"" + baseUrl + "jeno-" + version
+                    + ".tar.gz.minisig\"}");
+        }
+        if (Files.isRegularFile(dir.resolve("minisign.pub"))) {
+            assets.add("{\"name\":\"minisign.pub\",\"browser_download_url\":\""
+                    + baseUrl + "minisign.pub\"}");
+        }
         String json = "{\"tag_name\":\"" + tag + "\",\"assets\":["
-                + "{\"name\":\"jeno-" + version + ".tar.gz\","
-                + "\"browser_download_url\":\"http://localhost:"
-                + server.getAddress().getPort() + "/assets/jeno-" + version + ".tar.gz\"},"
-                + "{\"name\":\"jeno-" + version + ".tar.gz.sha256\","
-                + "\"browser_download_url\":\"http://localhost:"
-                + server.getAddress().getPort() + "/assets/jeno-" + version + ".tar.gz.sha256\"},"
-                + "{\"name\":\"install.ps1\","
-                + "\"browser_download_url\":\"http://localhost:"
-                + server.getAddress().getPort() + "/assets/install.ps1\"}]}";
+                + String.join(",", assets) + "]}";
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         server.createContext("/repos/dzb/jeno-cargo/releases/latest", exchange -> {
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -530,6 +551,60 @@ class UpdateTest {
         assertEquals(0, exit, errors.toString(StandardCharsets.UTF_8));
         assertTrue(errors.toString(StandardCharsets.UTF_8).contains("server answered 404"),
                 errors.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void anUnsignedReleaseWarnsButStillUpgrades(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api",
+                "http://localhost:" + server.getAddress().getPort()
+                        + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.home", home.toString());
+        var errors = new ByteArrayOutputStream();
+        PrintStream original = System.err;
+        int exit;
+        try {
+            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            System.setErr(original);
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.home");
+        }
+        assertEquals(0, exit);
+        assertTrue(errors.toString(StandardCharsets.UTF_8).contains("unsigned"), errors.toString());
+        assertTrue(Files.exists(home.resolve(".jeno/marker")));
+    }
+
+    @Test
+    void aBadSignatureStopsBeforeInstalling(@TempDir Path home) throws Exception {
+        packageDist("0.1.99");
+        Files.copy(resource("minisign/minisign.pub"), dir.resolve("minisign.pub"));
+        Files.copy(resource("minisign/install.sh.minisig"),
+                dir.resolve("jeno-0.1.99.tar.gz.minisig"));
+        HttpServer server = serveLatest("v0.1.99");
+        System.setProperty("jeno.update.api",
+                "http://localhost:" + server.getAddress().getPort()
+                        + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.home", home.toString());
+        var errors = new ByteArrayOutputStream();
+        PrintStream original = System.err;
+        int exit;
+        try {
+            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+            exit = new UpdateCommand().execute(List.of());
+        } finally {
+            System.setErr(original);
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.home");
+        }
+        assertEquals(1, exit);
+        assertTrue(errors.toString(StandardCharsets.UTF_8).contains("signature"),
+                errors.toString());
+        assertFalse(Files.exists(home.resolve(".jeno/marker")));
     }
 
     @Test

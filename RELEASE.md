@@ -84,9 +84,8 @@ Jeno 自己的发行固定用 `jeno release --sign`；用户应用默认 unsigne
 
 **密钥**：仓库 secret `JENO_MINISIGN_KEY`，内容是 **unencrypted minisign secret key 的 base64**
 （`minisign -G -W` 生成，`base64 -w0` 编码；不要提交、不要打印）。本机备份在
-`~/.jeno-signing/jeno.key`（600），公钥 `~/.jeno-signing/jeno.pub`；旧的
-`~/.mjm-signing/mjm.key` 可直接搬到新目录后继续使用；当前 key id 为
-`569454149E4DE132`。公钥由 CI 用 `minisign -R` 从 secret 派生，不单独存 secret。
+`~/.jeno-signing/jeno.key`（600），公钥 `~/.jeno-signing/jeno.pub`；当前 key id 为
+`32E14D9E14549456`。公钥由 CI 用 `minisign -R` 从 secret 派生，不单独存 secret。
 
 `jeno release --sign` 对 tar、`install.sh`、`install.ps1`、`release.json` 生成 `.minisig`，
 并上传 `minisign.pub`。CI 发布后从 release 下载并验签；失败 exit 1。未传 `--sign` 的
@@ -103,7 +102,9 @@ minisign -V -P "$(tail -1 minisign.pub)" -m jeno-{version}.tar.gz \
 “这个 tar 由该密钥签过”，不证明发布主机本身诚实。
 
 **Windows**：PowerShell 安装器没有 minisign 依赖；它校验 tar 的 sha256，信任模型与
-`jeno upgrade` 的 sha256 校验一致。
+`jeno upgrade` 内嵌的 key id `32E14D9E14549456`：下载的 `minisign.pub` 必须与它一致，
+再校验 tar 的 `ED` 签名；key 变更必须带外核对。Windows `install.ps1` 没有 minisign/Ed25519 原语，
+仍只校验 sha256。
 
 **key 轮换**：生成新 key → 更新 `JENO_MINISIGN_KEY` secret → 下一次 tag 用新 key；旧 release 保留旧
 公钥与签名，不追溯重签。key id 变更需同步本文档与 README 的 fingerprint。
@@ -130,7 +131,8 @@ JENO_GITHUB_TOKEN=... JENO_MINISIGN_KEY="$HOME/.jeno-signing/jeno.key" \
 
 - `jeno publish` 与本管线无关：它是“把库发布给消费方”的三件套命令；
   Jeno 自身的工具发行走 `jeno release`，两个语义不混用。
-- `jeno upgrade` 与 Windows 安装器只校验 sha256；不验 minisign（Windows 无 minisign）。
+- `jeno upgrade` 验 minisign（ED/Ed，内嵌 key id `32E14D9E14549456`）；Windows `install.ps1`
+  只校验 sha256（无 minisign/Ed25519 原语）。
 - Windows `install.ps1` 的后续项：安装后清理 `lib` 中不属于本次版本的主 jar；User PATH 的读取、
   去重与卸载改为规范化比较（去尾随 `\`、忽略大小写）。本轮为保持 Windows 真机验证字节一致，暂不改。
 - Central 仍是 Maven 通道；GitHub Pages 是 Jeno 通道，二者字节可能不同。
