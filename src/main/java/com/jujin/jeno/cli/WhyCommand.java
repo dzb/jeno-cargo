@@ -53,8 +53,10 @@ public final class WhyCommand implements Command {
     public String help() {
         return """
                paths print as id@version chains. A transition carried by an
-               explicit [deps-api] edge prints as '--api->'; JSON keeps paths[][]
-               and adds pathEdges[][] with {from,to,api} for each transition.""";
+               explicit [deps-api] edge prints as '--api->'; an id named in
+               [overrides] carries ', pinned'. JSON keeps paths[][] and adds
+               pathEdges[][] with {from,to,api} for each transition; artifact
+               always carries boolean pinned.""";
     }
 
     @Override
@@ -180,6 +182,7 @@ public final class WhyCommand implements Command {
             identity.put("scope", artifact.scope().name()
                     .toLowerCase(java.util.Locale.ROOT));
             identity.put("api", artifact.api());
+            identity.put("pinned", project.overrides().containsKey(artifact.id()));
             identity.put("marker", substitutions.marker(artifact.id()));
             JsonArray pathsJson = JsonUtils.array();
             JsonArray pathEdgesJson = JsonUtils.array();
@@ -211,6 +214,7 @@ public final class WhyCommand implements Command {
         System.out.println(target + "@" + artifact.version() + " — depth " + artifact.depth()
                 + (artifact.declared() ? ", declared directly" : "")
                 + (artifact.api() ? ", api" : "")
+                + (project.overrides().containsKey(artifact.id()) ? ", pinned" : "")
                 + substitutions.marker(artifact.id()));
         if (paths.isEmpty()) {
             System.out.println("  (declared: the root of its own path)");

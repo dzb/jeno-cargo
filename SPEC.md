@@ -247,7 +247,7 @@ Maven 必须显式写 `type = "maven"`。
 - central 物种:任意 Maven 版本字符串;Jeno 原生物种:必须 semver;URL 物种无版本概念 → 其 id 出现在此 → 报错
 - 语义:MVS 之上的显式钉定——收敛时该 id 直接取 override 版本,忽略其他来源的版本约束;跨 major 硬冲突在 override 应用**之后**检查(它是合法出口)
 - 解析后闭包中不存在该 id → 告警(提示清理残留声明)
-- 被 override 的 id 必须在 `jeno tree` / `jeno why` 输出中标注
+- 被 override 的 id 必须在 `jeno tree` / `jeno why` 输出中标注：人类行追加 `, pinned`，JSON 为布尔 `pinned`（与版本无关，同版本 override 也标）
 - 可与 `[deps]`/`[deps-dev]` 中的 id 同键,但版本必须一致;不一致报
   `declared at X but pinned at Y in [overrides] — make them the same`;同版本时 override
   负责把该版本统一到所有传递路径
@@ -495,8 +495,8 @@ modules = ["libs/core", "apps/web"]
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
 | `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
 | `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
-| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api 任一不一致 → exit 1、至多 10 行差异、不输出图 |
-| `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`;同样以锁为准,漂移拒绝画图 |
+| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api 任一不一致 → exit 1、至多 10 行差异、不输出图 |
+| `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |
 | `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);路径指向 store 内容寻址 jar,不拷贝 |
 | `jeno package [--uber] [--main <class>]` | `target/dist/<name>-<version>.jar`;`--uber` 合并闭包输出 `...-uber.jar`;`--main` 只影响本 jar 的 MANIFEST,不影响 `bundle`/`run` 的 `[project].main` |
@@ -616,7 +616,7 @@ summary:    {modules, passedModules, failedModules, checks, ...}
 诊断码为 `LOCK_STALE`,并通过 `nextActions` 给出 `["jeno","lock"]`。
 
 `why --json` 输出 `{found, target?, artifact?, paths[][], pathEdges[][], introductionPaths}`,
-`artifact` 含 `api` 标记;`pathEdges` 与每条 `paths` 对齐,元素为
+`artifact` 含 `api` 与 `pinned` 标记;`pathEdges` 与每条 `paths` 对齐,元素为
 `{from,to,api}`,用于区分普通依赖边与显式 API 边;
 不在图中时 `found=false` 且 exit 0。`classpath --json` 输出
 `{mode: compile|test, classpath, entries[], file?, written?}`。
@@ -702,7 +702,7 @@ noTests,reportFiles[],durationMs}`。测试失败仍是有效结果:module exit 
 | `project` | `{name, version}` |
 | `budget` | 整数(`max-depth`) |
 | `roots[]` | 声明根 id:`[deps]` → `[deps-dev]` → processors,按各自声明顺序 |
-| `artifacts[]` | `{id, version, depth, declared, dev, scope, api, local?, children[], apiChildren[]}`;按 id 排序,`children` 排序。`scope` 为 `main`/`dev`/`processor`;`api` 表示显式 `[deps-api]` 闭包;`apiChildren` 是 `children` 中由显式 API 边到达的子集;workspace 本地替换时 `local` 为相对工作区根的路径(否则省略) |
+| `artifacts[]` | `{id, version, depth, declared, dev, scope, api, pinned, local?, children[], apiChildren[]}`;按 id 排序,`children` 排序。`scope` 为 `main`/`dev`/`processor`;`api` 表示显式 `[deps-api]` 闭包;`pinned` 表示该 id 在 `[overrides]` 中;`apiChildren` 是 `children` 中由显式 API 边到达的子集;workspace 本地替换时 `local` 为相对工作区根的路径(否则省略) |
 
 **outdated**
 

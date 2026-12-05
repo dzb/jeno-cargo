@@ -68,7 +68,9 @@ public final class TreeCommand implements Command {
                line of its own — its 'declared' marker still shows on that line.
                an artifact in the explicit [deps-api] closure carries ', api';
                an 'api' prefix on a child line marks the API edge itself.
-               JSON keeps children[] and adds apiChildren[] for the same fact""";
+               an artifact named in [overrides] carries ', pinned'.
+               JSON keeps children[] and adds apiChildren[] for the same fact;
+               artifacts[] always carries booleans api and pinned.""";
     }
 
     @Override
@@ -169,15 +171,15 @@ public final class TreeCommand implements Command {
             if (!printed.add(root.id())) {
                 continue;  // the same root reached twice is still one line
             }
-            System.out.println(line(root, "", substitutions));
-            expand(root, "", graph, printed, substitutions);
+            System.out.println(line(root, "", substitutions, project.overrides().keySet()));
+            expand(root, "", graph, printed, substitutions, project.overrides().keySet());
         }
         return 0;
     }
 
     private void expand(ResolvedGraph.ResolvedArtifact artifact, String prefix,
                         ResolvedGraph graph, Set<String> printed,
-                        Substitutions substitutions) {
+                        Substitutions substitutions, Set<String> pinned) {
         List<String> children = graph.edges().getOrDefault(artifact.id(), List.of());
         for (int i = 0; i < children.size(); i++) {
             boolean last = i == children.size() - 1;
@@ -187,10 +189,10 @@ public final class TreeCommand implements Command {
                     .getOrDefault(artifact.id(), Set.of()).contains(child.id());
             System.out.println(Ui.dim(prefix + (last ? "└─ " : "├─ ")
                     + (apiEdge ? "api " : ""))
-                    + line(child, repeat ? "  (*) above" : "", substitutions));
+                    + line(child, repeat ? "  (*) above" : "", substitutions, pinned));
             if (!repeat) {
                 expand(child, prefix + (last ? "   " : "│  "), graph, printed,
-                        substitutions);
+                        substitutions, pinned);
             }
         }
     }
@@ -245,6 +247,7 @@ public final class TreeCommand implements Command {
                     entry.put("dev", artifact.scope()
                             == com.jujin.jeno.resolve.Scope.DEV);
                     entry.put("api", artifact.api());
+                    entry.put("pinned", project.overrides().containsKey(artifact.id()));
                     String local = substitutions.localPath(artifact.id());
                     if (local != null) {
                         entry.put("local", local);
@@ -268,13 +271,14 @@ public final class TreeCommand implements Command {
     }
 
     private static String line(ResolvedGraph.ResolvedArtifact artifact, String suffix,
-                               Substitutions substitutions) {
+                               Substitutions substitutions, Set<String> pinned) {
         return Ui.strong(artifact.id() + "@" + artifact.version())
                 + Ui.accent(substitutions.marker(artifact.id()))
                 + Ui.dim("  [depth " + artifact.depth()
                 + (artifact.declared() ? ", declared" : "")
                 + scopeSuffix(artifact.scope())
                 + (artifact.api() ? ", api" : "")
+                + (pinned.contains(artifact.id()) ? ", pinned" : "")
                 + "]" + suffix);
     }
 

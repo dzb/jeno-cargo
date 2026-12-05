@@ -77,6 +77,9 @@ class TreeWhyTest {
             [deps]
             "com.example:lib-a" = "fix:1.0.0"
             "com.example:lib-d" = "fix:1.0.0"
+
+            [overrides]
+            "com.example:lib-c" = "2.0.0"
             """.formatted(fixRepo));
 
         writeLock();
@@ -96,9 +99,9 @@ class TreeWhyTest {
             demo@0.1.0 (budget 5)
             com.example:lib-a@1.0.0  [depth 1, declared]
             └─ com.example:lib-b@1.1.0  [depth 2]
-               └─ com.example:lib-c@2.0.0  [depth 3]
+               └─ com.example:lib-c@2.0.0  [depth 3, pinned]
             com.example:lib-d@1.0.0  [depth 1, declared]
-            └─ com.example:lib-c@2.0.0  [depth 3]  (*) above
+            └─ com.example:lib-c@2.0.0  [depth 3, pinned]  (*) above
             """;
         assertEquals(expected, banner, "the tree block is exactly this shape");
 
@@ -110,6 +113,25 @@ class TreeWhyTest {
         assertFalse(banner.contains("      └─ "),
                 "the repeated subtree was not walked twice, got: " + banner);
 
+        buffer.reset();
+        assertEquals(0, tree.execute(List.of("--json")));
+        String treeJsonText = readConsole();
+        var treeJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(treeJsonText);
+        var treeArtifacts = treeJson.getArray("artifacts");
+        boolean pinnedSeen = false;
+        boolean unpinnedSeen = false;
+        for (Object value : treeArtifacts.toList()) {
+            var entry = (Map<?, ?>) value;
+            if ("com.example:lib-c".equals(entry.get("id"))) {
+                pinnedSeen = Boolean.TRUE.equals(entry.get("pinned"));
+            }
+            if ("com.example:lib-a".equals(entry.get("id"))) {
+                unpinnedSeen = Boolean.FALSE.equals(entry.get("pinned"));
+            }
+        }
+        assertTrue(pinnedSeen, "tree JSON marks the override");
+        assertTrue(unpinnedSeen, "tree JSON leaves other artifacts unpinned");
+
         WhyCommand why = new WhyCommand(new ArtifactStore(dir.resolve("store")),
                 pomSource, text -> { throw new IllegalStateException("no natives here"); },
                 dir);
@@ -117,7 +139,7 @@ class TreeWhyTest {
 
         assertEquals(0, whyExit);
         String whyOut = readConsole();
-        assertTrue(whyOut.contains("depth 3"), "got: " + whyOut);
+        assertTrue(whyOut.contains("depth 3, pinned"), "got: " + whyOut);
         assertTrue(whyOut.contains("com.example:lib-a@1.0.0 -> com.example:lib-b@1.1.0 -> com.example:lib-c@2.0.0"),
                 "the through-lib-b path is named, got: " + whyOut);
         assertTrue(whyOut.contains("com.example:lib-d@1.0.0 -> com.example:lib-c@2.0.0"),
@@ -134,6 +156,8 @@ class TreeWhyTest {
         var pathsJson = whyJson.getArray("paths");
         assertEquals(2, pathsJson.size());
         assertEquals(3, whyJson.getObject("artifact").getInt("depth"));
+        assertEquals(true, whyJson.getObject("artifact").getBoolean("pinned"),
+                "why JSON marks the overridden transitive artifact");
 
         buffer.reset();
         assertEquals(0, why.execute(List.of("org.unknown:ghost")));
@@ -197,6 +221,7 @@ class TreeWhyTest {
             var entry = artifacts.getObject(i);
             if (entry.getString("id").equals("com.example:lib-a")) {
                 libAApi = entry.getBoolean("api");
+                assertFalse(entry.getBoolean("pinned"), "no override means pinned=false");
             }
         }
         assertTrue(libAApi, "tree JSON carries the API flag");
@@ -215,6 +240,8 @@ class TreeWhyTest {
                 readConsole());
         assertTrue(whyJson.getObject("artifact").getBoolean("api"),
                 "why JSON carries the API flag");
+        assertFalse(whyJson.getObject("artifact").getBoolean("pinned"),
+                "why JSON marks pinned=false without an override");
     }
 
     @Test
