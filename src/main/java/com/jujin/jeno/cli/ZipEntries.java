@@ -3,7 +3,10 @@ package com.jujin.jeno.cli;
 import java.nio.file.attribute.FileTime;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.io.IOException;
+import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * The one place a jar entry gets its metadata, so a build's bytes depend only
@@ -25,6 +28,25 @@ final class ZipEntries {
             FileTime.fromMillis(DOS_TIME.toInstant(ZoneOffset.UTC).toEpochMilli());
 
     private ZipEntries() {}
+
+    /**
+     * Emit every parent directory of {@code name} once, before the file entry.
+     * Directory entries are optional to the JVM class loader, but resource
+     * scanners often call {@code getResources("some/dir/")} and need the
+     * explicit trailing-slash entry to discover a classpath directory.
+     */
+    static void ensureParentDirectories(ZipOutputStream out, Set<String> directories,
+                                        String name) throws IOException {
+        int slash = name.indexOf('/');
+        while (slash >= 0) {
+            String directory = name.substring(0, slash + 1);
+            if (directories.add(directory)) {
+                out.putNextEntry(entry(directory));
+                out.closeEntry();
+            }
+            slash = name.indexOf('/', slash + 1);
+        }
+    }
 
     /** A deterministic entry: fixed local DOS time, no other timestamps. */
     static ZipEntry entry(String name) {

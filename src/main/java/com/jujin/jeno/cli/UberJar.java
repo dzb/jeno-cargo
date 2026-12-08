@@ -91,6 +91,8 @@ final class UberJar {
                     || carriesVersionedEntries(input.jars(), input.classDirs())) {
                 attributes.put(new Attributes.Name("Multi-Release"), "true");
             }
+            Set<String> directoryEntries = new LinkedHashSet<>();
+            ZipEntries.ensureParentDirectories(out, directoryEntries, "META-INF/MANIFEST.MF");
             out.putNextEntry(ZipEntries.entry("META-INF/MANIFEST.MF"));
             manifest.write(out);
             out.closeEntry();
@@ -121,6 +123,7 @@ final class UberJar {
                             continue;
                         }
                         if (written.add(name)) {
+                            ZipEntries.ensureParentDirectories(out, directoryEntries, name);
                             writeEntry(out, name, bytes);
                         }
                     }
@@ -142,12 +145,14 @@ final class UberJar {
                             continue;
                         }
                         if (written.add(name)) {
+                            ZipEntries.ensureParentDirectories(out, directoryEntries, name);
                             writeEntry(out, name, bytes);
                         }
                     }
                 }
             }
             for (Map.Entry<String, Set<String>> service : services.entrySet()) {
+                ZipEntries.ensureParentDirectories(out, directoryEntries, service.getKey());
                 writeEntry(out, service.getKey(),
                         String.join("\n", service.getValue()).getBytes(StandardCharsets.UTF_8));
             }

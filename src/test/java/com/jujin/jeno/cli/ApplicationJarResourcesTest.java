@@ -7,11 +7,13 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.jar.JarFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApplicationJarResourcesTest {
@@ -57,6 +59,22 @@ class ApplicationJarResourcesTest {
                     StandardCharsets.UTF_8).lines().toList();
             assertEquals(List.of("example.App", "example.Library", "example.Other"), providers);
             assertEquals("app", jar.getManifest().getMainAttributes().getValue("Implementation-Title"));
+        }
+    }
+
+    @Test void writesDirectoryEntriesForClasspathResourceScanners() throws Exception {
+        Path project = dir.resolve("classes");
+        resource(project, "db/migration/V1__create_table.sql", "create table t (id int);");
+
+        try (var jar = pack(project, List.of())) {
+            assertNotNull(jar.getJarEntry("db/"), "parent directory entry is present");
+            assertNotNull(jar.getJarEntry("db/migration/"),
+                    "getResources(\"db/migration/\") needs the trailing-slash entry");
+            try (var loader = new URLClassLoader(
+                    new java.net.URL[]{Path.of(jar.getName()).toUri().toURL()}, null)) {
+                assertTrue(loader.getResources("db/migration/").hasMoreElements(),
+                        "the class loader can discover the directory entry");
+            }
         }
     }
 

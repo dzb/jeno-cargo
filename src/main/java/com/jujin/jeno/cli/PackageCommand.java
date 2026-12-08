@@ -266,6 +266,8 @@ public final class PackageCommand implements Command {
                 if (Files.isDirectory(classes.resolve("META-INF/versions"))) {
                     attrs.put(java.util.jar.Attributes.Name.MULTI_RELEASE, "true");
                 }
+                Set<String> directories = new LinkedHashSet<>();
+                ZipEntries.ensureParentDirectories(out, directories, "META-INF/MANIFEST.MF");
                 out.putNextEntry(ZipEntries.entry("META-INF/MANIFEST.MF"));
                 manifest.write(out);
                 out.closeEntry();
@@ -278,6 +280,7 @@ public final class PackageCommand implements Command {
                     for (Path file : files) {
                         String entry = classes.relativize(file).toString().replace('\\', '/');
                         if (!entry.equals("META-INF/MANIFEST.MF")) {
+                            ZipEntries.ensureParentDirectories(out, directories, entry);
                             writeEntry(out, entry, Files.readAllBytes(file));
                         }
                     }
