@@ -38,14 +38,12 @@ final class LockedPomSource implements PomSource {
         LockedArtifact row = rows.get(coordinate);
         if (row != null && row.metaSha256() != null) {
             Path pom = store.findByDigest(row.metaSha256(), ArtifactStore.Kind.POM);
-            if (pom != null) {
-                try {
-                    return Files.readString(pom);
-                } catch (java.io.IOException e) {
-                    throw new LockedMetadataUnavailable("cannot read locked pom metadata for "
-                            + coordinate + " — " + e.getMessage());
-                }
+            if (pom == null) {
+                throw new LockedMetadataUnavailable("locked metadata for " + coordinate
+                        + " is not in the store — run jeno lock with network"
+                        + " (or jeno tree) to populate it");
             }
+            return readVerified(pom, row.metaSha256(), "locked pom metadata for " + coordinate);
         }
         String url = ArtifactLocations.mavenFile(
                 repositoryBase, groupId, artifactId, version, "pom");
@@ -56,6 +54,20 @@ final class LockedPomSource implements PomSource {
         throw new LockedMetadataUnavailable("locked metadata for " + coordinate
                 + " is not cached — run jeno lock with network (or jeno tree) to populate it");
 
+    }
+
+    private static String readVerified(Path file, String expectedDigest, String what) {
+        byte[] bytes;
+        try {
+            bytes = Files.readAllBytes(file);
+        } catch (java.io.IOException e) {
+            throw new LockedMetadataUnavailable("cannot read " + what + " — " + e.getMessage());
+        }
+        if (!ArtifactStore.sha256(bytes).equals(expectedDigest)) {
+            throw new LockedMetadataUnavailable(what + " is corrupted — the store bytes no"
+                    + " longer match jeno.lock; run jeno cache purge, then jeno lock");
+        }
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static String coordinate(LockedArtifact row) {

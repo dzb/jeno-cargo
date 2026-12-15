@@ -32,15 +32,25 @@ final class LockedDescriptorSource implements DescriptorSource {
         String digest = digests.get(key);
         if (digest != null) {
             Path descriptor = store.findByDigest(digest, ArtifactStore.Kind.DESCRIPTOR);
-            if (descriptor != null) {
-                try {
-                    return Files.readString(descriptor);
-                } catch (java.io.IOException e) {
-                    throw new LockedMetadataUnavailable(
-                            "cannot read locked descriptor metadata for " + key
-                                    + " — " + e.getMessage());
-                }
+            if (descriptor == null) {
+                throw new LockedMetadataUnavailable("locked metadata for " + key
+                        + " is not in the store — run jeno lock with network"
+                        + " (or jeno tree) to populate it");
             }
+            byte[] bytes;
+            try {
+                bytes = Files.readAllBytes(descriptor);
+            } catch (java.io.IOException e) {
+                throw new LockedMetadataUnavailable(
+                        "cannot read locked descriptor metadata for " + key
+                                + " — " + e.getMessage());
+            }
+            if (!ArtifactStore.sha256(bytes).equals(digest)) {
+                throw new LockedMetadataUnavailable("locked descriptor metadata for " + key
+                        + " is corrupted — the store bytes no longer match jeno.lock;"
+                        + " run jeno cache purge, then jeno lock");
+            }
+            return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
         }
         byte[] cached = store.readBytesIfCached(key, ArtifactStore.Kind.DESCRIPTOR);
         if (cached != null) {

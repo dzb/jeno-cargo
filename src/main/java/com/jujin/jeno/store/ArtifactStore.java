@@ -368,7 +368,13 @@ public final class ArtifactStore {
             return null;
         }
         try {
-            return Files.readAllBytes(target);
+            byte[] bytes = Files.readAllBytes(target);
+            if (!sha256(bytes).equals(indexed)) {
+                throw new StoreException("cached " + url + " is corrupted — the store bytes"
+                        + " no longer match their content digest; run jeno cache purge,"
+                        + " then jeno lock");
+            }
+            return bytes;
         } catch (IOException e) {
             throw new StoreException("cannot read cached " + url + " from the store", e);
         }
