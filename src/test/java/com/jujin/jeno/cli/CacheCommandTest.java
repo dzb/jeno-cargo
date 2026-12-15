@@ -178,6 +178,28 @@ class CacheCommandTest {
     }
 
     @Test
+    void pruneKeepsAStagingFileWhoseDownloadLockIsStillHeld() throws Exception {
+        Files.createDirectories(store.resolve("locks"));
+        Files.write(store.resolve("part-123.tmp"), new byte[4]);
+        String hash = "a".repeat(64);
+        Path lockFile = store.resolve("locks").resolve(hash + ".lock");
+        Files.writeString(lockFile, "");
+        Path active = store.resolve("part-" + hash + "-active.tmp");
+        Files.write(active, new byte[6]);
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                lockFile, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = channel.lock()) {
+            Result result = execute("prune", "--json");
+
+            assertEquals(0, result.exit(), result.out() + result.err());
+            assertTrue(Files.exists(active),
+                    "a staging file whose URL lock is held is an active download");
+            assertFalse(Files.exists(store.resolve("part-123.tmp")),
+                    "a legacy interrupted staging file is still pruned");
+        }
+    }
+
+    @Test
     void purgeRemovesStoreAndSourcesAndLeavesTheProjectAlone() throws Exception {
         Files.createDirectories(store);
         Files.write(store.resolve("a.jar"), new byte[4096]);

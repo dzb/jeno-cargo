@@ -227,6 +227,7 @@ public final class CacheCommand implements Command {
                     for (Path entry : entries
                             .filter(path -> path.getFileName().toString().startsWith("part-"))
                             .filter(path -> path.getFileName().toString().endsWith(".tmp"))
+                            .filter(path -> !activeDownload(store, path))
                             .toList()) {
                         reclaimed += sizeOf(entry);
                         if (Files.deleteIfExists(entry)) {
@@ -281,6 +282,38 @@ public final class CacheCommand implements Command {
                     + human(reclaimed)));
         }
         return 0;
+    }
+
+    /**
+     * Whether a store staging file belongs to a download that still holds its
+     * URL lock. New staging names carry the URL hash; legacy names without a
+     * matching lock are treated as interrupted and pruned.
+     */
+    private static boolean activeDownload(Path store, Path entry) {
+        String name = entry.getFileName().toString();
+        String prefix = "part-";
+        if (!name.startsWith(prefix) || name.length() < prefix.length() + 66) {
+            return false;
+        }
+        String hash = name.substring(prefix.length(), prefix.length() + 64);
+        if (!hash.matches("[0-9a-f]{64}")
+                || name.charAt(prefix.length() + 64) != '-') {
+            return false;
+        }
+        Path lockFile = store.resolve("locks").resolve(hash + ".lock");
+        if (!Files.isRegularFile(lockFile)) {
+            return false;
+        }
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                lockFile, java.nio.file.StandardOpenOption.WRITE)) {
+            try (java.nio.channels.FileLock lock = channel.tryLock()) {
+                return lock == null;  // held by another process
+            }
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            return true;  // held by this JVM
+        } catch (IOException e) {
+            return true;  // lock state unknown: keep rather than delete an active download
+        }
     }
 
     /** A lock file's project directory no longer exists. Empty/unknown: keep. */

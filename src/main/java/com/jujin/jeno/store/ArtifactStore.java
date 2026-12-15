@@ -161,7 +161,7 @@ public final class ArtifactStore {
             String known = digestByUrl.get(key);
             if (known != null) {
                 Path cached = root.resolve(known + "." + kind.extension());
-                if (Files.exists(cached)) {
+                if (Files.isRegularFile(cached)) {
                     return cached;  // this session already fetched this URL
                 }
             }
@@ -195,7 +195,7 @@ public final class ArtifactStore {
                 String known = digestByUrl.get(key);
                 if (known != null) {
                     Path cached = root.resolve(known + "." + kind.extension());
-                    if (Files.exists(cached)) {
+                    if (Files.isRegularFile(cached)) {
                         return cached;  // another thread in this JVM finished the fetch
                     }
                 }
@@ -205,7 +205,7 @@ public final class ArtifactStore {
             digestByUrl.put(key, sha);
             index.record(url, sha);
             Path target = root.resolve(sha + "." + kind.extension());
-            if (Files.exists(target)) {
+            if (Files.isRegularFile(target)) {
                 return target;  // content-addressed: same digest, same bytes, already stored
             }
             try {
@@ -217,8 +217,11 @@ public final class ArtifactStore {
                     if (!lock.isValid()) {
                         throw new IOException("cannot acquire store lock " + lockFile);
                     }
-                    if (!Files.exists(target)) {
-                        Path temp = Files.createTempFile(root, "part-", ".tmp");
+                    if (!Files.isRegularFile(target)) {
+                        String urlHash = sha256(url.getBytes(
+                                java.nio.charset.StandardCharsets.UTF_8));
+                        Path temp = Files.createTempFile(root,
+                                "part-" + urlHash + "-", ".tmp");
                         boolean moved = false;
                         try {
                             Files.write(temp, bytes);
@@ -256,7 +259,7 @@ public final class ArtifactStore {
      */
     public Path findByDigest(String sha256, Kind kind) {
         Path target = root.resolve(sha256 + "." + kind.extension());
-        return Files.exists(target) ? target : null;
+        return Files.isRegularFile(target) ? target : null;
     }
 
     /**

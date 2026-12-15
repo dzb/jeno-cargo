@@ -107,6 +107,8 @@ public final class Resolver {
         private final Map<String, String> idByIdentity = new LinkedHashMap<>();
         /** id → the requirement shape metadata is fetched with (g/a or owner/repo). */
         private final Map<String, Requirement> templateById = new LinkedHashMap<>();
+        /** id + NUL + version → the exact GitHub tag spelling used for that release. */
+        private final Map<String, String> ghTagByVersion = new LinkedHashMap<>();
         private final Map<String, List<Constraint>> constraintsById = new LinkedHashMap<>();
         /**
          * The edges the constraints actually walked: parent id → parent
@@ -291,6 +293,15 @@ public final class Resolver {
                         + "' resolve to the same source " + identity
                         + " — one source, one id");
             }
+            if (species == Species.GH) {
+                String key = id + "\0" + version;
+                String previousTag = ghTagByVersion.putIfAbsent(key, template.tag());
+                if (previousTag != null && !previousTag.equals(template.tag())) {
+                    throw new ResolveException("'" + id + "'@" + version
+                            + " is referenced with tags '" + previousTag + "' and '"
+                            + template.tag() + "' — one release version, one tag spelling");
+                }
+            }
             Constraint constraint = new Constraint(id, version, path, declared, exclusions, template);
             constraintsById.computeIfAbsent(id, key -> new ArrayList<>()).add(constraint);
             return constraint;
@@ -377,7 +388,8 @@ public final class Resolver {
                         // fetch too, or it is not a mirror
                         String url = ArtifactLocations.releaseFile(
                                 ArtifactLocations.githubHost(), template.owner(),
-                                template.repo(), template.tag(), version, "jeno.toml");
+                                template.repo(), tagFor(id, version, template),
+                                version, "jeno.toml");
                         String text = fetchDescriptor(url);
                         if (text == null || text.isBlank()) {
                             throw new ProjectException("no descriptor for "
@@ -695,7 +707,7 @@ public final class Resolver {
                     case URL -> "url";
                 };
                 artifacts.add(new ResolvedGraph.ResolvedArtifact(id, version, species, source,
-                        jarUrl(template, version), metadataUrl(template, version),
+                        jarUrl(id, template, version), metadataUrl(id, template, version),
                         depths.depth(id), declaredIds.contains(id),
                         mainReachable.contains(id) ? Scope.MAIN
                                 : devReachable.contains(id) ? Scope.DEV
@@ -810,7 +822,19 @@ public final class Resolver {
                     : ArtifactLocations.fetchBase(project.repos().get(repositoryName));
         }
 
-        private String jarUrl(Requirement template, String version) {
+        private String tagFor(String id, String version, Requirement template) {
+            String recorded = ghTagByVersion.get(id + "\0" + version);
+            if (recorded != null) {
+                return recorded;
+            }
+            String declared = template.tag();
+            String prefix = declared != null && !declared.isEmpty()
+                    && (declared.charAt(0) == 'v' || declared.charAt(0) == 'V')
+                    ? String.valueOf(declared.charAt(0)) : "";
+            return prefix + version;
+        }
+
+        private String jarUrl(String id, Requirement template, String version) {
             Repository named = repository(template);
             return switch (template.species()) {
                 case CENTRAL -> named == null
@@ -820,13 +844,14 @@ public final class Resolver {
                         : ArtifactLocations.mavenFile(named, template.group(),
                                 template.artifactId(), version, template.classifier(), "jar");
                 case GH -> ArtifactLocations.releaseFile(ArtifactLocations.githubHost(),
-                        template.owner(), template.repo(), template.tag(), version, "jar");
+                        template.owner(), template.repo(), tagFor(id, version, template),
+                        version, "jar");
                 case NAMED -> ArtifactLocations.jenoFile(named, template.id(), version, "jar");
                 case URL -> template.url();
             };
         }
 
-        private String metadataUrl(Requirement template, String version) {
+        private String metadataUrl(String id, Requirement template, String version) {
             Repository named = repository(template);
             return switch (template.species()) {
                 case CENTRAL -> named == null
@@ -835,7 +860,8 @@ public final class Resolver {
                         : ArtifactLocations.mavenFile(named, template.group(),
                                 template.artifactId(), version, "pom");
                 case GH -> ArtifactLocations.releaseFile(ArtifactLocations.githubHost(),
-                        template.owner(), template.repo(), template.tag(), version, "jeno.toml");
+                        template.owner(), template.repo(), tagFor(id, version, template),
+                        version, "jeno.toml");
                 case NAMED -> ArtifactLocations.jenoFile(named, template.id(), version, "jeno.toml");
                 case URL -> null;  // a bare leaf has no metadata
             };

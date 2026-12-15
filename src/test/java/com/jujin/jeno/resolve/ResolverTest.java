@@ -1146,6 +1146,12 @@ class ResolverTest {
 
         assertEquals("1.1.0", artifact(graph, "mylib").version(),
                 "the retracted candidate is out; the surviving maximum wins");
+        assertEquals("https://github.com/acme/mylib/releases/download/v1.1.0/mylib-1.1.0.jar",
+                artifact(graph, "mylib").jarUrl(),
+                "the selected release version uses its own tag, not the first path's tag");
+        assertEquals("https://github.com/acme/mylib/releases/download/v1.1.0/mylib-1.1.0.jeno.toml",
+                artifact(graph, "mylib").metadataUrl(),
+                "and so does its descriptor URL");
     }
 
     @Test

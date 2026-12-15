@@ -54,7 +54,7 @@ final class UrlIndex {
                 return null;  // corrupt entry: treat as absent, never fail the build
             }
             // the mapping is only meaningful while the bytes are still here
-            return Files.exists(storeRoot.resolve(digest + "." + kindExtension))
+            return Files.isRegularFile(storeRoot.resolve(digest + "." + kindExtension))
                     ? digest : null;
         } catch (IOException e) {
             return null;
