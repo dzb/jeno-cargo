@@ -1,0 +1,200 @@
+package com.jujin.jeno.cli;
+
+import com.jujin.jeno.project.JenoProject;
+import com.jujin.jeno.project.Repository;
+import com.jujin.jeno.project.Requirement;
+import com.jujin.jeno.project.Species;
+import com.jujin.jeno.resolve.Scope;
+import com.jujin.jeno.resolve.Versions;
+import com.jujin.jeno.store.LockedArtifact;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Direct-declaration consistency checks shared by every command that consumes
+ * {@code jeno.lock}. The lock is only meaningful when the declarations that
+ * produced it still agree with it: a changed version, source, scope, API
+ * marker, processor flag or URL must send the user back to {@code jeno lock},
+ * not silently build a graph nobody declared.
+ *
+ * <p>Version checks follow MVS: a locked version may be higher than the direct
+ * declaration (another path selected it) as long as it stays in the same major
+ * and satisfies the declared constraint. URL leaves carry no version concept.
+ */
+final class LockedDeclarations {
+
+    private static final int MAX_DIFFERENCES = 10;
+
+    static final class StaleException extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+
+        StaleException(String message) {
+            super(message);
+        }
+    }
+
+    private LockedDeclarations() {}
+
+    static void require(JenoProject project, List<LockedArtifact> locked) {
+        List<String> differences = differences(project, locked);
+        if (differences.isEmpty()) {
+            return;
+        }
+        StringBuilder message = new StringBuilder("jeno.lock is stale — run jeno lock");
+        for (String difference : differences.subList(0,
+                Math.min(MAX_DIFFERENCES, differences.size()))) {
+            message.append('\n').append(difference);
+        }
+        throw new StaleException(message.toString());
+    }
+
+    static List<String> differences(JenoProject project, List<LockedArtifact> locked) {
+        Map<String, LockedArtifact> byId = new LinkedHashMap<>();
+        for (LockedArtifact artifact : locked) {
+            byId.put(artifact.id(), artifact);
+        }
+        List<String> differences = new ArrayList<>();
+        for (Requirement requirement : project.requirements()) {
+            check(project, byId, requirement, Group.MAIN, differences);
+        }
+        for (Requirement requirement : project.devRequirements()) {
+            check(project, byId, requirement, Group.DEV, differences);
+        }
+        for (Requirement requirement : project.processorRequirements()) {
+            check(project, byId, requirement, Group.PROCESSOR, differences);
+        }
+        return List.copyOf(differences);
+    }
+
+    private enum Group { MAIN, DEV, PROCESSOR }
+
+    private static void check(JenoProject project, Map<String, LockedArtifact> byId,
+                              Requirement requirement, Group group,
+                              List<String> differences) {
+        String groupName = switch (group) {
+            case MAIN -> "[deps]";
+            case DEV -> "[deps-dev]";
+            case PROCESSOR -> "[build].processors";
+        };
+        LockedArtifact row = byId.get(requirement.id());
+        if (row == null) {
+            differences.add("declared '" + requirement.id() + "' in " + groupName
+                    + " is not in jeno.lock — run jeno lock");
+            return;
+        }
+        if (!versionMatches(project, requirement, row)) {
+            differences.add(requirement.id() + ": jeno.toml "
+                    + displayVersion(requirement) + ", jeno.lock " + row.version()
+                    + " — run jeno lock");
+        }
+        String source = expectedSource(project, requirement);
+        if (!sourceMatches(row, source)) {
+            differences.add(requirement.id() + ": jeno.toml source "
+                    + Repository.displaySource(source) + ", jeno.lock source "
+                    + Repository.displaySource(row.source()) + " — run jeno lock");
+        }
+        if (requirement.species() == Species.URL && !row.url().equals(requirement.url())) {
+            differences.add(requirement.id() + ": jeno.toml url " + requirement.url()
+                    + ", jeno.lock url " + row.url() + " — run jeno lock");
+        }
+        switch (group) {
+            case MAIN -> {
+                if (row.scope() != Scope.MAIN) {
+                    differences.add(requirement.id() + ": [deps] is MAIN but the lock row is "
+                            + scopeName(row.scope()) + " — run jeno lock");
+                }
+                boolean api = project.apiRequirements().contains(requirement.id());
+                if (row.api() != api) {
+                    differences.add(requirement.id() + ": [deps-api] marker is " + api
+                            + " but the lock row has api = " + row.api()
+                            + " — run jeno lock");
+                }
+            }
+            case DEV -> {
+                if (row.scope() != Scope.MAIN && row.scope() != Scope.DEV) {
+                    differences.add(requirement.id() + ": [deps-dev] expects dev scope but "
+                            + "the lock row is " + scopeName(row.scope())
+                            + " — run jeno lock");
+                }
+            }
+            case PROCESSOR -> {
+                if (!row.processor()) {
+                    differences.add("processor '" + requirement.id()
+                            + "' is declared in [build].processors but jeno.lock has no "
+                            + "processor closure for it — run jeno lock");
+                }
+            }
+        }
+    }
+
+    static String expectedSource(JenoProject project, Requirement requirement) {
+        if (requirement.species() == Species.GH) {
+            return requirement.origin();
+        }
+        if (requirement.species() == Species.URL) {
+            return "url";
+        }
+        if (requirement.species() == Species.NAMED) {
+            if (requirement.repositoryUrl() != null) {
+                return requirement.repositoryUrl();
+            }
+            Repository declared = project.repos().get(requirement.repository());
+            return declared == null ? null : declared.declaration();
+        }
+        if (requirement.species() == Species.CENTRAL) {
+            if (requirement.repositoryUrl() != null) {
+                return requirement.repositoryUrl();
+            }
+            if (requirement.repository() == null) {
+                return "central";
+            }
+            Repository declared = project.repos().get(requirement.repository());
+            if (declared == null) {
+                return null;
+            }
+            return declared.layout() == Repository.Layout.MAVEN
+                    ? Repository.lockSource(declared) : declared.declaration();
+        }
+        return null;
+    }
+
+    static boolean versionMatches(JenoProject project, Requirement requirement,
+                                  LockedArtifact row) {
+        if (requirement.species() == Species.URL || requirement.version() == null) {
+            return true;
+        }
+        String pinned = project.overrides().get(requirement.id());
+        if (pinned != null) {
+            return pinned.equals(requirement.version()) && row.version().equals(pinned);
+        }
+        if (Versions.compare(row.version(), requirement.version()) < 0) {
+            return false;
+        }
+        Integer requiredMajor = Versions.majorOf(requirement.version());
+        Integer lockedMajor = Versions.majorOf(row.version());
+        return requiredMajor == null || lockedMajor == null
+                || requiredMajor.equals(lockedMajor);
+    }
+
+    /**
+     * Compare canonical source spellings: a network base may carry or omit its
+     * trailing slash, and internal Jeno sources are prefixed for in-process
+     * identity while locks store the readable v4 spelling.
+     */
+    static boolean sourceMatches(LockedArtifact row, String expectedSource) {
+        return expectedSource == null || Repository.displaySource(row.source())
+                .equals(Repository.displaySource(expectedSource));
+    }
+
+    private static String displayVersion(Requirement requirement) {
+        return requirement.version() == null ? "(none)" : requirement.version();
+    }
+
+    private static String scopeName(Scope scope) {
+        return scope.name().toLowerCase(java.util.Locale.ROOT);
+    }
+}

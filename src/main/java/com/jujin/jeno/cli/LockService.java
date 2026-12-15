@@ -50,9 +50,13 @@ public final class LockService {
      * but writes nothing into the project. {@code add}/{@code remove} call this
      * with the edited manifest so a failure leaves the disk untouched.
      */
-    /** The project-scoped spelling: the project directory is not needed for preparation. */
+    /**
+     * The project-scoped spelling: relative local repositories in the manifest
+     * resolve against {@code projectDir} for the duration of preparation.
+     */
     public Prepared prepare(Path projectDir, String jenoTomlText) {
-        return prepare(jenoTomlText);
+        return com.jujin.jeno.resolve.ArtifactLocations.withProjectRoot(projectDir,
+                () -> prepare(jenoTomlText));
     }
 
     public Prepared prepare(String jenoTomlText) {
@@ -74,30 +78,27 @@ public final class LockService {
      */
     public void commit(Path projectDir, Prepared prepared) {
         Path manifest = projectDir.resolve("jeno.toml");
+        boolean existed = Files.exists(manifest);
         String previous = null;
         try {
-            previous = Files.readString(manifest);
+            if (existed) {
+                previous = Files.readString(manifest);
+            }
         } catch (IOException ignored) {
-            // no manifest yet (jeno init): nothing to restore
+            // unreadable manifest: nothing safe to restore if the write fails
         }
         try {
             writeAtomically(manifest, prepared.jenoToml());
         } catch (RuntimeException e) {
-            restore(manifest, previous);
+            restore(manifest, existed, previous);
             throw e;
         }
         try {
             writeAtomically(projectDir.resolve("jeno.lock"), prepared.lockText());
         } catch (RuntimeException e) {
-            restore(manifest, previous);
+            restore(manifest, existed, previous);
             throw e;
         }
-    }
-
-    /** Commit a prepared graph via its explicit manifest text. */
-    public void commit(Path projectDir, String jenoTomlText, ResolvedGraph graph) {
-        commit(projectDir, new Prepared(graph, jenoTomlText,
-                LockFile.serialize(graph, store::digestOf)));
     }
 
     /** The lock command's flow: read the manifest, prepare, commit. */
@@ -109,7 +110,7 @@ public final class LockService {
             throw new IllegalStateException("no jeno.toml in " + projectDir
                     + " — run jeno init to create one", e);
         }
-        Prepared prepared = prepare(text);
+        Prepared prepared = prepare(projectDir, text);
         commit(projectDir, prepared);
         return prepared.graph();
     }
@@ -136,7 +137,8 @@ public final class LockService {
             carryPermissions(temp, target, existed);
             Files.writeString(temp, text);
             try {
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
@@ -172,7 +174,16 @@ public final class LockService {
         }
     }
 
-    private static void restore(Path manifest, String previous) {
+    private static void restore(Path manifest, boolean existed, String previous) {
+        if (!existed) {
+            try {
+                Files.deleteIfExists(manifest);
+            } catch (IOException e) {
+                throw new IllegalStateException("cannot restore " + manifest
+                        + " after a failed write — remove it by hand", e);
+            }
+            return;
+        }
         if (previous == null) {
             return;
         }

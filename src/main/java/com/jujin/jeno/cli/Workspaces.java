@@ -71,13 +71,23 @@ public final class Workspaces {
 
     /** The workspace whose root is exactly {@code projectDir}, or empty. */
     public static Optional<Workspace> rootAt(Path projectDir) {
-        Path real;
-        try {
-            real = projectDir.toRealPath();
-        } catch (IOException e) {
-            return Optional.empty();
+        Path dir = projectDir.toAbsolutePath().normalize();
+        Path file = dir.resolve(FILE);
+        if (Files.isRegularFile(file)) {
+            try {
+                Path real = dir.toRealPath();
+                return Optional.of(parse(real, file));
+            } catch (IOException e) {
+                return Optional.empty();
+            }
         }
-        return read(projectDir).filter(workspace -> workspace.root().equals(real));
+        Path legacy = dir.resolve(LegacyNames.WORKSPACE);
+        if (Files.isRegularFile(legacy)) {
+            throw new LegacyNames.LegacyException(LegacyNames.workspace(dir));
+        }
+        // A module directory is not a root: do not walk up and parse the whole
+        // enclosing workspace just to discover the root is elsewhere.
+        return Optional.empty();
     }
 
     /**
@@ -86,37 +96,53 @@ public final class Workspaces {
      * file order — the workspace file deliberately carries no order at all.
      */
     public static List<Path> topological(Workspace workspace) {
+        Map<Path, JenoProject> projects = new HashMap<>();
         Map<Path, Set<Path>> edges = new TreeMap<>();
+        Map<Path, Integer> indegree = new HashMap<>();
         Map<String, Path> idToModule = new HashMap<>();
         for (Path module : workspace.modules()) {
+            JenoProject project = readProject(module, workspace);
+            projects.put(module, project);
             edges.put(module, new LinkedHashSet<>());
-            idToModule.put(moduleId(readProject(module, workspace)), module);
+            indegree.put(module, 0);
+            idToModule.put(moduleId(project), module);
         }
         for (Path module : workspace.modules()) {
-            JenoProject project = readProject(module, workspace);
-            for (String id : declaredIds(project)) {
+            for (String id : declaredIds(projects.get(module))) {
                 Path dependency = idToModule.get(id);
-                if (dependency != null && !dependency.equals(module)) {
-                    edges.get(dependency).add(module);  // dependency before dependent
+                if (dependency != null && !dependency.equals(module)
+                        && edges.get(dependency).add(module)) {
+                    indegree.merge(module, 1, Integer::sum);  // dependency before dependent
                 }
             }
         }
 
-        List<Path> ordered = new ArrayList<>();
-        Set<Path> placed = new LinkedHashSet<>();
-        while (ordered.size() < edges.size()) {
-            List<Path> ready = edges.keySet().stream()
-                    .filter(module -> !placed.contains(module))
-                    .filter(module -> edges.entrySet().stream()
-                            .filter(entry -> entry.getValue().contains(module))
-                            .allMatch(entry -> placed.contains(entry.getKey())))
-                    .toList();
-            if (ready.isEmpty()) {
-                throw new WorkspaceException("workspace modules form a dependency cycle: "
-                        + cycle(edges, placed, workspace));
+        // Kahn's algorithm by dependency layers; within each layer paths stay
+        // sorted so the order is stable. O(V+E), not a repeated full scan per
+        // module (a 200-module workspace used to be quartic here).
+        TreeMap<Path, Boolean> layer = new TreeMap<>();
+        for (Map.Entry<Path, Integer> entry : indegree.entrySet()) {
+            if (entry.getValue() == 0) {
+                layer.put(entry.getKey(), Boolean.TRUE);
             }
+        }
+        List<Path> ordered = new ArrayList<>(edges.size());
+        while (!layer.isEmpty()) {
+            List<Path> ready = new ArrayList<>(layer.keySet());
+            layer.clear();
             ordered.addAll(ready);
-            placed.addAll(ready);
+            for (Path module : ready) {
+                for (Path dependent : edges.get(module)) {
+                    int remaining = indegree.merge(dependent, -1, Integer::sum);
+                    if (remaining == 0) {
+                        layer.put(dependent, Boolean.TRUE);
+                    }
+                }
+            }
+        }
+        if (ordered.size() != edges.size()) {
+            throw new WorkspaceException("workspace modules form a dependency cycle: "
+                    + cycle(edges, new LinkedHashSet<>(ordered), workspace));
         }
         return List.copyOf(ordered);
     }
@@ -201,7 +227,12 @@ public final class Workspaces {
 
     /** A module path as the workspace file spells it: relative, forward slashes. */
     static String display(Path root, Path module) {
-        return root.relativize(module).toString().replace('\\', '/');
+        try {
+            return root.relativize(module).toString().replace('\\', '/');
+        } catch (IllegalArgumentException differentRoot) {
+            // A module on another drive has no relative spelling; keep a stable one.
+            return module.toString().replace('\\', '/');
+        }
     }
 
     /** Parses one file; {@code root} is the directory it lives in. */
@@ -242,6 +273,10 @@ public final class Workspaces {
             throw new WorkspaceException(at(file, modulesSite)
                     + "[ws].modules must be an array of paths");
         }
+        if (entries.isEmpty()) {
+            throw new WorkspaceException(at(file, modulesSite)
+                    + "[ws].modules must not be empty");
+        }
 
         Path rootReal;
         try {
@@ -257,13 +292,19 @@ public final class Workspaces {
         Set<Path> seen = new LinkedHashSet<>();
         List<Path> modules = new ArrayList<>();
         List<String> declared = new ArrayList<>();
+        Path normalizedRoot = root.toAbsolutePath().normalize();
         for (Object entry : entries) {
             if (!(entry instanceof String modulePath) || modulePath.isBlank()) {
                 throw new WorkspaceException(at(file, modulesSite)
                         + "[ws].modules entries must be non-blank strings");
             }
             declared.add(modulePath);
-            Path module = root.resolve(modulePath).normalize();
+            Path module = normalizedRoot.resolve(modulePath).normalize();
+            if (!module.startsWith(normalizedRoot)) {
+                throw new WorkspaceException(at(file, modulesSite)
+                        + "module '" + modulePath + "' must stay inside the workspace root "
+                        + root);
+            }
             if (!Files.isDirectory(module)) {
                 throw new WorkspaceException(at(file, modulesSite)
                         + "module '" + modulePath + "' does not exist under " + root);
@@ -281,6 +322,11 @@ public final class Workspaces {
             } catch (IOException e) {
                 throw new WorkspaceException(at(file, modulesSite)
                         + "module '" + modulePath + "' cannot be resolved");
+            }
+            if (!real.startsWith(rootReal)) {
+                throw new WorkspaceException(at(file, modulesSite)
+                        + "module '" + modulePath + "' resolves outside the workspace root "
+                        + root);
             }
             if (!seen.add(real)) {
                 throw new WorkspaceException(at(file, modulesSite)

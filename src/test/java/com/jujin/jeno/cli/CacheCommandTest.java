@@ -233,6 +233,21 @@ class CacheCommandTest {
     private record Result(int exit, String out, String err) {}
 
     @Test
+    void pruneKeepsALockWithACorruptProjectMarkerInsteadOfCrashing() throws Exception {
+        Files.createDirectories(locks);
+        Path corrupt = locks.resolve("corrupt.lock");
+        Files.write(corrupt, ("project=" + dir.resolve("bad") + "\u0000\n")
+                .getBytes(StandardCharsets.UTF_8));
+
+        Result result = execute("prune", "--json");
+
+        assertEquals(0, result.exit(), result.out() + result.err());
+        assertTrue(Files.exists(corrupt), "an unreadable project marker is unknown, not dead");
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(result.out());
+        assertEquals("prune", json.getString("subcommand"));
+    }
+
+    @Test
     void cleanIsStillAnAliasForPurge() throws Exception {
         Files.createDirectories(store);
         Files.writeString(store.resolve("x.jar"), "bytes");
@@ -242,6 +257,27 @@ class CacheCommandTest {
         assertFalse(Files.exists(store), "the alias runs the same purge");
         assertTrue(command().usage().contains("purge"), command().usage());
         assertFalse(command().usage().contains("clean"), "clean is the alias, not the verb");
+    }
+
+    @Test
+    void jsonOptionBeforeSubcommandAndMissingSubcommandEmitJsonErrors() throws Exception {
+        Result missing = execute("--json");
+        assertEquals(2, missing.exit());
+        var missingJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(missing.out());
+        assertEquals("USAGE", missingJson.getArray("diagnostics").getObject(0).getString("code"));
+        assertEquals("", missing.err());
+
+        Result size = execute("--json", "size");
+        assertEquals(0, size.exit(), size.out() + size.err());
+        assertEquals("size", com.jujin.freeway.commons.json.JsonUtils
+                .parseObject(size.out()).getString("subcommand"));
+
+        Result unknown = execute("--json", "bogus");
+        assertEquals(2, unknown.exit());
+        var unknownJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(unknown.out());
+        assertEquals("USAGE", unknownJson.getArray("diagnostics").getObject(0).getString("code"));
+        assertTrue(unknownJson.getArray("diagnostics").getObject(0).getString("message")
+                .contains("unknown cache subcommand"), unknown.out());
     }
 
     @Test

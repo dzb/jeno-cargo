@@ -216,6 +216,31 @@ class DescriptorReaderTest {
     }
 
     @Test
+    void descriptorJavaVersionAndRetractKeysMustBeInRange() {
+        ProjectException java = assertThrows(ProjectException.class,
+            () -> DescriptorReader.parse("""
+                [project]
+                name = "mylib"
+                version = "1.2.0"
+
+                [java]
+                version = 0
+                """, "mylib", "1.2.0"));
+        assertTrue(java.getMessage().contains("between 1 and 100"), java.getMessage());
+
+        ProjectException retract = assertThrows(ProjectException.class,
+            () -> DescriptorReader.parse("""
+                [project]
+                name = "mylib"
+                version = "1.2.0"
+
+                [retract]
+                "latest" = "not a version"
+                """, "mylib", "1.2.0"));
+        assertTrue(retract.getMessage().contains("semver"), retract.getMessage());
+    }
+
+    @Test
     void unknownSectionsAndBadValuesAreNamed() {
         ProjectException unknown = assertThrows(ProjectException.class,
             () -> DescriptorReader.parse("""

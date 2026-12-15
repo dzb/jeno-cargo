@@ -50,6 +50,21 @@ final class JsonCapture {
             int exit = action.getAsInt();
             return new Result(exit, out.toString(StandardCharsets.UTF_8),
                     err.toString(StandardCharsets.UTF_8));
+        } catch (RuntimeException e) {
+            // These two signal control flow (migration handling / skipping
+            // container shutdown) and must reach the runner untouched.
+            if (e instanceof LegacyNames.LegacyException
+                    || e instanceof ShutdownAfterBuildOutput) {
+                throw e;
+            }
+            String failure = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName() : e.getMessage();
+            String outText = out.toString(StandardCharsets.UTF_8);
+            String errText = err.toString(StandardCharsets.UTF_8);
+            if (!errText.isBlank()) {
+                errText = errText + "\n";
+            }
+            return new Result(1, outText, errText + failure);
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

@@ -61,6 +61,20 @@ public final class ArtifactStore {
 
     private final Path root;
     private final Path locks;
+    /** Per-store-lock queues for callers inside this JVM; FileLock alone is not reentrant. */
+    private static final java.util.concurrent.locks.ReentrantLock[] IN_PROCESS_LOCKS =
+            new java.util.concurrent.locks.ReentrantLock[256];
+
+    static {
+        for (int i = 0; i < IN_PROCESS_LOCKS.length; i++) {
+            IN_PROCESS_LOCKS[i] = new java.util.concurrent.locks.ReentrantLock();
+        }
+    }
+
+    private static java.util.concurrent.locks.ReentrantLock inProcessLock(Path lockFile) {
+        int index = Math.floorMod(lockFile.toString().hashCode(), IN_PROCESS_LOCKS.length);
+        return IN_PROCESS_LOCKS[index];
+    }
     /**
      * URL → digest, persisted: without it every fresh process re-downloads
      * every pom even when the bytes are already on disk.
@@ -70,12 +84,22 @@ public final class ArtifactStore {
     // nothing — and HTTP/2 was observed failing on GitHub release assets after
     // the redirect (EOF while reading, then a connect timeout), while HTTP/1.1
     // answered 200 on every attempt on the same machine and URL.
-    private final HttpClient http = HttpClient.newBuilder()
+    private static final HttpClient HTTP = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(java.time.Duration.ofSeconds(10))
             .build();
+
+    /** Bounds for store HTTP requests; the property is the shared test/CI seam. */
+    private static java.time.Duration requestTimeout() {
+        long millis = Long.getLong("jeno.http.request.timeout.ms", 120_000L);
+        millis = Math.max(100L, Math.min(120_000L, millis));
+        return java.time.Duration.ofMillis(millis);
+    }
     /** The digests of everything this session downloaded — the lockfile's source of truth. */
     private final Map<String, String> digestByUrl = new ConcurrentHashMap<>();
+    /** Content-addressed store files never change, so their text is cached per path. */
+    private final Map<Path, String> textCache = new ConcurrentHashMap<>();
 
     /**
      * When true, {@link #ensure} answers from the store or fails — it never
@@ -162,38 +186,67 @@ public final class ArtifactStore {
             throw new StoreException(url + " is not in the store and --offline forbids "
                     + "fetching it — run jeno lock without --offline once to fill the store");
         }
-        byte[] bytes = fetch(url);
-        String sha = sha256(bytes);
-        digestByUrl.put(key, sha);
-        index.record(url, sha);
-        Path target = root.resolve(sha + "." + kind.extension());
-        if (Files.exists(target)) {
-            return target;  // content-addressed: same digest, same bytes, already stored
-        }
-        Path lockFile = locks.resolve(sha256(url.getBytes()) + ".lock");
+        Path lockFile = locks.resolve(sha256(url.getBytes(
+                java.nio.charset.StandardCharsets.UTF_8)) + ".lock");
+        java.util.concurrent.locks.ReentrantLock queue = inProcessLock(lockFile);
+        queue.lock();
         try {
-            Files.createDirectories(locks);
-            try (FileChannel channel = FileChannel.open(lockFile,
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                    StandardOpenOption.READ);
-                 java.nio.channels.FileLock lock = channel.lock()) {
-                if (!lock.isValid()) {
-                    throw new IOException("cannot acquire store lock " + lockFile);
-                }
-                if (!Files.exists(target)) {
-                    Path temp = Files.createTempFile(root, "part-", ".tmp");
-                    Files.write(temp, bytes);
-                    PosixPermissions.trySet(temp, READ_PERMISSIONS);
-                    try {
-                        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-                    } catch (AtomicMoveNotSupportedException e) {
-                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            if (!localFile) {
+                String known = digestByUrl.get(key);
+                if (known != null) {
+                    Path cached = root.resolve(known + "." + kind.extension());
+                    if (Files.exists(cached)) {
+                        return cached;  // another thread in this JVM finished the fetch
                     }
                 }
             }
-            return target;
-        } catch (IOException e) {
-            throw new StoreException("cannot store " + url, e);
+            byte[] bytes = fetch(url);
+            String sha = sha256(bytes);
+            digestByUrl.put(key, sha);
+            index.record(url, sha);
+            Path target = root.resolve(sha + "." + kind.extension());
+            if (Files.exists(target)) {
+                return target;  // content-addressed: same digest, same bytes, already stored
+            }
+            try {
+                Files.createDirectories(locks);
+                try (FileChannel channel = FileChannel.open(lockFile,
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                        StandardOpenOption.READ);
+                     java.nio.channels.FileLock lock = channel.lock()) {
+                    if (!lock.isValid()) {
+                        throw new IOException("cannot acquire store lock " + lockFile);
+                    }
+                    if (!Files.exists(target)) {
+                        Path temp = Files.createTempFile(root, "part-", ".tmp");
+                        boolean moved = false;
+                        try {
+                            Files.write(temp, bytes);
+                            PosixPermissions.trySet(temp, READ_PERMISSIONS);
+                            try {
+                                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE,
+                                        StandardCopyOption.REPLACE_EXISTING);
+                            } catch (AtomicMoveNotSupportedException e) {
+                                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                            }
+                            moved = true;
+                        } finally {
+                            if (!moved) {
+                                try {
+                                    Files.deleteIfExists(temp);
+                                } catch (IOException ignored) {
+                                    // best-effort cleanup of the failed staging file
+                                }
+                            }
+                        }
+                    }
+                }
+                return target;
+            } catch (IOException e) {
+                throw new StoreException("cannot store " + url, e);
+            }
+        } finally {
+            queue.unlock();
         }
     }
 
@@ -300,7 +353,14 @@ public final class ArtifactStore {
     /** The text at {@code url}, through the store. */
     public String readText(String url, Kind kind) {
         try {
-            return Files.readString(ensure(url, kind));
+            Path file = ensure(url, kind);
+            String cached = textCache.get(file);
+            if (cached != null) {
+                return cached;
+            }
+            String text = Files.readString(file);
+            textCache.put(file, text);
+            return text;
         } catch (IOException e) {
             throw new StoreException("cannot read " + url + " from the store", e);
         }
@@ -333,7 +393,12 @@ public final class ArtifactStore {
                 throw new StoreException("cannot read " + url, e);
             }
         }
-        URI uri = URI.create(url);
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new StoreException("invalid URL " + url + ": " + e.getMessage(), e);
+        }
         // https everywhere, plus plain http only on literal private-network
         // addresses (localhost/LAN) — the rule lives in Repository.
         boolean privateHttp = com.jujin.jeno.project.Repository.isLocalNetworkHttp(url);
@@ -342,12 +407,13 @@ public final class ArtifactStore {
                     + "fetched, got " + url);
         }
         try {
-            HttpRequest.Builder request = HttpRequest.newBuilder(uri).GET();
+            HttpRequest.Builder request = HttpRequest.newBuilder(uri)
+                    .timeout(requestTimeout()).GET();
             String authorization = ReadAuth.authorizationFor(url);
             if (authorization != null) {
                 request.header("Authorization", authorization);
             }
-            HttpResponse<byte[]> response = http.send(request.build(),
+            HttpResponse<byte[]> response = HTTP.send(request.build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200) {
                 throw new StoreException(url + " answered " + response.statusCode()
@@ -356,6 +422,8 @@ public final class ArtifactStore {
             return response.body();
         } catch (IOException e) {
             throw new StoreException("download failed: " + url, e);
+        } catch (IllegalArgumentException e) {
+            throw new StoreException("invalid URL " + url + ": " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new StoreException("download interrupted: " + url, e);

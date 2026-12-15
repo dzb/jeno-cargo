@@ -48,8 +48,7 @@ public final class LockFile {
         return out.toString();
     }
 
-    /** Escapes a TOML basic string — ids, versions and URLs never carry
-     *  control characters, but a quote or backslash in a URL must survive. */
+    /** Escapes a TOML basic string — quotes, backslashes and control characters. */
     private static String string(String value) {
         StringBuilder out = new StringBuilder("\"");
         for (int i = 0; i < value.length(); i++) {
@@ -57,7 +56,18 @@ public final class LockFile {
             switch (c) {
                 case '"' -> out.append("\\\"");
                 case '\\' -> out.append("\\\\");
-                default -> out.append(c);
+                case '\b' -> out.append("\\b");
+                case '\t' -> out.append("\\t");
+                case '\n' -> out.append("\\n");
+                case '\f' -> out.append("\\f");
+                case '\r' -> out.append("\\r");
+                default -> {
+                    if (c < 0x20 || c == 0x7F) {
+                        out.append(String.format("\\u%04X", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
             }
         }
         return out.append('"').toString();

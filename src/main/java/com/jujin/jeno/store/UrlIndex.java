@@ -63,20 +63,39 @@ final class UrlIndex {
 
     /** Records that {@code url} served bytes with this digest. Best-effort. */
     void record(String url, String digest) {
+        Path temp = null;
         try {
             Files.createDirectories(directory);
             Path entry = entry(url);
-            Path temp = Files.createTempFile(directory, "idx-", ".tmp");
+            try {
+                if (Files.isRegularFile(entry)
+                        && digest.equals(Files.readString(entry, StandardCharsets.US_ASCII).strip())) {
+                    return;  // already recorded; local-file re-reads must stay cheap
+                }
+            } catch (IOException ignored) {
+                // unreadable old entry: overwrite it below
+            }
+            temp = Files.createTempFile(directory, "idx-", ".tmp");
             Files.writeString(temp, digest + "\n", StandardCharsets.US_ASCII);
             // atomic: a half-written entry would be a wrong answer, not a slow one
             try {
-                Files.move(temp, entry, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                Files.move(temp, entry, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             } catch (java.nio.file.AtomicMoveNotSupportedException e) {
                 Files.move(temp, entry, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
+            temp = null;
         } catch (IOException e) {
             // The index is an optimization: failing to write it must not fail
             // a fetch that already succeeded. The next run simply re-downloads.
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the failed index staging file
+                }
+            }
         }
     }
 

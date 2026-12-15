@@ -111,6 +111,12 @@ public final class SourceMirrors {
             throw new IllegalArgumentException("cannot read Jeno mirrors from " + file
                     + " — " + e.getMessage(), e);
         }
+        for (String key : root.keySet()) {
+            if (!key.equals("mirrors")) {
+                throw new IllegalArgumentException(file + ": unknown section [" + key
+                        + "] — allowed: mirrors");
+            }
+        }
         Object mirrors = root.get("mirrors");
         if (mirrors == null) {
             return List.of();
@@ -122,6 +128,26 @@ public final class SourceMirrors {
         for (Map.Entry<?, ?> entry : table.entrySet()) {
             String rawPrefix = String.valueOf(entry.getKey());
             String prefix = base(rawPrefix, file);
+            URI prefixUri;
+            try {
+                prefixUri = URI.create(prefix);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " is not a valid URL");
+            }
+            if (prefixUri.getRawUserInfo() != null) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " must not embed credentials — use credentials.toml");
+            }
+            if (prefixUri.getHost() == null) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " must name a host");
+            }
+            if (!"http".equalsIgnoreCase(prefixUri.getScheme())
+                    && !"https".equalsIgnoreCase(prefixUri.getScheme())) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " must be an http:// or https:// URL");
+            }
             List<String> replacements = replacements(entry.getValue(), file, rawPrefix);
             byPrefix.put(prefix, new Rule(prefix, replacements));
         }
@@ -162,6 +188,15 @@ public final class SourceMirrors {
             if (uri.getScheme() == null || uri.getHost() == null) {
                 throw new IllegalArgumentException(file + ": mirrors." + key
                         + " must name an absolute URL, got " + valueString);
+            }
+            if (!"http".equalsIgnoreCase(uri.getScheme())
+                    && !"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new IllegalArgumentException(file + ": mirrors." + key
+                        + " must be an http:// or https:// URL, got " + valueString);
+            }
+            if (uri.getRawUserInfo() != null) {
+                throw new IllegalArgumentException(file + ": mirrors." + key
+                        + " must not embed credentials — use credentials.toml");
             }
             result.add(mirror);
         }

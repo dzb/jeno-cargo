@@ -47,9 +47,12 @@ class StoreTest {
                     stored.getFileName().toString().replace(".jar", ""),
                     "the store file is named by the content digest");
             assertEquals(ArtifactStore.sha256(jar), store.digestOf(url));
-            assertEquals("r-xr-xr-x", PosixFilePermissions.toString(
-                            Files.getPosixFilePermissions(stored)),
-                    "a stored artifact is read-only and executable-as-zip");
+            if (Files.getFileAttributeView(stored,
+                    java.nio.file.attribute.PosixFileAttributeView.class) != null) {
+                assertEquals("r-xr-xr-x", PosixFilePermissions.toString(
+                                Files.getPosixFilePermissions(stored)),
+                        "a stored artifact is read-only and executable-as-zip");
+            }
             assertTrue(Files.readString(stored).startsWith("jar-bytes"));
 
             // a second ensure must not reach the network again
@@ -58,6 +61,72 @@ class StoreTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void concurrentEnsuresOfOneUrlShareTheStoreLockWithoutOverlappingErrors() throws Exception {
+        byte[] jar = "concurrent-jar-bytes".getBytes();
+        int threads = 4;
+        var hits = new AtomicInteger();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.setExecutor(pool);
+        server.createContext("/race.jar", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(200, jar.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(jar);
+            }
+        });
+        server.start();
+        try {
+            ArtifactStore store = new ArtifactStore(temp.resolve("race-store"));
+            String url = "http://localhost:" + server.getAddress().getPort() + "/race.jar";
+            var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            Thread[] workers = new Thread[threads];
+            Path[] results = new Path[threads];
+            for (int i = 0; i < threads; i++) {
+                int index = i;
+                workers[i] = new Thread(() -> {
+                    try {
+                        results[index] = store.ensure(url, ArtifactStore.Kind.JAR);
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                });
+                workers[i].start();
+            }
+            for (Thread worker : workers) {
+                worker.join(10_000);
+                assertTrue(!worker.isAlive(), "worker finished without deadlock");
+            }
+            assertEquals(null, failure.get(),
+                    failure.get() == null ? "" : failure.get().toString());
+            Path expected = temp.resolve("race-store").resolve(
+                    ArtifactStore.sha256(jar) + ".jar");
+            for (Path result : results) {
+                assertEquals(expected, result);
+            }
+            assertTrue(Files.readString(expected).equals("concurrent-jar-bytes"));
+            assertEquals(1, hits.get(), "callers in one JVM share a single download");
+        } finally {
+            server.stop(0);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void changingALocalFileIsNotMaskedByTheTextCache() throws Exception {
+        Path local = temp.resolve("local.meta");
+        Files.writeString(local, "first");
+        ArtifactStore store = new ArtifactStore(temp.resolve("text-cache-store"));
+        String url = local.toUri().toString();
+
+        assertEquals("first", store.readText(url, ArtifactStore.Kind.POM));
+
+        Files.writeString(local, "second");
+        assertEquals("second", store.readText(url, ArtifactStore.Kind.POM),
+                "local files are re-read and re-hashed; the cache is keyed by immutable store path");
     }
 
     @Test
@@ -79,6 +148,14 @@ class StoreTest {
         StoreException ex = assertThrows(StoreException.class,
                 () -> store.ensure("http://example.com/lib-1.0.jar", ArtifactStore.Kind.JAR));
         assertTrue(ex.getMessage().contains("only https"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void aMalformedUrlIsAStoreExceptionNotAnUncheckedParserError() {
+        ArtifactStore store = new ArtifactStore(temp.resolve("store"));
+        StoreException ex = assertThrows(StoreException.class,
+                () -> store.ensure("https://[bad", ArtifactStore.Kind.JAR));
+        assertTrue(ex.getMessage().contains("invalid URL"), "got: " + ex.getMessage());
     }
 
     @Test

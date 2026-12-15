@@ -111,12 +111,14 @@ class DevScopeLockTest {
 
     private static ResolvedGraph.ResolvedArtifact artifact(String id, Scope scope) {
         return new ResolvedGraph.ResolvedArtifact(id, "1.0.0", Species.CENTRAL, "central",
-                "https://repo.maven.apache.org/maven2/x.jar", null, 1, false, scope);
+                "https://repo.maven.apache.org/maven2/" + id.replace(':', '/') + "/1.0.0/x.jar",
+                null, 1, false, scope);
     }
 
     private static ResolvedGraph.ResolvedArtifact declared(String id, Scope scope) {
         return new ResolvedGraph.ResolvedArtifact(id, "1.0.0", Species.CENTRAL, "central",
-                "https://repo.maven.apache.org/maven2/x.jar", null, 1, true, scope);
+                "https://repo.maven.apache.org/maven2/" + id.replace(':', '/') + "/1.0.0/x.jar",
+                null, 1, true, scope);
     }
 
     private static LockedArtifact byId(List<LockedArtifact> artifacts, String id) {

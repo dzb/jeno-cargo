@@ -116,7 +116,7 @@ public final class DescriptorReader {
         String summary = optionalString(projectSection, "project", "summary");
         String homepage = optionalString(projectSection, "project", "homepage");
         String license = optionalString(projectSection, "project", "license");
-        if (homepage != null && !homepage.startsWith("https://")) {
+        if (homepage != null && !ProjectReader.isHttpsUrl(homepage)) {
             throw new ProjectException("descriptor [project].homepage must be an https URL, got "
                     + homepage);
         }
@@ -144,6 +144,10 @@ public final class DescriptorReader {
                             + " retracts its own version " + expectedVersion
                             + " — a release never retracts itself (SPEC.md §3.4)");
                 }
+                if (!com.jujin.jeno.resolve.Versions.isNativeSemver(entry.getKey())) {
+                    throw new ProjectException("descriptor [retract] key '" + entry.getKey()
+                            + "' must be a jeno-native semver version (SPEC.md §3.4)");
+                }
                 retract.put(entry.getKey(), requireString(retractSection, "retract", entry.getKey()));
             }
         }
@@ -160,6 +164,10 @@ public final class DescriptorReader {
         if (!(value instanceof String string) || string.isBlank()) {
             throw new ProjectException("descriptor [" + sectionName + "]." + key
                     + " must be a non-blank string when present");
+        }
+        if (string.chars().anyMatch(Character::isISOControl)) {
+            throw new ProjectException("descriptor [" + sectionName + "]." + key
+                    + " must not contain control characters");
         }
         return string;
     }
@@ -194,6 +202,10 @@ public final class DescriptorReader {
         if (!(value instanceof Long integer)) {
             throw new ProjectException("descriptor [" + sectionName + "]." + key
                     + " must be an integer");
+        }
+        if (integer < 1 || integer > 100) {
+            throw new ProjectException("descriptor [" + sectionName + "]." + key
+                    + " must be between 1 and 100, got " + integer);
         }
         return integer.intValue();
     }

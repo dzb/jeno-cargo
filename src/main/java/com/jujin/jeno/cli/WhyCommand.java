@@ -95,9 +95,11 @@ public final class WhyCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new WhyCommand(store, pomSource, descriptorSource, dir)
-                        .execute(rest));
+        WorkspaceRun.Child route = (dir, rest) ->
+                new WhyCommand(store, pomSource, descriptorSource, dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("why", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -106,6 +108,16 @@ public final class WhyCommand implements Command {
         for (String arg : args) {
             if (arg.equals("--json")) {
                 continue;
+            }
+            if (arg.startsWith("-") && arg.length() > 1) {
+                String message = "unknown why option '" + arg
+                        + "' — why takes exactly one id";
+                if (json) {
+                    JsonResult.error("why", 2, "USAGE", message).emit(2);
+                } else {
+                    System.err.println(Ui.errPrefix() + message);
+                }
+                return 2;
             }
             if (target != null) {
                 String message = "why takes exactly one id — got '" + arg + "'";
@@ -140,6 +152,16 @@ public final class WhyCommand implements Command {
                 System.err.println(Ui.errPrefix() + message);
             }
             return 1;
+        } catch (LegacyNames.LegacyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = "jeno.toml is invalid — " + e.getMessage();
+            if (json) {
+                JsonResult.error("why", 1, "MANIFEST_INVALID", message).emit(1);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
+            }
+            return 1;
         }
         ResolvedGraph graph;
         try {
@@ -149,6 +171,17 @@ public final class WhyCommand implements Command {
                 JsonResult.error("why", 1, "LOCK_STALE", e.getMessage()).emit(1);
             } else {
                 System.err.println(Ui.errPrefix() + e.getMessage());
+            }
+            return 1;
+        } catch (LegacyNames.LegacyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName() : e.getMessage();
+            if (json) {
+                JsonResult.error("why", 1, "RESOLVE_FAILED", message).emit(1);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
             }
             return 1;
         }
@@ -172,7 +205,7 @@ public final class WhyCommand implements Command {
             return 0;
         }
 
-        List<TracedPath> paths = paths(graph, target);
+        List<TracedPath> paths = paths(graph, target, project);
         if (json) {
             JsonObject identity = JsonUtils.object();
             identity.put("id", artifact.id());
@@ -240,53 +273,86 @@ public final class WhyCommand implements Command {
     /** One path plus whether each transition is an explicit API edge. */
     private record TracedPath(List<String> nodes, List<Boolean> apiEdges) {}
 
-    /** Every simple path from a declared root to {@code target}. */
-    private static List<TracedPath> paths(ResolvedGraph graph, String target) {
+    /**
+     * A dense graph can have exponentially many simple paths; refuse to
+     * allocate unbounded output and point at the smaller diagnostic instead.
+     */
+    private static final int MAX_PATHS = 10_000;
+
+    /** Every simple path from a declared root (main, dev or processor) to {@code target}. */
+    private static List<TracedPath> paths(ResolvedGraph graph, String target, JenoProject project) {
+        Map<String, ResolvedGraph.ResolvedArtifact> byId = new java.util.HashMap<>();
+        for (ResolvedGraph.ResolvedArtifact artifact : graph.artifacts()) {
+            byId.put(artifact.id(), artifact);
+        }
+        java.util.Set<String> rootIds = new java.util.LinkedHashSet<>();
+        for (com.jujin.jeno.project.Requirement requirement : project.requirements()) {
+            rootIds.add(requirement.id());
+        }
+        for (com.jujin.jeno.project.Requirement requirement : project.devRequirements()) {
+            rootIds.add(requirement.id());
+        }
+        for (com.jujin.jeno.project.Requirement requirement : project.processorRequirements()) {
+            rootIds.add(requirement.id());
+        }
         List<TracedPath> found = new ArrayList<>();
-        for (ResolvedGraph.ResolvedArtifact root : graph.direct()) {
+        for (String rootId : rootIds) {
+            ResolvedGraph.ResolvedArtifact root = byId.get(rootId);
+            if (root == null) {
+                continue;
+            }
             List<String> rootPath = List.of(display(root));
             if (root.id().equals(target)) {
                 found.add(new TracedPath(rootPath, List.of()));
                 continue;
             }
-            collect(graph, root.id(), target, graph.edges(), rootPath,
-                    new ArrayList<>(), found, 32);
+            java.util.Set<String> onPath = new java.util.HashSet<>();
+            onPath.add(root.id());
+            collect(byId, root.id(), target, graph.edges(), graph.apiEdges(), rootPath,
+                    new ArrayList<>(), found, Math.max(1, graph.artifacts().size() + 1),
+                    onPath);
         }
         return found;
     }
 
-    private static void collect(ResolvedGraph graph, String current, String target,
-                                Map<String, List<String>> edges, List<String> path,
-                                List<Boolean> apiEdges, List<TracedPath> found, int budget) {
+    private static void collect(Map<String, ResolvedGraph.ResolvedArtifact> byId,
+                                String current, String target,
+                                Map<String, List<String>> edges,
+                                Map<String, Set<String>> apiEdges,
+                                List<String> path, List<Boolean> pathApiEdges,
+                                List<TracedPath> found, int budget,
+                                Set<String> onPath) {
         if (budget <= 0) {
             return;  // defensive: a graph that deep has already failed the budget
         }
         for (String child : edges.getOrDefault(current, List.of())) {
+            ResolvedGraph.ResolvedArtifact childArtifact = byId.get(child);
+            String childDisplay = childArtifact == null ? child : display(childArtifact);
             List<String> next = new ArrayList<>(path);
-            next.add(display(graph, child));
-            List<Boolean> nextApiEdges = new ArrayList<>(apiEdges);
-            nextApiEdges.add(graph.apiEdges().getOrDefault(current, Set.of()).contains(child));
-            if (child.equals(target)) {
-                found.add(new TracedPath(List.copyOf(next), List.copyOf(nextApiEdges)));
-                continue;
-            }
-            if (path.contains(child)) {
+            next.add(childDisplay);
+            List<Boolean> nextApiEdges = new ArrayList<>(pathApiEdges);
+            nextApiEdges.add(apiEdges.getOrDefault(current, Set.of()).contains(child));
+            if (!onPath.add(child)) {
                 continue;  // a cycle cannot be on a simple path to the target
             }
-            collect(graph, child, target, edges, next, nextApiEdges, found, budget - 1);
+            if (child.equals(target)) {
+                if (found.size() >= MAX_PATHS) {
+                    throw new IllegalStateException("more than " + MAX_PATHS
+                            + " introduction paths lead to '" + target
+                            + "' — use jeno tree or [overrides] to narrow the graph");
+                }
+                found.add(new TracedPath(List.copyOf(next), List.copyOf(nextApiEdges)));
+                onPath.remove(child);
+                continue;
+            }
+            collect(byId, child, target, edges, apiEdges, next, nextApiEdges, found,
+                    budget - 1, onPath);
+            onPath.remove(child);
         }
     }
 
     private static String display(ResolvedGraph.ResolvedArtifact artifact) {
         return artifact.id() + "@" + artifact.version();
-    }
-
-    private static String display(ResolvedGraph graph, String id) {
-        return graph.artifacts().stream()
-                .filter(artifact -> artifact.id().equals(id))
-                .findFirst()
-                .map(WhyCommand::display)
-                .orElse(id);
     }
     private static boolean hasModuleOption(List<String> args) {
         return args.stream().anyMatch(arg ->

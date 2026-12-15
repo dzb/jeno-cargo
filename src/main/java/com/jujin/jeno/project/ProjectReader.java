@@ -29,10 +29,13 @@ import java.util.regex.Pattern;
 public final class ProjectReader {
 
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
-    private static final Pattern COORDINATE = Pattern.compile("[^:\\s]+:[^:\\s]+");
+    private static final Pattern COORDINATE =
+            Pattern.compile("[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+");
     private static final Pattern NATIVE_VALUE = Pattern.compile("gh:([^/\\s]+)/([^@\\s]+)@(.+)");
     private static final Pattern TAG = Pattern.compile("[vV]?(\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?)");
     private static final Pattern OWNER = Pattern.compile("[A-Za-z0-9_.-]+");
+    private static final Pattern MAIN_CLASS =
+            Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
 
     /**
      * The sections whose keys are fixed: SPEC.md §2.1 lists every field, so a
@@ -122,18 +125,32 @@ public final class ProjectReader {
                     + "reverse DNS is allowed but not required)");
         }
         String version = requireString(projectSection, "project", "version");
+        if (unsafeText(version) || version.contains("/") || version.contains("\\")) {
+            throw new ProjectException("[project].version must not contain whitespace, control"
+                    + " characters or path separators");
+        }
         String main = projectSection.containsKey("main")
                 ? requireString(projectSection, "project", "main") : null;
+        if (main != null && !MAIN_CLASS.matcher(main).matches()) {
+            throw new ProjectException("[project].main '" + main
+                    + "' must be a Java class name (for example com.example.Main)");
+        }
         // identity facts — optional; they travel into the published descriptor
         String summary = projectSection.containsKey("summary")
                 ? requireString(projectSection, "project", "summary") : null;
+        if (summary != null && summary.chars().anyMatch(Character::isISOControl)) {
+            throw new ProjectException("[project].summary must not contain control characters");
+        }
         String homepage = projectSection.containsKey("homepage")
                 ? requireString(projectSection, "project", "homepage") : null;
-        if (homepage != null && !homepage.startsWith("https://")) {
+        if (homepage != null && !isHttpsUrl(homepage)) {
             throw new ProjectException("[project].homepage must be an https URL, got " + homepage);
         }
         String license = projectSection.containsKey("license")
                 ? requireString(projectSection, "project", "license") : null;
+        if (license != null && license.chars().anyMatch(Character::isISOControl)) {
+            throw new ProjectException("[project].license must not contain control characters");
+        }
 
         Integer javaVersion = null;
         Map<String, Object> javaSection = optionalSection(root, "java");
@@ -213,11 +230,22 @@ public final class ProjectReader {
         Map<String, Object> overridesSection = optionalSection(root, "overrides");
         if (overridesSection != null) {
             for (Map.Entry<String, Object> entry : overridesSection.entrySet()) {
+                if (entry.getKey().isBlank() || unsafeText(entry.getKey())
+                        || entry.getKey().contains("\\")) {
+                    throw new ProjectException("[overrides] dependency name '" + entry.getKey()
+                            + "' must not be blank or contain whitespace/control characters");
+                }
                 if (urlIds.contains(entry.getKey())) {
                     throw new ProjectException("[overrides]." + entry.getKey()
                             + " — a URL dependency has no version to override");
                 }
-                overrides.put(entry.getKey(), requireString(overridesSection, "overrides", entry.getKey()));
+                String pinned = requireString(overridesSection, "overrides", entry.getKey());
+                if (unsafeText(pinned) || pinned.contains("/") || pinned.contains("\\")) {
+                    throw new ProjectException("[overrides]." + entry.getKey()
+                            + " — a version must not contain whitespace, control characters"
+                            + " or path separators");
+                }
+                overrides.put(entry.getKey(), pinned);
             }
         }
 
@@ -225,6 +253,11 @@ public final class ProjectReader {
         Map<String, Object> scriptsSection = optionalSection(root, "scripts");
         if (scriptsSection != null) {
             for (Map.Entry<String, Object> entry : scriptsSection.entrySet()) {
+                if (entry.getKey().isBlank()
+                        || entry.getKey().chars().anyMatch(Character::isISOControl)) {
+                    throw new ProjectException("[scripts] name '" + entry.getKey()
+                            + "' must not be blank or contain control characters");
+                }
                 scripts.put(entry.getKey(), requireString(scriptsSection, "scripts", entry.getKey()));
             }
         }
@@ -516,13 +549,17 @@ public final class ProjectReader {
                 && !raw.startsWith("http://") && !raw.contains(":") && !key.contains(":")) {
             return nativeInNamedRepository(key, raw, null, sibling, where, siblingGroup);
         }
-        if (key.isBlank() || key.contains(" ") || key.contains("\t")) {
+        if (key.isBlank() || unsafeText(key) || key.contains("\\")) {
             throw new ProjectException("[" + where + "] dependency name '" + key
-                    + "' must not be blank or contain whitespace");
+                    + "' must not be blank or contain whitespace/control characters");
         }
         if (!(value instanceof String raw) || raw.isBlank()) {
             throw new ProjectException("[" + where + "] '" + key
                     + "' must be a quoted string (a version, gh: shorthand, or jar URL)");
+        }
+        if (unsafeText(raw)) {
+            throw new ProjectException("[" + where + "] '" + key
+                    + "' must not contain whitespace or control characters");
         }
 
         if (raw.startsWith("gitee:")) {
@@ -569,7 +606,25 @@ public final class ProjectReader {
                     throw new ProjectException("[" + where + "] '" + key
                             + "' — a bare jar URL must use https, got '" + raw + "'");
                 }
-                return new Requirement(key, Species.URL, null, null, null, null,
+                java.net.URI uri;
+                try {
+                    uri = java.net.URI.create(raw);
+                } catch (IllegalArgumentException e) {
+                    throw new ProjectException("[" + where + "] '" + key
+                            + "' — invalid jar URL: " + e.getMessage());
+                }
+                if (uri.getRawUserInfo() != null) {
+                    throw new ProjectException("[" + where + "] '" + key
+                            + "' — a dependency URL must not embed credentials; put them in"
+                            + " credentials.toml instead");
+                }
+                if (uri.getHost() == null || uri.getHost().isBlank()) {
+                    throw new ProjectException("[" + where + "] '" + key
+                            + "' — a bare jar URL must be an absolute URL with a host");
+                }
+                // A URL leaf has no version concept; the internal sentinel keeps
+                // lock/display code total without pretending the URL is a version.
+                return new Requirement(key, Species.URL, null, null, "url", null,
                         raw, null, null, null);
             }
             Requirement absolute = absoluteNative(key, raw, where);
@@ -768,7 +823,32 @@ public final class ProjectReader {
                 repository, repositoryUrl, null, null, null, null, null);
     }
 
+    private static boolean unsafeText(String text) {
+        return text.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c));
+    }
+
+    /** A strict https homepage: absolute URL with a host and no embedded credentials. */
+    static boolean isHttpsUrl(String value) {
+        if (value == null || unsafeText(value)) {
+            return false;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(value);
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && uri.getHost() != null && !uri.getHost().isBlank()
+                    && uri.getRawUserInfo() == null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private static void requireConcreteVersion(String key, String version, String where) {
+        if (version.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))
+                || version.contains("/") || version.contains("\\")) {
+            throw new ProjectException("[" + where + "] '" + key
+                    + "' — a version must not contain whitespace, control characters"
+                    + " or path separators");
+        }
         if (version.contains("${")) {
             throw new ProjectException("[" + where + "] '" + key
                     + "' — jeno.toml does not interpolate properties; versions are literal");

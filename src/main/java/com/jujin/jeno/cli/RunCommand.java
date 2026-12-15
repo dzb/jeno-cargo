@@ -150,6 +150,12 @@ public final class RunCommand implements Command {
 
         String target;
         List<String> rest;
+        if (!args.isEmpty() && args.getFirst().startsWith("-") && !args.getFirst().equals("-")) {
+            System.err.println(Ui.errPrefix() + "unknown run option '" + args.getFirst()
+                    + "' — put jeno flags before the target, and program arguments after it"
+                    + " or after --");
+            return 2;
+        }
         if (args.isEmpty()) {
             target = project.main();
             rest = List.copyOf(passthrough);
@@ -170,12 +176,12 @@ public final class RunCommand implements Command {
         // ergonomic entry point, the main class is the mechanical one.
         String scriptCommand = project.scripts().get(target);
         if (scriptCommand != null) {
-            return runScript(target, scriptCommand, rest);
+            return runScript(project, target, scriptCommand, rest);
         }
 
         String classpath;
         try {
-            classpath = classpath();
+            classpath = classpath(project);
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -194,7 +200,8 @@ public final class RunCommand implements Command {
     // [scripts]
     // ------------------------------------------------------------------
 
-    private int runScript(String name, String scriptCommand, List<String> rest) {
+    private int runScript(JenoProject project, String name, String scriptCommand,
+                          List<String> rest) {
         // The classpath is handed to the script rather than imposed on it: a
         // script may launch java itself, run a test tool, or ignore this
         // entirely. Absent a lockfile or build output the variables are simply
@@ -202,8 +209,11 @@ public final class RunCommand implements Command {
         Map<String, String> environment = new LinkedHashMap<>();
         environment.put("JENO_HOME", projectDir.toAbsolutePath().toString());
         try {
-            String classpath = classpath();
+            String classpath = classpath(project);
             environment.put("JENO_CLASSPATH", classpath);
+        } catch (LockedDeclarations.StaleException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
+            return 1;
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + "running '" + name + "' without JENO_CLASSPATH — " + e.getMessage());
         }
@@ -227,7 +237,7 @@ public final class RunCommand implements Command {
      * {@code target/classes} followed by every MAIN jar in the closure.
      * Throws with a next action when the build or the lockfile is missing.
      */
-    private String classpath() {
+    private String classpath(JenoProject project) {
         Path output = projectDir.resolve(OUTPUT);
         if (!Files.isDirectory(output)) {
             throw new IllegalStateException(output + " is missing — run jeno build first");
@@ -242,6 +252,7 @@ public final class RunCommand implements Command {
         } catch (IOException e) {
             throw new IllegalStateException("cannot read jeno.lock", e);
         }
+        LockedDeclarations.require(project, locked);
 
         return ClasspathAssembler.of(ClasspathAssembler.Mode.RUN, projectDir, store,
                 ClasspathAssembler.Input.run(locked)).joined();
@@ -257,12 +268,20 @@ public final class RunCommand implements Command {
         if (environment != null) {
             builder.environment().putAll(environment);
         }
+        Process process = null;
         try {
-            return builder.start().waitFor();
+            process = builder.start();
+            return process.waitFor();
         } catch (IOException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             System.err.println(Ui.errPrefix() + "cannot " + what + " — is a shell/Java on the PATH?");
             return 1;
         } catch (InterruptedException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             return 1;
         }

@@ -135,7 +135,7 @@ class JenoLocalRepositoryTest {
 
             [deps]
             "widget" = "mine:0.1.0"
-            """.formatted(repository));
+            """.formatted(TestToml.escape(repository)));
         Files.createDirectories(consumer.resolve("src/main/java/consumer"));
         Files.writeString(consumer.resolve("src/main/java/consumer/App.java"),
                 "package consumer; public final class App {}");

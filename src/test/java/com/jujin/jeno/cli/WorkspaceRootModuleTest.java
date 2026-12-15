@@ -88,6 +88,51 @@ class WorkspaceRootModuleTest {
     }
 
     @Test
+    void jsonSelectorErrorsAreStructuredDocuments() {
+        Result bad = run(new AuditCommand(root), "--json", "--module", "nope");
+        assertEquals(2, bad.exit());
+        assertEquals("", bad.err());
+        var badJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(bad.out());
+        assertEquals("USAGE",
+                badJson.getArray("diagnostics").getObject(0).getString("code"));
+
+        Result missing = run(new AuditCommand(root), "--json", "--module");
+        assertEquals(2, missing.exit());
+        assertEquals("", missing.err());
+        var missingJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(missing.out());
+        assertEquals("USAGE",
+                missingJson.getArray("diagnostics").getObject(0).getString("code"));
+        assertTrue(missingJson.getArray("diagnostics").getObject(0).getString("message")
+                .contains("--module needs a module path"), missing.out());
+
+        Result outside = run(new AuditCommand(module), "--json", "--module", "libs/core");
+        assertEquals(2, outside.exit());
+        assertEquals("", outside.err());
+        var outsideJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(outside.out());
+        assertEquals("MODULE_WITHOUT_WORKSPACE",
+                outsideJson.getArray("diagnostics").getObject(0).getString("code"));
+
+        Result why = run(new WhyCommand(null, null, null, root),
+                "--json", "--module", "nope");
+        assertEquals(2, why.exit());
+        assertEquals("", why.err());
+        assertEquals("USAGE", com.jujin.freeway.commons.json.JsonUtils
+                .parseObject(why.out()).getArray("diagnostics").getObject(0).getString("code"));
+    }
+
+    @Test
+    void duplicateOrBlankModuleSelectorsAreUsageErrors() {
+        Result duplicate = run(new AuditCommand(root),
+                "--module", "libs/core", "--module", "libs/core");
+        assertEquals(2, duplicate.exit());
+        assertTrue(duplicate.err().contains("--module may be given only once"), duplicate.err());
+
+        Result blank = run(new AuditCommand(root), "--module=");
+        assertEquals(2, blank.exit());
+        assertTrue(blank.err().contains("--module needs a module path"), blank.err());
+    }
+
+    @Test
     void moduleOutsideAWorkspaceIsAUsageError() {
         Result result = run(new AuditCommand(module), "--module", "libs/core");
 

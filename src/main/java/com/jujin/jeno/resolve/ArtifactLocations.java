@@ -39,18 +39,43 @@ public final class ArtifactLocations {
      * making the root an explicit parameter through the resolver/store is its
      * own change.
      */
-    private static Path projectRoot = Path.of("").toAbsolutePath().normalize();
+    private static volatile Path projectRoot = Path.of("").toAbsolutePath().normalize();
+
+    /**
+     * Per-thread workspace scope. Nested workspace/module work may overlap in
+     * one JVM (for example concurrent embedding or tests), so the module root
+     * is scoped to the thread running that module instead of mutating the
+     * process-wide default.
+     */
+    private static final ThreadLocal<Path> SCOPED_ROOT = new ThreadLocal<>();
 
     /**
      * Points this process at a project. The CLI calls it once for the working
-     * directory; workspace orchestration calls it per module (see above).
+     * directory.
      */
     public static void useProjectRoot(Path projectDir) {
         projectRoot = projectDir.toAbsolutePath().normalize();
     }
 
     public static Path projectRoot() {
-        return projectRoot;
+        Path scoped = SCOPED_ROOT.get();
+        return scoped != null ? scoped : projectRoot;
+    }
+
+    /** Runs {@code body} with the project root scoped to this thread. */
+    public static <T> T withProjectRoot(Path projectDir,
+                                        java.util.function.Supplier<T> body) {
+        Path previous = SCOPED_ROOT.get();
+        SCOPED_ROOT.set(projectDir.toAbsolutePath().normalize());
+        try {
+            return body.get();
+        } finally {
+            if (previous == null) {
+                SCOPED_ROOT.remove();
+            } else {
+                SCOPED_ROOT.set(previous);
+            }
+        }
     }
 
     /** Maven Central's effective base — overridable by {@code -Djeno.central.base} (mirrors, tests). */

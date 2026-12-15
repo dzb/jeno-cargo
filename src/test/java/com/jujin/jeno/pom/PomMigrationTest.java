@@ -109,6 +109,23 @@ class PomMigrationTest {
     }
 
     @Test
+    void malformedRemoteParentCoordinatesAreReportedBeforeAnyFetch() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <parent>
+                <groupId>../escape</groupId>
+                <artifactId>parent</artifactId>
+                <version>1.0.0</version>
+              </parent>
+              <artifactId>child</artifactId>
+            </project>
+            """);
+
+        assertTrue(result.notes().stream().anyMatch(n -> n.contains("invalid coordinates")),
+                result.notes().toString());
+    }
+
+    @Test
     void theParentCoordinateIsFilledInAndReported() {
         PomMigration.Result result = PomMigration.translate("""
             <project>
@@ -1244,6 +1261,31 @@ class PomMigrationTest {
             """);
         assertFalse(result.mjToml().contains("processors"), result.mjToml());
         assertTrue(result.notes().stream().anyMatch(n -> n.contains("unresolved group")),
+                result.notes().toString());
+    }
+
+    @Test
+    void aVersionRangeIsReportedAndAnInvalidProjectNameIsNormalized() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>My_Shop</artifactId>
+              <version>1.0.0</version>
+              <dependencies>
+                <dependency>
+                  <groupId>org.example</groupId>
+                  <artifactId>ranged</artifactId>
+                  <version>[1.0,2.0)</version>
+                </dependency>
+              </dependencies>
+            </project>
+            """);
+
+        assertTrue(result.mjToml().contains("name = \"my-shop\""), result.mjToml());
+        assertFalse(result.mjToml().contains("org.example:ranged"), result.mjToml());
+        assertTrue(result.notes().stream().anyMatch(n -> n.contains("version range")),
+                result.notes().toString());
+        assertTrue(result.notes().stream().anyMatch(n -> n.contains("not a valid jeno name")),
                 result.notes().toString());
     }
 }

@@ -168,11 +168,17 @@ public final class PackageCommand implements Command {
             if (arg.equals("--uber")) {
                 uber = true;
             } else if (arg.equals("--main")) {
-                if (i + 1 >= args.size()) {
+                if (i + 1 >= args.size() || args.get(i + 1).isBlank()
+                        || args.get(i + 1).startsWith("-")) {
                     System.err.println(Ui.errPrefix() + "--main needs the main class name");
                     return 2;
                 }
                 mainClass = args.get(++i);
+                if (!mainClass.matches("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*")) {
+                    System.err.println(Ui.errPrefix() + "--main '" + mainClass
+                            + "' must be a Java class name (for example com.example.Main)");
+                    return 2;
+                }
             } else {
                 System.err.println(Ui.errPrefix() + "unknown package option '" + arg + "'");
                 return 2;
@@ -201,11 +207,18 @@ public final class PackageCommand implements Command {
                 return 1;
             }
             project = ProjectReader.parse(Files.readString(mjToml));
+            if (!com.jujin.jeno.resolve.Versions.isNativeSemver(project.version())) {
+                System.err.println(Ui.errPrefix() + "project version '" + project.version()
+                        + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                        + " — package requires semver");
+                return 1;
+            }
             if (!Files.exists(mjLock)) {
                 System.err.println(Ui.errPrefix() + "no jeno.lock — run jeno lock first");
                 return 1;
             }
             locked = LockFileReader.read(Files.readString(mjLock));
+            LockedDeclarations.require(project, locked);
             substitutions = Substitutions.forProject(projectDir);
             jars = store.verifiedJars(locked,
                     artifact -> substitutions.find(artifact.id()) != null);
@@ -249,11 +262,15 @@ public final class PackageCommand implements Command {
             return 1;
         }
 
+        Path temp = null;
         try {
             DistOutput.clear(output);
             Files.createDirectories(output.getParent());
+            temp = Files.createTempFile(output.getParent(), ".plain-", ".tmp");
+            com.jujin.jeno.store.PosixPermissions.trySet(temp,
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
             try (var out = new java.util.zip.ZipOutputStream(
-                    Files.newOutputStream(output))) {
+                    Files.newOutputStream(temp))) {
                 var manifest = new java.util.jar.Manifest();
                 var attrs = manifest.getMainAttributes();
                 attrs.put(java.util.jar.Attributes.Name.MANIFEST_VERSION, "1.0");
@@ -262,7 +279,8 @@ public final class PackageCommand implements Command {
                 }
                 attrs.put(new java.util.jar.Attributes.Name("Built-By"), "Jeno");
                 attrs.put(new java.util.jar.Attributes.Name("Implementation-Title"), name);
-                attrs.put(new java.util.jar.Attributes.Name("Implementation-Version"), version);
+                attrs.put(new java.util.jar.Attributes.Name("Implementation-Version"),
+                        version);
                 if (Files.isDirectory(classes.resolve("META-INF/versions"))) {
                     attrs.put(java.util.jar.Attributes.Name.MULTI_RELEASE, "true");
                 }
@@ -281,14 +299,31 @@ public final class PackageCommand implements Command {
                         String entry = classes.relativize(file).toString().replace('\\', '/');
                         if (!entry.equals("META-INF/MANIFEST.MF")) {
                             ZipEntries.ensureParentDirectories(out, directories, entry);
-                            writeEntry(out, entry, Files.readAllBytes(file));
+                            out.putNextEntry(ZipEntries.entry(entry));
+                            Files.copy(file, out);
+                            out.closeEntry();
                         }
                     }
                 }
             }
+            try {
+                Files.move(temp, output, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING);
+            }
+            temp = null;
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "packaging failed: " + e.getMessage());
             return 1;
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the failed staging jar
+                }
+            }
         }
 
         System.out.println(Ui.ok("packaged " + output
@@ -358,41 +393,4 @@ public final class PackageCommand implements Command {
     // shared helpers
     // ------------------------------------------------------------------
 
-    private static void writeEntry(java.util.zip.ZipOutputStream out, String name,
-                                   byte[] bytes) throws IOException {
-        out.putNextEntry(ZipEntries.entry(name));
-        out.write(bytes);
-        out.closeEntry();
-    }
-
-    private static boolean isSignature(String name) {
-        return name.startsWith("META-INF/")
-                && (name.endsWith(".SF") || name.endsWith(".RSA")
-                        || name.endsWith(".DSA") || name.endsWith(".EC"));
-    }
-
-    private static boolean isModuleInfo(String name) {
-        return name.equals("module-info.class")
-                || (name.startsWith("META-INF/versions/")
-                        && name.endsWith("/module-info.class"));
-    }
-
-    private static Set<String> serviceLines(byte[] bytes) {
-        Set<String> lines = new LinkedHashSet<>();
-        for (String line : new String(bytes).split("\r?\n")) {
-            String stripped = line.strip();
-            if (!stripped.isEmpty() && !stripped.startsWith("#")) {
-                lines.add(stripped);
-            }
-        }
-        return lines;
-    }
-
-    private static String originalName(LockedArtifact artifact) {
-        String url = artifact.url();
-        String name = url.substring(url.lastIndexOf('/') + 1);
-        return name.isBlank() || !name.contains(".")
-                ? artifact.sha256().substring(0, 12) + ".jar"
-                : name;
-    }
 }

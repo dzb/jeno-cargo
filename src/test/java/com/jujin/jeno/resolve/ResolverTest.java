@@ -708,6 +708,69 @@ class ResolverTest {
     }
 
     @Test
+    void anOverrideExpandsThePinnedVersionsOwnDependencyClosure() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 4
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+
+            [overrides]
+            "org.example:lib-x" = "1.5.0"
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>lib-x</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:lib-x:1.0.0", pom("org.example", "lib-x", "1.0.0", ""),
+                "org.example:lib-x:1.5.0", pom("org.example", "lib-x", "1.5.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>lib-y</artifactId>
+                        <version>2.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:lib-y:2.0.0", pom("org.example", "lib-y", "2.0.0", "")),
+            descriptorSource());
+
+        assertEquals("1.5.0", artifact(graph, "org.example:lib-x").version());
+        assertEquals("2.0.0", artifact(graph, "org.example:lib-y").version(),
+                "the dependencies of the forced version are in the closed graph");
+        assertTrue(graph.edges().get("org.example:lib-x").contains("org.example:lib-y"));
+    }
+
+    @Test
+    void aBareUrlLeafResolvesWithoutAVersion() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            vendored = "https://cdn.example.com/vendored-1.0.jar"
+            """), pomSource(), descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact leaf = artifact(graph, "vendored");
+        assertEquals(com.jujin.jeno.project.Species.URL, leaf.species());
+        assertEquals("url", leaf.version(), "a URL leaf has no version concept");
+        assertEquals("url", leaf.source());
+        assertEquals("https://cdn.example.com/vendored-1.0.jar", leaf.jarUrl());
+        assertEquals(null, leaf.metadataUrl());
+    }
+
+    @Test
     void anOverrideMayPinADeclaredDependencyAtItsOwnVersion() {
         ResolvedGraph graph = Resolver.resolve(project("""
             [project]
@@ -1085,9 +1148,89 @@ class ResolverTest {
                 "the retracted candidate is out; the surviving maximum wins");
     }
 
+    @Test
+    void anOverridePinnedAtARetractedVersionIsAllowedWithAWarning() {
+        java.io.PrintStream originalErr = System.err;
+        java.io.ByteArrayOutputStream errors = new java.io.ByteArrayOutputStream();
+        ResolvedGraph graph;
+        try {
+            System.setErr(new java.io.PrintStream(errors, true,
+                    java.nio.charset.StandardCharsets.UTF_8));
+            graph = Resolver.resolve(project("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                lib-x = "gh:acme/lib-x@v1.0.0"
+                lib-y = "gh:acme/lib-y@v1.0.0"
+
+                [overrides]
+                mylib = "1.0.0"
+                """), pomSource(), descriptorSource(
+                    "https://github.com/acme/lib-x/releases/download/v1.0.0/lib-x-1.0.0.jeno.toml", """
+                    [project]
+                    name = "lib-x"
+                    version = "1.0.0"
+
+                    [deps]
+                    mylib = "gh:acme/mylib@v1.0.0"
+                    """,
+                    "https://github.com/acme/lib-y/releases/download/v1.0.0/lib-y-1.0.0.jeno.toml", """
+                    [project]
+                    name = "lib-y"
+                    version = "1.0.0"
+
+                    [deps]
+                    mylib = "gh:acme/mylib@v1.1.0"
+                    """,
+                    "https://github.com/acme/mylib/releases/download/v1.0.0/mylib-1.0.0.jeno.toml", """
+                    [project]
+                    name = "mylib"
+                    version = "1.0.0"
+                    """,
+                    "https://github.com/acme/mylib/releases/download/v1.1.0/mylib-1.1.0.jeno.toml", """
+                    [project]
+                    name = "mylib"
+                    version = "1.1.0"
+
+                    [retract]
+                    "1.0.0" = "corrupts data"
+                    """));
+        } finally {
+            System.setErr(originalErr);
+        }
+
+        assertEquals("1.0.0", artifact(graph, "mylib").version(),
+                "an explicit override beats author retraction");
+        String warning = errors.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(warning.contains("retracted") && warning.contains("corrupts data"),
+                "the retraction is still reported: " + warning);
+    }
+
     // ------------------------------------------------------------------
     // strict visibility
     // ------------------------------------------------------------------
+
+    @Test
+    void aProcessorDeclarationContradictingItsOverrideIsRejected() {
+        ResolveException error = assertThrows(ResolveException.class, () ->
+                Resolver.resolve(project("""
+                    [project]
+                    name = "demo"
+                    version = "0.1.0"
+
+                    [build]
+                    processors = ["com.example:proc:1.0.0"]
+
+                    [overrides]
+                    "com.example:proc" = "1.0.1"
+                    """), pomSource(), descriptorSource()));
+
+        assertTrue(error.getMessage().contains("[build].processors"),
+                error.getMessage());
+        assertTrue(error.getMessage().contains("pinned at 1.0.1"), error.getMessage());
+    }
 
     @Test
     void apiEdgesAddOneExplicitlyExportedLayerToCompileVisibility() {

@@ -83,12 +83,6 @@ public final class RemoveCommand implements Command {
         if (!json) {
             return executeHuman(cleaned);
         }
-        if (cleaned.size() != 1) {
-            JsonResult.error("remove", 2, "USAGE",
-                    "remove needs exactly one dependency id — jeno remove \"group:artifact\"")
-                    .emit(2);
-            return 2;
-        }
 
         Path moduleDir = projectDir;
         List<String> moduleArgs = cleaned;
@@ -116,12 +110,27 @@ public final class RemoveCommand implements Command {
                     "--module is only used at a workspace root").emit(2);
             return 2;
         }
+        for (String arg : moduleArgs) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                JsonResult.error("remove", 2, "USAGE",
+                        "unknown remove option '" + arg
+                                + "' — remove takes exactly one dependency id").emit(2);
+                return 2;
+            }
+        }
+        if (moduleArgs.size() != 1) {
+            JsonResult.error("remove", 2, "USAGE",
+                    "remove needs exactly one dependency id — jeno remove \"group:artifact\"")
+                    .emit(2);
+            return 2;
+        }
 
         String id = moduleArgs.getFirst();
         Path targetDir = moduleDir;
         List<String> targetArgs = moduleArgs;
-        JsonCapture.Result captured = JsonCapture.run(() ->
-                new RemoveCommand(lockService, targetDir).executeHuman(targetArgs));
+        JsonCapture.Result captured = WorkspaceRun.withProjectRoot(targetDir, () ->
+                JsonCapture.run(() ->
+                        new RemoveCommand(lockService, targetDir).executeHuman(targetArgs)));
         if (captured.exitCode() != 0) {
             JsonResult.error("remove", captured.exitCode(),
                     captured.exitCode() == 2 ? "USAGE" : "REMOVE_FAILED", captured.message())
@@ -156,6 +165,13 @@ public final class RemoveCommand implements Command {
                 (dir, rest) -> new RemoveCommand(lockService, dir).execute(rest));
         if (workspace != null) {
             return workspace;
+        }
+        for (String arg : args) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                System.err.println(Ui.errPrefix() + "unknown remove option '" + arg
+                        + "' — remove takes exactly one dependency id");
+                return 2;
+            }
         }
         if (args.size() != 1) {
             System.err.println(Ui.errPrefix() + "remove needs exactly one dependency id — "
@@ -217,7 +233,7 @@ public final class RemoveCommand implements Command {
             return 1;
         }
         try {
-            lockService.commit(projectDir, updated, prepared.graph());
+            lockService.commit(projectDir, prepared);
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -237,13 +253,14 @@ public final class RemoveCommand implements Command {
         String section = null;
         boolean removed = false;
         for (int i = 0; i < lines.size(); ) {
-            String stripped = lines.get(i).strip();
-            if (stripped.startsWith("[") && stripped.endsWith("]")) {
-                section = stripped;
+            String header = TomlEdit.sectionHeader(lines.get(i));
+            if (header != null) {
+                section = header;
                 i++;
                 continue;
             }
-            if (section != null && isDepsSection(section) && declares(lines.get(i), id)) {
+            if (section != null && TomlEdit.isDepsSection(section)
+                    && declares(lines.get(i), id)) {
                 lines.remove(i);
                 removed = true;
                 continue;
@@ -251,11 +268,6 @@ public final class RemoveCommand implements Command {
             i++;
         }
         return removed ? String.join("\n", lines) + "\n" : text;
-    }
-
-    private static boolean isDepsSection(String header) {
-        return header.equals("[deps]") || header.equals("[deps-api]")
-                || header.equals("[deps-dev]");
     }
 
     /** Whether one line is {@code <key> = <value>} for this id. */

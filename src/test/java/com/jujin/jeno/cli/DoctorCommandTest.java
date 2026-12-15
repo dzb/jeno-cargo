@@ -176,6 +176,18 @@ class DoctorCommandTest {
     }
 
     @Test
+    void aStandaloneLegacyWorkspaceFileIsReportedNotThrown() throws Exception {
+        Path workspace = Files.createDirectories(root.resolve("legacy-ws"));
+        Files.writeString(workspace.resolve("mjm.ws.toml"), "[ws]\nmodules = [\"m\"]\n");
+
+        Result result = run(workspace);
+
+        assertEquals(1, result.exit(), result.out() + result.err());
+        assertTrue(result.out().contains("found an mjm-era workspace file"), result.out());
+        assertTrue(result.out().contains("doctor: problems found"), result.out());
+    }
+
+    @Test
     void coexistingOldWorkspaceIsReportedAsIgnored() throws Exception {
         Path workspace = Files.createDirectories(root.resolve("both"));
         Files.createDirectories(workspace.resolve("m"));

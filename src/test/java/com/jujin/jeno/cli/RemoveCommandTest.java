@@ -104,6 +104,26 @@ class RemoveCommandTest {
     }
 
     @Test
+    void removesFromACommentedSectionHeader() {
+        String text = """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps] # production dependencies
+            "com.example:lib-a" = "1.0.0"
+            "com.example:lib-b" = "2.0.0"
+            """;
+
+        String updated = RemoveCommand.removeLine(text, "com.example:lib-a");
+
+        assertFalse(updated.contains("lib-a"), updated);
+        assertTrue(updated.contains("com.example:lib-b"), updated);
+        assertTrue(updated.contains("[deps] # production dependencies"),
+                "the commented header survives verbatim");
+    }
+
+    @Test
     void anUndeclaredIdIsAnErrorNamingTheDeclaredSet(@TempDir Path storeDir) throws Exception {
         Files.writeString(dir.resolve("jeno.toml"), """
             [project]
@@ -175,7 +195,7 @@ class RemoveCommandTest {
             [deps]
             "com.example:lib-a" = "vendor:1.0.0"
             "com.example:lib-b" = "vendor:1.0.0"
-            """.formatted(dir.resolve("vendor").toAbsolutePath()));
+            """.formatted(TestToml.escape(dir.resolve("vendor").toAbsolutePath())));
     }
 
     @Test
@@ -233,6 +253,25 @@ class RemoveCommandTest {
     void theWrongArgumentCountIsRefused(@TempDir Path storeDir) {
         assertEquals(2, remove(storeDir).execute(java.util.List.of()));
         assertEquals(2, remove(storeDir).execute(java.util.List.of("a", "b")));
+    }
+
+    @Test
+    void jsonRemoveAtAWorkspaceRootRequiresAnIdAfterModuleSelection(@TempDir Path storeDir)
+            throws Exception {
+        Path workspace = Files.createDirectories(dir.resolve("ws"));
+        Files.createDirectories(workspace.resolve("m"));
+        Files.writeString(workspace.resolve("m/jeno.toml"), """
+                [project]
+                name = "m"
+                version = "0.1.0"
+                """);
+        Files.writeString(workspace.resolve("jeno.ws.toml"), "[ws]\nmodules = [\"m\"]\n");
+        ArtifactStore store = new ArtifactStore(storeDir);
+        RemoveCommand command = new RemoveCommand(new LockService(store,
+                new StorePomSource(store), new StoreDescriptorSource(store)), workspace);
+
+        assertEquals(2, command.execute(List.of("--json", "--module=m")),
+                "module selection is consumed before the id count check");
     }
 
     private RemoveCommand remove(Path storeDir) {

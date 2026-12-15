@@ -50,10 +50,21 @@ public final class TestCommand implements Command {
 
     private final ArtifactStore store;
     private final Path projectDir;
+    private final Path runtimeLocationOverride;
+    private JenoProject cachedProject;
+    private boolean projectChecked;
+    private String lockText;
+    private List<LockedArtifact> cachedLock;
+    private Substitutions substitutions;
 
     public TestCommand(ArtifactStore store, Path projectDir) {
+        this(store, projectDir, null);
+    }
+
+    TestCommand(ArtifactStore store, Path projectDir, Path runtimeLocationOverride) {
         this.store = store;
         this.projectDir = projectDir;
+        this.runtimeLocationOverride = runtimeLocationOverride;
     }
 
     @Override
@@ -90,12 +101,29 @@ public final class TestCommand implements Command {
     @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
+        resetCaches();
         boolean json = args.contains("--json");
         List<String> cleaned = args.stream().filter(arg -> !arg.equals("--json")).toList();
         if (json) {
             return JsonWorkspace.run("test", projectDir, cleaned, this::jsonModule);
         }
         return executeHuman(cleaned, false);
+    }
+
+    /** One invocation parses the manifest and lockfile once, however many phases ask. */
+    private void resetCaches() {
+        cachedProject = null;
+        projectChecked = false;
+        lockText = null;
+        cachedLock = null;
+        substitutions = null;
+    }
+
+    private Substitutions substitutions() {
+        if (substitutions == null) {
+            substitutions = Substitutions.forProject(projectDir);
+        }
+        return substitutions;
     }
 
     private JsonWorkspace.ModuleResult jsonModule(Path moduleDir, List<String> args) {
@@ -134,25 +162,26 @@ public final class TestCommand implements Command {
             System.err.println(Ui.errPrefix() + "no jeno.lock in " + projectDir + " — run jeno lock first");
             return 1;
         }
-        JenoProject processorProject = projectWithProcessors();
-        if (processorProject != null) {
-            if (lockVersion() < 4) {
-                System.err.println(Ui.errPrefix() + "jeno.lock predates processor-closure tracking"
+        JenoProject project = projectOrNull();
+        if (project != null) {
+            if (!project.processorRequirements().isEmpty() && lockVersion() < 4) {
+                System.err.println(Ui.errPrefix()
+                        + "jeno.lock predates processor-closure tracking"
                         + " — run jeno lock before test");
                 return 1;
             }
-            String problem;
             try {
-                problem = processorProblem(processorProject, lock());
-            } catch (RuntimeException e) {
-                problem = null;  // the normal read path reports an unreadable lock
-            }
-            if (problem != null) {
-                System.err.println(Ui.errPrefix() + problem);
+                LockedDeclarations.require(project, lock());
+            } catch (LockedDeclarations.StaleException e) {
+                System.err.println(Ui.errPrefix() + e.getMessage());
                 return 1;
+            } catch (RuntimeException e) {
+                // the normal read path reports an unreadable lock
             }
         }
-        Filter filter = Filter.from(projectDir);
+        Filter filter = project != null
+                ? new Filter(project.testInclude(), project.testExclude())
+                : Filter.from(projectDir);
         List<String> testSources = sources(projectDir.resolve(TEST_SOURCES), filter);
 
         // The output tree is rewritten in place (deleted, then compiled into):
@@ -160,6 +189,10 @@ public final class TestCommand implements Command {
         // clean — would pull classes out from under the fork, and the lazily
         // loaded javac companions (enum switch maps) die first.
         return ProjectLock.with(projectDir, () -> {
+            // Another writer may have changed the lock while this run waited
+            // for the project lock; the locked phase must read the fresh file.
+            lockText = null;
+            cachedLock = null;
             // Last run's XML must not outlive this one: an empty suite or a
             // compile failure below still means "the results on disk are not
             // from this run", so clearing happens before both.
@@ -235,24 +268,36 @@ public final class TestCommand implements Command {
         command.add(results.toAbsolutePath().toString());
 
         int exit;
+        Process process = null;
         try {
             ProcessBuilder builder = new ProcessBuilder(command);
             // A forked test JVM sees stdout as a pipe; force deterministic output
             // even if the outer invocation used JENO_COLOR=always.
             builder.environment().put("JENO_COLOR", "never");
-            Process process = machineOutput
+            process = machineOutput
                     ? builder.redirectErrorStream(true).start()
                     : builder.inheritIO().start();
             if (machineOutput) {
+                try {
+                    process.getOutputStream().close();
+                } catch (IOException ignored) {
+                    // stdin is already closed/unused for the test fork
+                }
                 try (var childOutput = process.getInputStream()) {
                     childOutput.transferTo(System.err);
                 }
             }
             exit = process.waitFor();
         } catch (IOException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             System.err.println(Ui.errPrefix() + "cannot fork test JVM: " + e.getMessage());
             return 1;
         } catch (InterruptedException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             return 1;
         }
@@ -306,9 +351,9 @@ public final class TestCommand implements Command {
                     .sorted().toList()) {
                 files.add(file);
                 String text = Files.readString(file);
-                tests += attribute(text, "tests");
-                failed += attribute(text, "failures") + attribute(text, "errors");
-                skipped += attribute(text, "skipped");
+                tests += attribute(text, XML_TESTS);
+                failed += attribute(text, XML_FAILURES) + attribute(text, XML_ERRORS);
+                skipped += attribute(text, XML_SKIPPED);
             }
         } catch (IOException e) {
             return new TestSummary(0, 0, 0, List.of());
@@ -317,9 +362,21 @@ public final class TestCommand implements Command {
     }
 
     private static int attribute(String xml, String name) {
-        java.util.regex.Matcher matcher = java.util.regex.Pattern
-                .compile("\\b" + java.util.regex.Pattern.quote(name) + "=\"(\\d+)\"")
-                .matcher(xml);
+        return attribute(xml, xmlAttribute(name));
+    }
+
+    private static java.util.regex.Pattern xmlAttribute(String name) {
+        return java.util.regex.Pattern.compile(
+                "\\b" + java.util.regex.Pattern.quote(name) + "=\"(\\d+)\"");
+    }
+
+    private static final java.util.regex.Pattern XML_TESTS = xmlAttribute("tests");
+    private static final java.util.regex.Pattern XML_FAILURES = xmlAttribute("failures");
+    private static final java.util.regex.Pattern XML_ERRORS = xmlAttribute("errors");
+    private static final java.util.regex.Pattern XML_SKIPPED = xmlAttribute("skipped");
+
+    private static int attribute(String xml, java.util.regex.Pattern pattern) {
+        java.util.regex.Matcher matcher = pattern.matcher(xml);
         return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
     }
 
@@ -329,13 +386,13 @@ public final class TestCommand implements Command {
 
     /** Processor-scope artifacts, resolved exactly as the compile classpath is. */
     private List<String> processorPath() {
-        Substitutions substitutions = Substitutions.forProject(projectDir);
+        Substitutions local = substitutions();
         List<String> paths = new ArrayList<>();
         for (LockedArtifact artifact : lock()) {
             if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR
                     || artifact.processor()) {
                 paths.add(ClasspathAssembler.artifactPath(
-                        artifact, store, substitutions, false).toString());
+                        artifact, store, local, false).toString());
             }
         }
         return paths;
@@ -344,6 +401,7 @@ public final class TestCommand implements Command {
     private ClasspathAssembler.Classpath classpath(List<Path> toolchain,
                                                   boolean includeTestOutput) {
         return ClasspathAssembler.of(ClasspathAssembler.Mode.TEST, projectDir, store,
+                substitutions(),
                 ClasspathAssembler.Input.test(lock(), toolchain, runtimeLocation(),
                         includeTestOutput));
     }
@@ -355,6 +413,14 @@ public final class TestCommand implements Command {
      * junit-jupiter-api — one id, one version (SPEC.md §4.2).
      */
     public List<Path> toolchainPaths() {
+        lockText = null;
+        cachedLock = null;
+        List<LockedArtifact> locked = lock();
+        for (LockedArtifact artifact : locked) {
+            if (artifact.id().equals("org.junit.jupiter:junit-jupiter-api")) {
+                return List.of();
+            }
+        }
         Path shipped = shippedToolchain();
         if (shipped != null) {
             List<Path> jars = new ArrayList<>();
@@ -369,15 +435,6 @@ public final class TestCommand implements Command {
             return List.copyOf(jars);
         }
         List<Path> paths = new ArrayList<>();
-        boolean declaredInClosure = false;
-        for (LockedArtifact artifact : lock()) {
-            if (artifact.id().equals("org.junit.jupiter:junit-jupiter-api")) {
-                declaredInClosure = true;
-            }
-        }
-        if (declaredInClosure) {
-            return paths;
-        }
         for (String[] coordinate : JUNIT_TOOLCHAIN) {
             String url = ArtifactLocations.mavenFile(ArtifactLocations.centralBase(),
                     coordinate[0], coordinate[1], coordinate[2], "jar");
@@ -403,10 +460,27 @@ public final class TestCommand implements Command {
     static final class Filter {
         final List<String> include;
         final List<String> exclude;
+        private final List<java.util.regex.Pattern> includePatterns;
+        private final List<java.util.regex.Pattern> excludePatterns;
 
         Filter(List<String> include, List<String> exclude) {
-            this.include = include;
-            this.exclude = exclude;
+            this.include = List.copyOf(include);
+            this.exclude = List.copyOf(exclude);
+            this.includePatterns = compileAll(this.include);
+            this.excludePatterns = compileAll(this.exclude);
+        }
+
+        private static List<java.util.regex.Pattern> compileAll(List<String> patterns) {
+            List<java.util.regex.Pattern> compiled = new ArrayList<>(patterns.size());
+            for (String pattern : patterns) {
+                StringBuilder regex = new StringBuilder();
+                for (char c : pattern.toCharArray()) {
+                    regex.append(c == '*' ? ".*"
+                            : java.util.regex.Pattern.quote(String.valueOf(c)));
+                }
+                compiled.add(java.util.regex.Pattern.compile(regex.toString()));
+            }
+            return List.copyOf(compiled);
         }
 
         static Filter from(Path projectDir) {
@@ -429,89 +503,78 @@ public final class TestCommand implements Command {
 
         /** A source path is kept when it matches no exclude and, if includes exist, one include. */
         boolean keeps(String path) {
+            String normalized = path.replace('\\', '/');
             String name = Path.of(path).getFileName().toString();
-            for (String pattern : exclude) {
-                if (matches(pattern, name) || matches(pattern, path)) {
+            for (java.util.regex.Pattern pattern : excludePatterns) {
+                if (matches(pattern, name) || matches(pattern, normalized)) {
                     return false;
                 }
             }
-            if (include.isEmpty()) {
+            if (includePatterns.isEmpty()) {
                 return true;
             }
-            for (String pattern : include) {
-                if (matches(pattern, name) || matches(pattern, path)) {
+            for (java.util.regex.Pattern pattern : includePatterns) {
+                if (matches(pattern, name) || matches(pattern, normalized)) {
                     return true;
                 }
             }
             return false;
         }
 
-        /** {@code *} matches any run of characters — the shape surefire users expect. */
-        private static boolean matches(String pattern, String candidate) {
-            StringBuilder regex = new StringBuilder();
-            for (char c : pattern.toCharArray()) {
-                if (c == '*') {
-                    regex.append(".*");
-                } else {
-                    regex.append(java.util.regex.Pattern.quote(String.valueOf(c)));
-                }
-            }
-            return candidate.matches(regex.toString());
+        private static boolean matches(java.util.regex.Pattern pattern, String candidate) {
+            return pattern.matcher(candidate).matches();
         }
     }
 
     /** {@code [java].version} from jeno.toml, or null — the test compile target. */
     private Integer projectJavaVersion() {
-        try {
-            return ProjectReader.parse(Files.readString(projectDir.resolve("jeno.toml")))
-                    .javaVersion();
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
+        JenoProject project = projectOrNull();
+        return project == null ? null : project.javaVersion();
     }
 
-    private JenoProject projectWithProcessors() {
-        try {
-            JenoProject project = ProjectReader.parse(
-                    Files.readString(projectDir.resolve("jeno.toml")));
-            return project.processorRequirements().isEmpty() ? null : project;
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static String processorProblem(JenoProject project, List<LockedArtifact> locked) {
-        java.util.Map<String, LockedArtifact> byId = new java.util.HashMap<>();
-        for (LockedArtifact artifact : locked) {
-            byId.put(artifact.id(), artifact);
-        }
-        for (com.jujin.jeno.project.Requirement requirement : project.processorRequirements()) {
-            LockedArtifact row = byId.get(requirement.id());
-            if (row == null || !row.processor()) {
-                return "processor '" + requirement.id() + "' is declared in [build].processors"
-                        + " but jeno.lock has no processor closure for it — run jeno lock";
+    private JenoProject projectOrNull() {
+        if (!projectChecked) {
+            projectChecked = true;
+            try {
+                cachedProject = ProjectReader.parse(
+                        Files.readString(projectDir.resolve("jeno.toml")));
+            } catch (IOException | RuntimeException e) {
+                cachedProject = null;
             }
         }
-        return null;
+        return cachedProject;
+    }
+
+    private String lockText() throws IOException {
+        if (lockText == null) {
+            lockText = Files.readString(projectDir.resolve("jeno.lock"));
+        }
+        return lockText;
     }
 
     private int lockVersion() {
         try {
-            return LockFileReader.version(Files.readString(projectDir.resolve("jeno.lock")));
+            return LockFileReader.version(lockText());
         } catch (IOException e) {
             return LockFile.VERSION;
         }
     }
 
     private List<LockedArtifact> lock() {
-        try {
-            return LockFileReader.read(Files.readString(projectDir.resolve("jeno.lock")));
-        } catch (IOException e) {
-            throw new IllegalStateException("cannot read jeno.lock", e);
+        if (cachedLock == null) {
+            try {
+                cachedLock = LockFileReader.read(lockText());
+            } catch (IOException e) {
+                throw new IllegalStateException("cannot read jeno.lock", e);
+            }
         }
+        return cachedLock;
     }
 
-    private static Path runtimeLocation() {
+    private Path runtimeLocation() {
+        if (runtimeLocationOverride != null) {
+            return runtimeLocationOverride;
+        }
         try {
             return Path.of(JenoTest.class.getProtectionDomain().getCodeSource()
                     .getLocation().toURI());
@@ -526,19 +589,11 @@ public final class TestCommand implements Command {
         // a stale test-classes tree makes deleted tests run forever: the fork
         // scans whatever is on disk, so `NoClassDefFoundError` from a removed
         // class lingers until someone deletes target/ by hand
-        if (Files.isDirectory(output)) {
-            try (Stream<Path> walk = Files.walk(output)) {
-                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try {
-                        Files.deleteIfExists(path);
-                    } catch (IOException e) {
-                        throw new IllegalStateException("cannot clean " + path, e);
-                    }
-                });
-            } catch (IOException e) {
-                System.err.println(Ui.errPrefix() + "cannot clean " + output + ": " + e.getMessage());
-                return false;
-            }
+        try {
+            DistOutput.clear(output);
+        } catch (IOException e) {
+            System.err.println(Ui.errPrefix() + "cannot clean " + output + ": " + e.getMessage());
+            return false;
         }
         try {
             Files.createDirectories(output);

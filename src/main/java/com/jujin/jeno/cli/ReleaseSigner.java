@@ -105,8 +105,16 @@ final class ReleaseSigner {
                         "-p", derived.toString()), "could not derive the minisign public key");
                 return publicKeyLine(derived);
             } finally {
-                Files.deleteIfExists(derived);
-                Files.deleteIfExists(tempDir);
+                try {
+                    Files.deleteIfExists(derived);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the derived public key file
+                }
+                try {
+                    Files.deleteIfExists(tempDir);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the temporary directory
+                }
             }
         } catch (IOException e) {
             throw new SigningException("cannot read the minisign public key — " + e.getMessage());
@@ -128,6 +136,10 @@ final class ReleaseSigner {
         for (int i = lines.size() - 1; i >= 0; i--) {
             String line = lines.get(i).strip();
             if (!line.isEmpty() && !line.startsWith("untrusted comment:")) {
+                if (!line.matches("[A-Za-z0-9+/]{8,}={0,2}")) {
+                    throw new SigningException("the minisign public key in " + file
+                            + " is not a base64 key line");
+                }
                 return line;
             }
         }
@@ -137,6 +149,8 @@ final class ReleaseSigner {
     private static void signFile(String binary, Path keyFile, Path file, Path signature) {
         try {
             Files.createDirectories(signature.getParent());
+            // Delete first: an existing symlink is replaced, never written through.
+            Files.deleteIfExists(signature);
         } catch (IOException e) {
             throw new SigningException("cannot write " + signature + " — " + e.getMessage());
         }
@@ -147,7 +161,7 @@ final class ReleaseSigner {
 
     /** Runs minisign, reporting its own stderr when it fails. */
     private static void run(List<String> command, String what) {
-        Process process;
+        Process process = null;
         java.io.ByteArrayOutputStream errors = new java.io.ByteArrayOutputStream();
         try {
             process = new ProcessBuilder(command)
@@ -155,19 +169,36 @@ final class ReleaseSigner {
                     .redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.PIPE)
                     .start();
-            process.getInputStream().transferTo(errors);
+            Process running = process;
+            Thread drain = new Thread(() -> {
+                try (var in = running.getInputStream()) {
+                    in.transferTo(errors);
+                } catch (IOException ignored) {
+                    // process teardown closes the pipe; exit status is the useful fact
+                }
+            }, "minisign-output");
+            drain.setDaemon(true);
+            drain.start();
             if (!process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
                 process.destroyForcibly();
+                drain.join(1000);
                 throw new SigningException(what + " — minisign timed out");
             }
+            drain.join(1000);
             if (process.exitValue() != 0) {
                 String detail = errors.toString(java.nio.charset.StandardCharsets.UTF_8).strip();
                 throw new SigningException(what + (detail.isBlank() ? "" : " — " + detail));
             }
         } catch (IOException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             throw new SigningException(what + " — cannot run minisign (" + e.getMessage()
                     + "); set JENO_MINISIGN or install it");
         } catch (InterruptedException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             throw new SigningException(what + " — interrupted");
         }

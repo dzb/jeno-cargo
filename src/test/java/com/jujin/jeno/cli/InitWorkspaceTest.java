@@ -23,6 +23,19 @@ class InitWorkspaceTest {
     Path dir;
 
     @Test
+    void forceInitReplacesAManifestSymlinkInsteadOfWritingThroughIt() throws Exception {
+        Path outside = Files.writeString(dir.resolve("outside.txt"), "secret");
+        Files.createSymbolicLink(dir.resolve("jeno.toml"), outside);
+
+        assertEquals(0, run(dir, "--force"), errors());
+
+        assertFalse(Files.isSymbolicLink(dir.resolve("jeno.toml")));
+        assertEquals("secret", Files.readString(outside),
+                "the symlink target must not be overwritten");
+        assertTrue(Files.readString(dir.resolve("jeno.toml")).contains("[project]"));
+    }
+
+    @Test
     void theScanFindsModulesTwoLevelsDownAndSkipsBuildOutput() throws Exception {
         module("libs/core");
         module("apps/web");
@@ -153,6 +166,52 @@ class InitWorkspaceTest {
 
         assertEquals(1, Workspaces.read(dir).orElseThrow().modules().size(),
                 "one real directory, one entry");
+    }
+
+    @Test
+    void forceInitKeepsTheManifestsPermissions() throws Exception {
+        boolean posix = java.nio.file.FileSystems.getDefault()
+                .supportedFileAttributeViews().contains("posix");
+        if (!posix) {
+            return;  // no POSIX mode bits on this filesystem
+        }
+        Path manifest = Files.createDirectories(dir.resolve("perm-project")).resolve("jeno.toml");
+        Files.writeString(manifest, "[project]\nname = \"old\"\nversion = \"0.1.0\"\n");
+        var shared = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--");
+        Files.setPosixFilePermissions(manifest, shared);
+
+        assertEquals(0, run(dir.resolve("perm-project"), "--force"), errors());
+
+        assertEquals(shared, Files.getPosixFilePermissions(manifest),
+                "an atomic rewrite must not drop the manifest's permissions");
+    }
+
+    @Test
+    void anEmptyWorkspaceModuleListIsRejected() throws Exception {
+        Path root = Files.createDirectories(dir.resolve("empty-ws"));
+        Files.writeString(root.resolve("jeno.ws.toml"), "[ws]\nmodules = []\n");
+
+        assertThrows(Workspaces.WorkspaceException.class, () -> Workspaces.read(root));
+    }
+
+    @Test
+    void workspaceModulesCannotEscapeTheWorkspaceRoot() throws Exception {
+        Path root = Files.createDirectories(dir.resolve("ws-root"));
+        Path outside = Files.createDirectories(dir.resolve("outside-module"));
+        Files.writeString(outside.resolve("jeno.toml"), """
+                [project]
+                name = "outside"
+                version = "0.1.0"
+                """);
+        Files.writeString(root.resolve("jeno.ws.toml"),
+                "[ws]\nmodules = [\"../outside-module\"]\n");
+        assertThrows(Workspaces.WorkspaceException.class, () -> Workspaces.read(root));
+
+        Files.writeString(root.resolve("jeno.ws.toml"),
+                "[ws]\nmodules = [\"link\"]\n");
+        Files.createSymbolicLink(root.resolve("link"), outside);
+        assertThrows(Workspaces.WorkspaceException.class, () -> Workspaces.read(root),
+                "a symlink inside the root must not escape it either");
     }
 
     // ------------------------------------------------------------------

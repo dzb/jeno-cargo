@@ -58,6 +58,74 @@ class JsonUsageCodeTest {
         assertUsage(new TestCommand(store, project));
     }
 
+    @Test
+    void jsonCaptureConvertsUnexpectedExceptionsIntoFailures() {
+        JsonCapture.Result result = JsonCapture.run(() -> {
+            throw new IllegalStateException("boom");
+        });
+        assertEquals(1, result.exitCode());
+        assertEquals("boom", result.message());
+    }
+
+    @Test
+    void treeAndWhyReportMalformedManifestsAsStructuredJson() throws Exception {
+        Files.writeString(project.resolve("jeno.toml"), """
+                [project]
+                name = "Bad Name"
+                version = "0.1.0"
+                """);
+
+        for (Command command : List.of(
+                new TreeCommand(store, null, null, project),
+                new WhyCommand(store, null, null, project))) {
+            PrintStream originalOut = System.out;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            int exit;
+            try {
+                System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+                exit = command.execute(command instanceof WhyCommand
+                        ? List.of("--json", "some:lib")
+                        : List.of("--json"));
+            } finally {
+                System.setOut(originalOut);
+            }
+            assertEquals(1, exit, out.toString(StandardCharsets.UTF_8));
+            JsonObject root = JsonUtils.parseObject(out.toString(StandardCharsets.UTF_8).strip());
+            assertEquals("MANIFEST_INVALID",
+                    root.getArray("diagnostics").getObject(0).getString("code"),
+                    out.toString(StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void jsonWorkspaceConvertsAnUnexpectedChildFailureIntoAModuleResult() {
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = JsonWorkspace.run("probe", project, List.of(),
+                    (module, args) -> {
+                        throw new IllegalStateException("child boom");
+                    });
+        } finally {
+            System.setOut(originalOut);
+        }
+        assertEquals(1, exit);
+        JsonObject root = JsonUtils.parseObject(out.toString(StandardCharsets.UTF_8).strip());
+        assertEquals(1, root.getObject("summary").getInt("failedModules"));
+        assertEquals("MODULE_FAILED",
+                root.getArray("diagnostics").getObject(0).getString("code"));
+    }
+
+    @Test
+    void githubApiUrlsRejectEmbeddedCredentialsAndWhitespace() {
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> GitHubReleases.download("https://user:secret@example.com/asset"));
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> GitHubReleases.download("https://example.com/a b"));
+    }
+
     private static void assertUsage(Command command) {
         PrintStream originalOut = System.out;
         ByteArrayOutputStream out = new ByteArrayOutputStream();

@@ -142,9 +142,11 @@ public final class ReleaseCommand implements Command {
             return error(json, dryRun, 2, "USAGE", e.getMessage());
         }
 
+        final Path targetModule = moduleDir;
         ReleasePlan plan;
         try {
-            plan = planRelease(moduleDir, parsed.target(), parsed.sign(), json);
+            plan = WorkspaceRun.withProjectRoot(targetModule, () ->
+                    planRelease(targetModule, parsed.target(), parsed.sign(), json));
         } catch (RuntimeException e) {
             return error(json, dryRun, 1, "RELEASE_PLAN_FAILED", e.getMessage());
         }
@@ -156,12 +158,18 @@ public final class ReleaseCommand implements Command {
         if (!dryRun) {
             Path targetDir = moduleDir;
             List<String> targetArgs = moduleArgs;
-            JsonCapture.Result captured = JsonCapture.run(() ->
-                    new ReleaseCommand(targetDir).executeHuman(targetArgs));
+            JsonCapture.Result captured = WorkspaceRun.withProjectRoot(targetModule, () ->
+                    JsonCapture.run(() ->
+                            new ReleaseCommand(targetDir).executeHuman(targetArgs)));
             if (captured.exitCode() != 0) {
                 return error(json, dryRun, captured.exitCode(), "RELEASE_FAILED", captured.message());
             }
-            plan = planRelease(moduleDir, parsed.target(), parsed.sign(), json);
+            try {
+                plan = WorkspaceRun.withProjectRoot(targetModule, () ->
+                        planRelease(targetModule, parsed.target(), parsed.sign(), json));
+            } catch (RuntimeException e) {
+                return error(json, dryRun, 1, "RELEASE_PLAN_FAILED", e.getMessage());
+            }
         }
 
         if (json) {
@@ -189,7 +197,8 @@ public final class ReleaseCommand implements Command {
         // real local preparation and upload. The upload reads target/dist/, so
         // the lock covers the network phase too: clean --dist must not pull the
         // tar out from under a running release.
-        return ProjectLock.with(projectDir, () -> release(parsed));
+        return WorkspaceRun.withProjectRoot(projectDir,
+                () -> ProjectLock.with(projectDir, () -> release(parsed)));
     }
 
     private int release(Parsed parsed) {
@@ -203,10 +212,21 @@ public final class ReleaseCommand implements Command {
             System.err.println(Ui.errPrefix() + "no jeno.toml in " + projectDir
                     + " — run jeno init to create one");
             return 1;
+        } catch (LegacyNames.LegacyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
+            return 1;
         }
 
         String name = project.name();
         String version = project.version();
+        if (!com.jujin.jeno.resolve.Versions.isNativeSemver(version)) {
+            System.err.println(Ui.errPrefix() + "project version '" + version
+                    + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                    + " — release requires semver");
+            return 1;
+        }
         String tag = "v" + version;
         Path tar = projectDir.resolve(DIST).resolve(name + "-" + version + ".tar.gz");
         if (!Files.isRegularFile(tar)) {
@@ -270,13 +290,17 @@ public final class ReleaseCommand implements Command {
                     ? List.of("install.sh.minisig", "install.ps1.minisig",
                             "release.json.minisig", tarName + ".minisig")
                     : List.of();
-            Files.writeString(shaFile, sha + "\n");
-            Files.writeString(setup, bootstrap(name, version, plan.installerUrl, sha,
-                    signing));
-            Files.writeString(install, windowsInstaller(name, version, jdk,
-                    plan.installerUrl, sha));
-            Files.writeString(jsonFile, releaseJson(name, version, tarName, sha, jdk,
-                    signing, signatureNames));
+            writeAtomically(shaFile, (sha + "\n")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeAtomically(setup, bootstrap(name, version,
+                    shellDoubleQuoted(plan.installerUrl), sha, signing)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeAtomically(install, windowsInstaller(name, version, jdk,
+                    powershellDoubleQuoted(plan.installerUrl), sha)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeAtomically(jsonFile, releaseJson(name, version, tarName, sha, jdk,
+                    signing, signatureNames)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
             List<Path> signatures;
             try {
@@ -290,8 +314,9 @@ public final class ReleaseCommand implements Command {
             all.addAll(signatures);
             if (signing.signed()) {
                 Path pub = releaseDir.resolve("minisign.pub");
-                Files.writeString(pub, "untrusted comment: minisign public key\n"
-                        + signing.publicKey() + "\n");
+                writeAtomically(pub, ("untrusted comment: minisign public key\n"
+                        + signing.publicKey() + "\n")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 all.add(pub);
             }
             files = List.copyOf(all);
@@ -395,10 +420,13 @@ public final class ReleaseCommand implements Command {
             return releasePlan(moduleDir, target, sign);
         }
         ReleasePlan[] holder = new ReleasePlan[1];
-        JsonCapture.run(() -> {
+        JsonCapture.Result captured = JsonCapture.run(() -> {
             holder[0] = releasePlan(moduleDir, target, sign);
             return 0;
         });
+        if (holder[0] == null) {
+            throw new IllegalStateException(captured.message());
+        }
         return holder[0];
     }
 
@@ -420,6 +448,11 @@ public final class ReleaseCommand implements Command {
         }
         String name = project.name();
         String version = project.version();
+        if (!com.jujin.jeno.resolve.Versions.isNativeSemver(version)) {
+            throw new IllegalStateException("project version '" + version
+                    + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                    + " — release requires semver");
+        }
         String tag = "v" + version;
         Path tar = moduleDir.resolve(DIST).resolve(name + "-" + version + ".tar.gz");
         if (!Files.isRegularFile(tar)) {
@@ -569,14 +602,9 @@ public final class ReleaseCommand implements Command {
                     install.toUri().toString(), windows.toUri().toString(), List.of());
         }
         if (target.startsWith("gh:")) {
-            String origin = target.substring("gh:".length());
-            int slash = origin.indexOf('/');
-            if (slash <= 0 || slash == origin.length() - 1) {
-                throw new IllegalArgumentException("gh: target is gh:<owner>/<repo> — got '"
-                        + target + "'");
-            }
-            String owner = origin.substring(0, slash);
-            String repo = origin.substring(slash + 1);
+            GitHubReleases.Origin origin = GitHubReleases.parseOrigin(target);
+            String owner = origin.owner();
+            String repo = origin.repo();
             String base = ArtifactLocations.githubHost() + "/" + owner + "/" + repo
                     + "/releases/download/" + tag;
             String stable = ArtifactLocations.githubHost() + "/" + owner + "/" + repo
@@ -747,8 +775,9 @@ public final class ReleaseCommand implements Command {
             return 1;
         }
         String origin = "gh:" + plan.target.substring("gh:".length());
-        String owner = origin.substring("gh:".length(), origin.indexOf('/'));
-        String repo = origin.substring(origin.indexOf('/') + 1);
+        GitHubReleases.Origin parsed = GitHubReleases.parseOrigin(origin);
+        String owner = parsed.owner();
+        String repo = parsed.repo();
 
         String releaseId;
         String tarDownload;
@@ -840,18 +869,38 @@ public final class ReleaseCommand implements Command {
     }
 
     private static void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path temp = Files.createTempFile(target.getParent(), ".jeno-release-", ".tmp");
-        try {
-            Files.write(temp, bytes);
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        AtomicFiles.write(target, bytes);
     }
 
     // ------------------------------------------------------------------
     // generated files
     // ------------------------------------------------------------------
+
+    /** Escape text embedded in a POSIX double-quoted shell string. */
+    private static String shellDoubleQuoted(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' || c == '"' || c == '$' || c == '`') {
+                out.append('\\');
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    /** Escape text embedded in a PowerShell double-quoted string. */
+    private static String powershellDoubleQuoted(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '`' || c == '"' || c == '$') {
+                out.append('`');
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
 
     private static String windowsInstaller(String name, String version, int jdk,
                                            String url, String sha) {

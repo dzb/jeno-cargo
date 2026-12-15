@@ -86,7 +86,19 @@ final class JsonWorkspace {
         boolean usage = false;
         for (Path module : modules) {
             String label = mode.equals("single") ? "." : Workspaces.display(root, module);
-            ModuleResult moduleResult = child.run(module, moduleArgs);
+            ModuleResult moduleResult;
+            try {
+                moduleResult = WorkspaceRun.withProjectRoot(module,
+                        () -> child.run(module, moduleArgs));
+            } catch (ShutdownAfterBuildOutput e) {
+                throw e;
+            } catch (LegacyNames.LegacyException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                String message = e.getMessage() == null || e.getMessage().isBlank()
+                        ? e.getClass().getSimpleName() : e.getMessage();
+                moduleResult = ModuleResult.failed(1, "MODULE_FAILED", message);
+            }
             JsonObject entry = JsonUtils.object();
             entry.put("module", label);
             entry.put("path", module.toAbsolutePath().normalize().toString());

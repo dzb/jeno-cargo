@@ -356,6 +356,8 @@ class DistLayoutTest {
         String setup = Files.readString(dir.resolve("target/dist/demo-2.0.0/install.sh"));
         assertTrue(setup.contains("requires JDK 17+"), setup);
         assertTrue(setup.contains("\"$JAVA_MAJOR\" -lt 17"), setup);
+        assertTrue(setup.contains("JAVA_BIN=\"$JAVA_HOME/bin/java\""),
+                "the version check follows JAVA_HOME like the launcher: " + setup);
         assertTrue(setup.contains("sha256sum -c"), setup);
         assertTrue(setup.contains("shasum -a 256 -c"), "a macOS fallback exists");
         assertTrue(setup.contains("SHA256SUMS verification failed"), setup);

@@ -87,6 +87,16 @@ final class JenoIndex {
         }
     }
 
+    /** Striped queues: same-JVM local publishes must not lose each other's versions. */
+    private static final java.util.concurrent.locks.ReentrantLock[] UPDATE_LOCKS =
+            new java.util.concurrent.locks.ReentrantLock[64];
+
+    static {
+        for (int i = 0; i < UPDATE_LOCKS.length; i++) {
+            UPDATE_LOCKS[i] = new java.util.concurrent.locks.ReentrantLock();
+        }
+    }
+
     private JenoIndex() {}
 
     /** Read an index, or throw {@link IndexUnavailable} when it is absent. */
@@ -107,9 +117,46 @@ final class JenoIndex {
 
     /** Add {@code version} to the artifact's index and write it back. */
     static Index update(Repository repository, String artifactName, String version) {
-        Index updated = readOrEmpty(repository, artifactName).withVersion(version);
-        write(repository, artifactName, updated);
-        return updated;
+        validateCoordinate(artifactName);
+        String key = repository.isLocal()
+                ? indexPath(repository, artifactName).toAbsolutePath().normalize().toString()
+                : indexUrl(repository, artifactName);
+        java.util.concurrent.locks.ReentrantLock queue =
+                UPDATE_LOCKS[Math.floorMod(key.hashCode(), UPDATE_LOCKS.length)];
+        queue.lock();
+        try {
+            if (!repository.isLocal()) {
+                Index updated = readOrEmpty(repository, artifactName).withVersion(version);
+                write(repository, artifactName, updated);
+                return updated;
+            }
+            Path lockFile = indexLockFile(key);
+            try {
+                Files.createDirectories(lockFile.getParent());
+                try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                        lockFile, java.nio.file.StandardOpenOption.CREATE,
+                        java.nio.file.StandardOpenOption.WRITE);
+                     java.nio.channels.FileLock lock = channel.lock()) {
+                    if (!lock.isValid()) {
+                        throw new IOException("cannot acquire index lock " + lockFile);
+                    }
+                    Index updated = readOrEmpty(repository, artifactName).withVersion(version);
+                    write(repository, artifactName, updated);
+                    return updated;
+                }
+            } catch (IOException e) {
+                throw new IndexException("cannot lock index " + key + " — " + e.getMessage(), e);
+            }
+        } finally {
+            queue.unlock();
+        }
+    }
+
+    /** Process-shared lock for one local index path, kept outside the repository tree. */
+    private static Path indexLockFile(String key) {
+        String name = com.jujin.jeno.store.ArtifactStore.sha256(
+                key.getBytes(StandardCharsets.UTF_8)) + ".lock";
+        return com.jujin.jeno.store.Paths.locks().resolve("index").resolve(name);
     }
 
     static Index parse(String text, String expectedName, String source) {
@@ -223,6 +270,8 @@ final class JenoIndex {
                 last = new IndexException(candidate + " answered " + response.statusCode());
             } catch (IOException e) {
                 last = new IndexException("cannot fetch " + candidate + " — " + e.getMessage(), e);
+            } catch (IllegalArgumentException e) {
+                last = new IndexException("invalid URL " + candidate + " — " + e.getMessage(), e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IndexException("interrupted fetching " + candidate, e);
@@ -244,18 +293,7 @@ final class JenoIndex {
             Path path = indexPath(repository, coordinate);
             try {
                 Files.createDirectories(path.getParent());
-                Path temp = Files.createTempFile(path.getParent(), ".index-", ".tmp");
-                try {
-                    Files.write(temp, bytes);
-                    try {
-                        Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE,
-                                StandardCopyOption.REPLACE_EXISTING);
-                    } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                        Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
-                    }
-                } finally {
-                    Files.deleteIfExists(temp);
-                }
+                AtomicFiles.write(path, bytes);
                 return;
             } catch (IOException e) {
                 throw new IndexException("cannot write " + path + " — " + e.getMessage(), e);

@@ -34,8 +34,8 @@ class UpdateTest {
 
     @Test
     void updateDetectsDownloadsAndInstalls(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99");
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99");
 
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
@@ -57,8 +57,8 @@ class UpdateTest {
     void theUpgradeMessageUsesTheProductName(@TempDir Path home) throws Exception {
         // A rename that misses a string literal is invisible until a user sees
         // it — this test reads the message rather than trusting the code.
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99");
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99");
 
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
@@ -85,8 +85,8 @@ class UpdateTest {
 
     @Test
     void aTruncatedDownloadIsRetried(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99", 1);
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99", 1);
 
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
@@ -116,8 +116,8 @@ class UpdateTest {
 
     @Test
     void aPersistentlyTruncatedDownloadNamesPropagation(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99", 10);
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99", 10);
         Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
         long leftoversBefore = countUpgradeTemps(tmp);
 
@@ -171,7 +171,7 @@ class UpdateTest {
 
     @Test
     void jsonCheckReportsAnAvailableUpdateWithoutInstalling(@TempDir Path home) throws Exception {
-        HttpServer server = serveLatest("v0.1.99");
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -195,7 +195,7 @@ class UpdateTest {
         assertEquals("upgrade", json.getString("command"));
         assertEquals(true, json.getBoolean("checkOnly"));
         assertEquals(Jeno.VERSION, json.getString("currentVersion"));
-        assertEquals("0.1.99", json.getString("latestVersion"));
+        assertEquals("9.9.99", json.getString("latestVersion"));
         assertEquals(true, json.getBoolean("updateAvailable"));
         assertEquals(false, json.getBoolean("upgraded"));
         assertFalse(Files.exists(home.resolve(".jeno/marker")),
@@ -220,6 +220,59 @@ class UpdateTest {
             System.clearProperty("jeno.update.api");
             System.clearProperty("jeno.update.home");
         }
+    }
+
+    @Test
+    void aNonSemverReleaseTagIsInvalid(@TempDir Path home) throws Exception {
+        HttpServer server = serveJson("{\"tag_name\":\"nightly\",\"assets\":[]}");
+        System.setProperty("jeno.update.api",
+                "http://localhost:" + server.getAddress().getPort()
+                        + "/repos/dzb/jeno-cargo/releases/latest");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = new UpdateCommand().execute(List.of("--json", "--check"));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+        }
+
+        assertEquals(1, exit);
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                out.toString(StandardCharsets.UTF_8));
+        assertEquals("RELEASE_INVALID",
+                json.getArray("diagnostics").getObject(0).getString("code"));
+    }
+
+    @Test
+    void anOlderLatestReleaseIsNotReportedAsAnUpdate(@TempDir Path home) throws Exception {
+        HttpServer server = serveLatest("v0.0.1");
+        System.setProperty("jeno.update.api",
+                "http://localhost:" + server.getAddress().getPort()
+                        + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.home", home.toString());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = new UpdateCommand().execute(List.of("--json", "--check"));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.home");
+        }
+
+        assertEquals(0, exit);
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                out.toString(StandardCharsets.UTF_8));
+        assertEquals("0.0.1", json.getString("latestVersion"));
+        assertEquals(false, json.getBoolean("updateAvailable"),
+                "a latest tag older than the running version is not an upgrade");
     }
 
     /**
@@ -279,8 +332,14 @@ class UpdateTest {
             mkdir -p "$HOME/.jeno"
             touch "$HOME/.jeno/marker"
             """);
-        Files.writeString(dist.resolve("install.ps1"), "# windows installer\n");
-        Files.writeString(dir.resolve("install.ps1"), "# windows installer\n");
+        String windowsInstaller = """
+            $ErrorActionPreference = "Stop"
+            $root = $env:USERPROFILE
+            New-Item -ItemType Directory -Force -Path (Join-Path $root ".jeno") | Out-Null
+            Set-Content -Path (Join-Path $root ".jeno/marker") -Value "ok"
+            """;
+        Files.writeString(dist.resolve("install.ps1"), windowsInstaller);
+        Files.writeString(dir.resolve("install.ps1"), windowsInstaller);
         Path tarPath = dir.resolve("jeno-" + version + ".tar.gz");
         Process tar = new ProcessBuilder("tar", "-czf", tarPath.toString(),
                 "-C", dir.toString(), "jeno-" + version)
@@ -288,6 +347,40 @@ class UpdateTest {
         assertEquals(0, tar.waitFor(), "the fixture tar.gz was built");
         Files.writeString(dir.resolve("jeno-" + version + ".tar.gz.sha256"),
                 ArtifactStore.sha256(tarPath) + "  " + tarPath.getFileName() + "\n");
+    }
+
+    private static boolean runningOnWindows() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+                .contains("win");
+    }
+
+    /** A fake powershell binary appropriate for the host OS. */
+    private Path fakePowerShell(String posixBody, String windowsBody) throws IOException {
+        if (runningOnWindows()) {
+            Path fake = dir.resolve("fake-powershell.cmd");
+            Files.writeString(fake, "@echo off\r\n" + windowsBody + "\r\n");
+            return fake;
+        }
+        Path fake = dir.resolve("fake-powershell.sh");
+        Files.writeString(fake, "#!/bin/sh\n" + posixBody + "\n");
+        fake.toFile().setExecutable(true);
+        return fake;
+    }
+
+    private Path fakePowerShellTouching(Path marker) throws IOException {
+        return fakePowerShell("touch \"" + marker + "\"",
+                "type nul > \"" + marker + "\"");
+    }
+
+    /** A POSIX-shell stand-in for tests that force the POSIX update path on Windows. */
+    private Path fakePosixShell() throws IOException {
+        Path fake = dir.resolve("fake-shell.cmd");
+        Files.writeString(fake, "@echo off\r\n"
+                + "if not exist \"%~1\" exit /b 9\r\n"
+                + "if not exist \"%HOME%\\.jeno\" mkdir \"%HOME%\\.jeno\"\r\n"
+                + "type nul > \"%HOME%\\.jeno\\marker\"\r\n"
+                + "exit /b 0\r\n");
+        return fake;
     }
 
     private HttpServer serveJson(String json) throws IOException {
@@ -390,10 +483,10 @@ class UpdateTest {
 
     @Test
     void aChecksumMismatchNamesTheAsset(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        Files.writeString(dir.resolve("jeno-0.1.99.tar.gz.sha256"),
+        packageDist("9.9.99");
+        Files.writeString(dir.resolve("jeno-9.9.99.tar.gz.sha256"),
                 "0000000000000000000000000000000000000000000000000000000000000000\n");
-        HttpServer server = serveLatest("v0.1.99");
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -417,8 +510,8 @@ class UpdateTest {
 
     @Test
     void anOldJenoBinAssetNamesTheMigration(@TempDir Path home) throws Exception {
-        Path old = Files.writeString(dir.resolve("jeno-bin-0.1.99.tar.gz"), "old");
-        String json = "{\"tag_name\":\"v0.1.99\",\"assets\":[{\"name\":\"jeno-bin-0.1.99.tar.gz\","
+        Path old = Files.writeString(dir.resolve("jeno-bin-9.9.99.tar.gz"), "old");
+        String json = "{\"tag_name\":\"v9.9.99\",\"assets\":[{\"name\":\"jeno-bin-9.9.99.tar.gz\","
                 + "\"browser_download_url\":\"http://localhost:1/old\"}]}";
         HttpServer server = serveJson(json);
         System.setProperty("jeno.update.api",
@@ -448,13 +541,12 @@ class UpdateTest {
 
     @Test
     void theWindowsInstallerGetsTheCleanModulePath(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         Path seen = dir.resolve("psmodulepath.txt");
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\nprintf '%s' \"$PSModulePath\" > "
-                + seen + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShell(
+                "printf '%s' \"$PSModulePath\" > \"" + seen + "\"",
+                "> \"" + seen + "\" echo %PSModulePath%");
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -476,13 +568,12 @@ class UpdateTest {
 
     @Test
     void theWindowsInstallerUsesPowerShellArguments(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99");
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99");
         Path args = dir.resolve("powershell-args.txt");
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > "
-                + args + "\n");
-        fake.toFile().setExecutable(true);
+        Path fake = fakePowerShell(
+                "printf '%s\\n' \"$@\" > \"" + args + "\"",
+                "> \"" + args + "\" echo %*");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -507,8 +598,8 @@ class UpdateTest {
 
     @Test
     void aJustPublishedTarRetriesAfter404(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99", 0, "jeno-0.1.99.tar.gz", false);
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99", 0, "jeno-9.9.99.tar.gz", false);
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -536,8 +627,8 @@ class UpdateTest {
 
     @Test
     void aPersistentlyMissingTarNamesPropagationAndUrl(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99", 0, "jeno-0.1.99.tar.gz", true);
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99", 0, "jeno-9.9.99.tar.gz", true);
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -559,18 +650,18 @@ class UpdateTest {
         String message = errors.toString(StandardCharsets.UTF_8);
         assertEquals(1, exit);
         assertTrue(message.contains("may not have propagated"), message);
-        assertTrue(message.contains("jeno-0.1.99.tar.gz"), message);
+        assertTrue(message.contains("jeno-9.9.99.tar.gz"), message);
     }
 
     @Test
     void aReleaseWithoutInstallPs1IsMalformed(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         int port = server.getAddress().getPort();
-        String json = "{\"tag_name\":\"v0.1.99\",\"assets\":["
-                + "{\"name\":\"jeno-0.1.99.tar.gz\","
+        String json = "{\"tag_name\":\"v9.9.99\",\"assets\":["
+                + "{\"name\":\"jeno-9.9.99.tar.gz\","
                 + "\"browser_download_url\":\"http://localhost:" + port + "/a.tar.gz\"},"
-                + "{\"name\":\"jeno-0.1.99.tar.gz.sha256\","
+                + "{\"name\":\"jeno-9.9.99.tar.gz.sha256\","
                 + "\"browser_download_url\":\"http://localhost:" + port + "/a.sha256\"}]}";
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
         server.createContext("/repos/dzb/jeno-cargo/releases/latest", exchange -> {
@@ -601,11 +692,9 @@ class UpdateTest {
 
     @Test
     void theWindowsInstallerRetriesA404(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99", 0, "install.ps1", false);
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\nexit 0\n");
-        fake.toFile().setExecutable(true);
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99", 0, "install.ps1", false);
+        Path fake = fakePowerShell("exit 0", "exit /b 0");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -633,8 +722,8 @@ class UpdateTest {
 
     @Test
     void anUnsignedReleaseWarnsButStillUpgrades(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
-        HttpServer server = serveLatest("v0.1.99");
+        packageDist("9.9.99");
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -658,11 +747,11 @@ class UpdateTest {
 
     @Test
     void aBadSignatureStopsBeforeInstalling(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         Files.copy(resource("minisign/minisign.pub"), dir.resolve("minisign.pub"));
         Files.copy(resource("minisign/install.sh.minisig"),
-                dir.resolve("jeno-0.1.99.tar.gz.minisig"));
-        HttpServer server = serveLatest("v0.1.99");
+                dir.resolve("jeno-9.9.99.tar.gz.minisig"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api",
                 "http://localhost:" + server.getAddress().getPort()
                         + "/repos/dzb/jeno-cargo/releases/latest");
@@ -687,16 +776,14 @@ class UpdateTest {
 
     @Test
     void aSignedWindowsInstallerRunsAfterBothSignaturesVerify(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
-        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("jeno-9.9.99.tar.gz"));
         signAsset(key, dir.resolve("install.ps1"));
         Files.writeString(dir.resolve("minisign.pub"), key.publicText());
         Path args = dir.resolve("ps-args.txt");
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -720,16 +807,14 @@ class UpdateTest {
 
     @Test
     void aReplacedWindowsInstallerIsRefused(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
-        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("jeno-9.9.99.tar.gz"));
         signAsset(key, dir.resolve("install.ps1"));
         Files.writeString(dir.resolve("install.ps1"), "# replaced after signing\n");
         Files.writeString(dir.resolve("minisign.pub"), key.publicText());
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -754,14 +839,12 @@ class UpdateTest {
     @Test
     void aSignedTarWithoutAnInstallerSignatureStopsOnWindows(@TempDir Path home)
             throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
-        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("jeno-9.9.99.tar.gz"));
         Files.writeString(dir.resolve("minisign.pub"), key.publicText());
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -785,15 +868,13 @@ class UpdateTest {
 
     @Test
     void aChangedSigningKeyStopsBeforeInstalling(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey signer = newKey();
-        signAsset(signer, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(signer, dir.resolve("jeno-9.9.99.tar.gz"));
         signAsset(signer, dir.resolve("install.ps1"));
         Files.writeString(dir.resolve("minisign.pub"), signer.publicText());
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -817,16 +898,20 @@ class UpdateTest {
 
     @Test
     void aSignedPosixReleaseInstallsWithTheSameKey(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
-        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("jeno-9.9.99.tar.gz"));
         Files.writeString(dir.resolve("minisign.pub"), key.publicText());
-        HttpServer server = serveLatest("v0.1.99");
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.home", home.toString());
         System.setProperty("jeno.update.test", "true");
         System.setProperty("jeno.update.publickey", key.publicText());
+        if (runningOnWindows()) {
+            System.setProperty("jeno.update.os", "posix");
+            System.setProperty("jeno.update.shell", fakePosixShell().toString());
+        }
         int exit;
         try {
             exit = new UpdateCommand().execute(List.of());
@@ -836,6 +921,8 @@ class UpdateTest {
             System.clearProperty("jeno.update.home");
             System.clearProperty("jeno.update.test");
             System.clearProperty("jeno.update.publickey");
+            System.clearProperty("jeno.update.os");
+            System.clearProperty("jeno.update.shell");
         }
         assertEquals(0, exit);
         assertTrue(Files.exists(home.resolve(".jeno/marker")));
@@ -844,13 +931,11 @@ class UpdateTest {
     @Test
     void anInstallerSignatureWithoutATarSignatureIsRefused(@TempDir Path home)
             throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
         signAsset(key, dir.resolve("install.ps1"));
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");
@@ -870,15 +955,13 @@ class UpdateTest {
 
     @Test
     void aProductionRunIgnoresTheTestPublicKeyOverride(@TempDir Path home) throws Exception {
-        packageDist("0.1.99");
+        packageDist("9.9.99");
         TestKey key = newKey();
-        signAsset(key, dir.resolve("jeno-0.1.99.tar.gz"));
+        signAsset(key, dir.resolve("jeno-9.9.99.tar.gz"));
         signAsset(key, dir.resolve("install.ps1"));
         Files.writeString(dir.resolve("minisign.pub"), key.publicText());
-        Path fake = dir.resolve("fake-powershell.sh");
-        Files.writeString(fake, "#!/bin/sh\ntouch " + dir.resolve("ps-ran") + "\n");
-        fake.toFile().setExecutable(true);
-        HttpServer server = serveLatest("v0.1.99");
+        Path fake = fakePowerShellTouching(dir.resolve("ps-ran"));
+        HttpServer server = serveLatest("v9.9.99");
         System.setProperty("jeno.update.api", "http://localhost:"
                 + server.getAddress().getPort() + "/repos/dzb/jeno-cargo/releases/latest");
         System.setProperty("jeno.update.os", "windows");

@@ -10,6 +10,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -132,8 +133,38 @@ public final class CleanCommand implements Command {
 
     private static RemoveCandidate candidate(Path path, String kind) {
         boolean existed = Files.exists(path, LinkOption.NOFOLLOW_LINKS);
-        return new RemoveCandidate(path, kind, existed, existed ? treeSize(path) : 0,
-                existed ? fileCount(path) : 0);
+        TreeStats stats = existed ? stats(path) : new TreeStats(0, 0);
+        return new RemoveCandidate(path, kind, existed, stats.bytes(), stats.files());
+    }
+
+    private record TreeStats(long bytes, long files) {}
+
+    private static TreeStats stats(Path root) {
+        if (Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)
+                || Files.isSymbolicLink(root)) {
+            long bytes;
+            try {
+                bytes = Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)
+                        ? Files.size(root) : 0;
+            } catch (IOException e) {
+                bytes = 0;
+            }
+            return new TreeStats(bytes, 1);
+        }
+        long[] totals = new long[2];
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.filter(Files::isRegularFile).forEach(path -> {
+                totals[1]++;
+                try {
+                    totals[0] += Files.size(path);
+                } catch (IOException ignored) {
+                    // a disappearing file contributes its count but no bytes
+                }
+            });
+        } catch (IOException e) {
+            return new TreeStats(0, 0);
+        }
+        return new TreeStats(totals[0], totals[1]);
     }
 
     private int executeHuman(List<String> args) {
@@ -303,14 +334,23 @@ public final class CleanCommand implements Command {
      */
     static List<Path> nestedFileStores(Path root, java.util.function.Function<Path, Object> storeOf) {
         List<Path> mounts = new ArrayList<>();
+        Map<Path, Object> cache = new java.util.HashMap<>();
+        java.util.function.Function<Path, Object> cached = path -> {
+            if (cache.containsKey(path)) {
+                return cache.get(path);
+            }
+            Object value = storeOf.apply(path);
+            cache.put(path, value);
+            return value;
+        };
         try (Stream<Path> walk = Files.walk(root)) {
             for (Path directory : walk.filter(Files::isDirectory).sorted().toList()) {
                 Path parent = directory.getParent();
                 if (parent == null || Files.isSymbolicLink(directory)) {
                     continue;
                 }
-                Object here = storeOf.apply(directory);
-                Object up = storeOf.apply(parent);
+                Object here = cached.apply(directory);
+                Object up = cached.apply(parent);
                 if (here != null && up != null && !here.equals(up)) {
                     mounts.add(directory);
                 }
@@ -335,43 +375,6 @@ public final class CleanCommand implements Command {
         return paths.stream().map(Path::toString)
                 .collect(java.util.stream.Collectors.joining(", "));
     }
-    private static long treeSize(Path root) {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-            return 0;
-        }
-        if (Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)) {
-            try {
-                return Files.size(root);
-            } catch (IOException e) {
-                return 0;
-            }
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            return walk.filter(Files::isRegularFile).mapToLong(path -> {
-                try {
-                    return Files.size(path);
-                } catch (IOException e) {
-                    return 0;
-                }
-            }).sum();
-        } catch (IOException e) {
-            return 0;
-        }
-    }
-
-    private static long fileCount(Path root) {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)
-                || Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)
-                || Files.isSymbolicLink(root)) {
-            return 1;
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            return walk.filter(Files::isRegularFile).count();
-        } catch (IOException e) {
-            return 0;
-        }
-    }
-
     private record RemoveCandidate(Path path, String kind, boolean existed,
                                    long bytes, long fileCount) {}
 

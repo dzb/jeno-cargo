@@ -150,7 +150,7 @@ class PublishTest {
             [repos.mine]
             type = "jeno"
             url = "%s"
-            """.formatted(dir.resolve("named-repo")));
+            """.formatted(TestToml.escape(dir.resolve("named-repo"))));
         Files.createDirectories(dir.resolve("target/classes/demo"));
         Files.writeString(dir.resolve("target/classes/demo/A.class"), "class bytes");
         Path dist = Files.createDirectories(dir.resolve("target/dist"));
@@ -297,6 +297,63 @@ class PublishTest {
         writeProject(dir);
         int exit = new PublishCommand(dir).execute(List.of());
         assertEquals(1, exit, "publish packs the build output; no build, no publish");
+    }
+
+    @Test
+    void aMalformedGhTargetFailsBeforeWritingTheTriple() throws Exception {
+        writeProject(dir);
+        Files.createDirectories(dir.resolve("target/classes/demo"));
+        Files.writeString(dir.resolve("target/classes/demo/A.class"), "class bytes");
+        Path dist = Files.createDirectories(dir.resolve("target/dist"));
+        Files.writeString(dist.resolve("demo-1.0.0.jar"), "jar bytes");
+
+        int exit = new PublishCommand(dir).execute(List.of("gh:owner/extra/repo"));
+
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dist.resolve("demo-1.0.0.jeno.toml")),
+                "the target is validated before any local artifact is written");
+        assertFalse(Files.exists(dist.resolve("demo-1.0.0.sha256")));
+    }
+
+    @Test
+    void publishRejectsANonSemverVersionBeforeWritingTheTriple() throws Exception {
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0"
+            """);
+        Files.createDirectories(dir.resolve("target/classes/demo"));
+        Files.writeString(dir.resolve("target/classes/demo/A.class"), "class bytes");
+        Path dist = Files.createDirectories(dir.resolve("target/dist"));
+        Files.writeString(dist.resolve("demo-1.0.jar"), "jar bytes");
+
+        int exit = new PublishCommand(dir).execute(List.of());
+
+        assertEquals(1, exit);
+        assertFalse(Files.exists(dist.resolve("demo-1.0.jeno.toml")),
+                "validation happens before the descriptor is written");
+        assertFalse(Files.exists(dist.resolve("demo-1.0.sha256")),
+                "validation happens before the checksum is written");
+    }
+
+    @Test
+    void jsonDryRunAlsoRejectsANonSemverVersion() throws Exception {
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "1.0"
+            """);
+        Files.createDirectories(dir.resolve("target/classes/demo"));
+        Files.writeString(dir.resolve("target/classes/demo/A.class"), "class bytes");
+        Path dist = Files.createDirectories(dir.resolve("target/dist"));
+        Files.writeString(dist.resolve("demo-1.0.jar"), "jar bytes");
+
+        Result result = publishJson("--json", "--dry-run");
+
+        assertEquals(1, result.exit());
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(result.out());
+        assertEquals("PUBLISH_PLAN_FAILED",
+                json.getArray("diagnostics").getObject(0).getString("code"));
     }
 
     private static void writeProject(Path dir) throws IOException {

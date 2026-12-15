@@ -60,6 +60,67 @@ class ProjectLockTest {
     }
 
     @Test
+    void aNestedLockOnTheSameProjectIsReentrant() {
+        assertEquals(0, ProjectLock.with(dir, () -> ProjectLock.with(dir, () -> 0)),
+                "the same thread can re-enter its own project lock without an overlapping lock error");
+    }
+
+    @Test
+    void oppositeNestedLocksOnTwoProjectsDoNotDeadlock() throws Exception {
+        Path a = Files.createDirectories(dir.resolve("project-a"));
+        Path b = Files.createDirectories(dir.resolve("project-b"));
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicBoolean failed = new AtomicBoolean();
+
+        Thread first = new Thread(() -> {
+            try {
+                start.await();
+                for (int i = 0; i < 5; i++) {
+                    assertEquals(0, ProjectLock.with(a, () -> {
+                        pauseABit();
+                        return ProjectLock.with(b, () -> 0);
+                    }));
+                }
+            } catch (Throwable e) {
+                failed.set(true);
+            }
+        }, "nested-lock-a-b");
+        Thread second = new Thread(() -> {
+            try {
+                start.await();
+                for (int i = 0; i < 5; i++) {
+                    assertEquals(0, ProjectLock.with(b, () -> {
+                        pauseABit();
+                        return ProjectLock.with(a, () -> 0);
+                    }));
+                }
+            } catch (Throwable e) {
+                failed.set(true);
+            }
+        }, "nested-lock-b-a");
+        first.setDaemon(true);
+        second.setDaemon(true);
+        first.start();
+        second.start();
+        start.countDown();
+
+        first.join(10_000);
+        second.join(10_000);
+        assertFalse(first.isAlive(), "first thread must not deadlock on opposite nested locks");
+        assertFalse(second.isAlive(), "second thread must not deadlock on opposite nested locks");
+        assertFalse(failed.get());
+    }
+
+    private static int pauseABit() {
+        try {
+            Thread.sleep(20);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return 0;
+    }
+
+    @Test
     void aSecondCallerWaitsForTheFirst() throws Exception {
         CountDownLatch inside = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);

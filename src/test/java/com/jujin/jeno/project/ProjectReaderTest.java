@@ -174,6 +174,131 @@ class ProjectReaderTest {
     }
 
     @Test
+    void aCentralVersionMustBeConcreteWithoutWhitespace() {
+        ProjectException whitespace = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "com.example:lib" = "1.0 beta"
+                """));
+        assertTrue(whitespace.getMessage().contains("must not contain whitespace"),
+                whitespace.getMessage());
+
+        ProjectException keyControl = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "bad\\nkey" = "https://cdn.example.com/a.jar"
+                """));
+        assertTrue(keyControl.getMessage().contains("whitespace/control"),
+                keyControl.getMessage());
+
+        ProjectException range = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "com.example:lib" = "[1.0,2.0)"
+                """));
+        assertTrue(range.getMessage().contains("version ranges are not supported"),
+                range.getMessage());
+    }
+
+    @Test
+    void aMainClassMustBeAJavaClassNameNotScriptText() {
+        ProjectException error = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+                main = "demo.Main; rm -rf /"
+                """));
+        assertTrue(error.getMessage().contains("Java class name"), error.getMessage());
+    }
+
+    @Test
+    void aBareJarUrlCannotEmbedCredentials() {
+        ProjectException error = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "vendored" = "https://user:secret@cdn.example.com/lib-1.0.jar"
+                """));
+        assertTrue(error.getMessage().contains("credentials"), error.getMessage());
+    }
+
+    @Test
+    void overridesRejectPathSeparatorsAndControlCharacters() {
+        ProjectException slash = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [overrides]
+                "com.example:lib" = "../1.0.0"
+                """));
+        assertTrue(slash.getMessage().contains("path separators"), slash.getMessage());
+
+        ProjectException control = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [overrides]
+                "com.example:lib" = "1.0.0\\u0001"
+                """));
+        assertTrue(control.getMessage().contains("control characters"), control.getMessage());
+    }
+
+    @Test
+    void pathTraversalInCoordinatesVersionsAndProjectVersionIsRejected() {
+        ProjectException coordinate = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "com.example:../../escape" = "1.0.0"
+                """));
+        assertTrue(coordinate.getMessage().contains("group:artifact"), coordinate.getMessage());
+
+        ProjectException depVersion = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "com.example:lib" = "1.0/../../escape"
+                """));
+        assertTrue(depVersion.getMessage().contains("path separators"),
+                depVersion.getMessage());
+
+        ProjectException projectVersion = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "../escape"
+                """));
+        assertTrue(projectVersion.getMessage().contains("path separators"),
+                projectVersion.getMessage());
+    }
+
+    @Test
     void anAbsoluteNativeSourceIsSelfContainedAndUsesNoAlias() {
         JenoProject project = ProjectReader.parse("""
             [project]
@@ -530,6 +655,48 @@ class ProjectReaderTest {
                 "got: " + quotedSection.getMessage());
         assertTrue(quotedSection.getMessage().contains("unknown section [dep]"),
                 "got: " + quotedSection.getMessage());
+    }
+
+    @Test
+    void metadataHomepagesAndIdentityFactsAreValidated() {
+        ProjectException homepage = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+                homepage = "https://user:secret@example.com/demo"
+                """));
+        assertTrue(homepage.getMessage().contains("https URL"), homepage.getMessage());
+
+        ProjectException bare = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+                homepage = "https://"
+                """));
+        assertTrue(bare.getMessage().contains("https URL"), bare.getMessage());
+
+        ProjectException control = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+                summary = "bad\\u0001text"
+                """));
+        assertTrue(control.getMessage().contains("control characters"),
+                control.getMessage());
+
+        ProjectException script = assertThrows(ProjectException.class,
+            () -> ProjectReader.parse("""
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [scripts]
+                "bad\\u0001name" = "echo hi"
+                """));
+        assertTrue(script.getMessage().contains("control characters"), script.getMessage());
     }
 
     @Test

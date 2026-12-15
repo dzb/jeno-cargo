@@ -188,14 +188,12 @@ public final class PomMigration {
         String group = parent.text("groupId");
         String artifact = parent.text("artifactId");
         String version = parent.text("version");
-        if (pomSource == null) {
-            addNote(notes, "parent " + declared + " is not local and no source is available"
-                    + " — properties and dependencyManagement it contributed are not resolved;"
-                    + " check versions by hand");
-            return;
-        }
         if (group == null || artifact == null || version == null) {
             addNote(notes, "parent " + declared + " has incomplete coordinates — not fetched");
+            return;
+        }
+        if (!group.matches("[A-Za-z0-9_.-]+") || !artifact.matches("[A-Za-z0-9_.-]+")) {
+            addNote(notes, "parent " + declared + " has invalid coordinates — not fetched");
             return;
         }
         if (version.contains("${")) {
@@ -203,9 +201,23 @@ public final class PomMigration {
                     + " pin it by hand");
             return;
         }
+        if (version.chars().anyMatch(c -> Character.isWhitespace(c)
+                || Character.isISOControl(c)) || version.contains("/")
+                || version.contains("\\") || version.startsWith("[")
+                || version.startsWith("(")) {
+            addNote(notes, "parent " + declared + " has an invalid version '" + version
+                    + "' — not fetched");
+            return;
+        }
         if (version.endsWith("-SNAPSHOT")) {
             addNote(notes, "parent " + declared + " is a snapshot — Central lookup is skipped;"
                     + " use the released parent or copy the versions by hand");
+            return;
+        }
+        if (pomSource == null) {
+            addNote(notes, "parent " + declared + " is not local and no source is available"
+                    + " — properties and dependencyManagement it contributed are not resolved;"
+                    + " check versions by hand");
             return;
         }
         String key = group + ":" + artifact + ":" + version;
@@ -446,6 +458,11 @@ public final class PomMigration {
                         + "jeno.toml does not interpolate; pin it by hand");
                 continue;
             }
+            if (depVersion.startsWith("[") || depVersion.startsWith("(")) {
+                addNote(notes, id + " version '" + depVersion + "' is a version range — "
+                        + "jeno.toml pins exact versions; pin it by hand");
+                continue;
+            }
             if (depVersion.endsWith("-SNAPSHOT")) {
                 addNote(notes, id + " is a snapshot — Jeno rejects snapshots; pin a released"
                         + " version");
@@ -475,7 +492,7 @@ public final class PomMigration {
                 addNote(notes, id + " has scope provided — it is a compile-time contract the"
                         + " container supplies; add it to [deps] only if you compile against it");
             }
-            String line = "    \"" + id + "\" = \"" + depVersion + "\"";
+            String line = "    \"" + tomlString(id) + "\" = \"" + tomlString(depVersion) + "\"";
             if ("test".equals(scope)) {
                 dev.add(line);
             } else if (Boolean.parseBoolean(interpolate(dependency.text("optional"), properties))) {
@@ -489,10 +506,26 @@ public final class PomMigration {
 
         StringBuilder out = new StringBuilder();
         out.append("[project]\n");
-        out.append("name = \"").append(artifactId == null ? "unnamed" : artifactId).append("\"\n");
-        out.append("version = \"").append(version == null ? "0.1.0" : version).append("\"\n");
+        String rawName = artifactId == null ? "unnamed" : artifactId;
+        String projectName = rawName;
+        if (!projectName.matches("[a-z][a-z0-9-]*")) {
+            String candidate = projectName.toLowerCase(java.util.Locale.ROOT)
+                    .replaceAll("[^a-z0-9]+", "-")
+                    .replaceAll("^-+|-+$", "");
+            if (candidate.isEmpty() || !candidate.matches("[a-z].*")) {
+                candidate = "app";
+            }
+            addNote(notes, "project name '" + projectName
+                    + "' is not a valid jeno name ([a-z][a-z0-9-]*) — written as '"
+                    + candidate + "'");
+            projectName = candidate;
+        }
+        out.append("name = \"").append(tomlString(projectName)).append("\"\n");
+        out.append("version = \"").append(tomlString(version == null ? "0.1.0" : version))
+                .append("\"\n");
         if (groupId != null) {
-            out.append("# migrated from Maven groupId ").append(groupId).append('\n');
+            out.append("# migrated from Maven groupId ")
+                    .append(groupId.replaceAll("[\\r\\n]+", " ")).append('\n');
         }
         Integer javaVersion = javaVersion(properties, notes);
         if (javaVersion != null) {
@@ -502,7 +535,7 @@ public final class PomMigration {
             out.append("\n[build]\nprocessors = [");
             for (int i = 0; i < processors.size(); i++) {
                 out.append(i == 0 ? "" : ", ").append('"')
-                        .append(processors.get(i)).append('"');
+                        .append(tomlString(processors.get(i))).append('"');
             }
             out.append("]\n");
         }
@@ -583,6 +616,11 @@ public final class PomMigration {
                 if (version.contains("${") || version.endsWith("-SNAPSHOT")) {
                     addNote(notes, "annotationProcessorPaths entry '" + id + "' version '"
                             + version + "' is not a concrete release — not migrated");
+                    continue;
+                }
+                if (version.startsWith("[") || version.startsWith("(")) {
+                    addNote(notes, "annotationProcessorPaths entry '" + id + "' version '"
+                            + version + "' is a version range — not migrated");
                     continue;
                 }
                 String coordinate = id + ":" + version;
@@ -821,5 +859,29 @@ public final class PomMigration {
             return null;
         }
         return found.text().isBlank() ? null : found.text();
+    }
+
+    private static String tomlString(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> out.append("\\\\");
+                case '"' -> out.append("\\\"");
+                case '\b' -> out.append("\\b");
+                case '\t' -> out.append("\\t");
+                case '\n' -> out.append("\\n");
+                case '\f' -> out.append("\\f");
+                case '\r' -> out.append("\\r");
+                default -> {
+                    if (c < 0x20 || c == 0x7F) {
+                        out.append(String.format("\\u%04X", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.toString();
     }
 }

@@ -76,29 +76,56 @@ final class MetadataVersions {
         }
         String group = coordinate.substring(0, colon);
         String artifactId = coordinate.substring(colon + 1);
+        int classifier = artifactId.indexOf(':');
+        if (classifier >= 0) {
+            artifactId = artifactId.substring(0, classifier);
+        }
         return from(ArtifactLocations.centralBase(), group, artifactId);
     }
 
     /** Every version listed under {@code base/group/path/artifact/maven-metadata.xml}. */
     static List<String> from(String base, String group, String artifactId) {
+        group = mavenPart(group, "groupId");
+        artifactId = mavenPart(artifactId, "artifactId");
         String root = base.endsWith("/") ? base : base + "/";
         String url = root + group.replace('.', '/') + "/" + artifactId + "/maven-metadata.xml";
         return parse(text(url), url);
     }
 
+    private static String mavenPart(String value, String what) {
+        if (value == null || value.isBlank() || value.equals(".") || value.equals("..")
+                || value.contains("..")
+                || !value.matches("[A-Za-z0-9_.-]+")) {
+            throw new IllegalArgumentException(what + " '" + value
+                    + "' is not a valid Maven path segment");
+        }
+        return value;
+    }
+
+    private static final int MAX_METADATA_CHARS = 2 * 1024 * 1024;
+
     /** The version list in a metadata document; public for tests. */
     static List<String> parse(String xml, String url) {
+        if (xml == null || xml.length() > MAX_METADATA_CHARS) {
+            throw new IllegalStateException("maven-metadata.xml from " + url
+                    + " is too large (max " + MAX_METADATA_CHARS + " characters)");
+        }
         List<String> versions = new ArrayList<>();
         try {
             XMLInputFactory factory = XMLInputFactory.newFactory();
             factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
             factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            factory.setProperty(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            factory.setProperty(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(xml));
             List<String> parents = new ArrayList<>();
             List<String> versionList = List.of("metadata", "versioning", "versions");
             try {
                 while (reader.hasNext()) {
                     int event = reader.next();
+                    if (event == XMLStreamReader.DTD) {
+                        throw new IllegalStateException("maven-metadata.xml must not contain a DTD");
+                    }
                     if (event == XMLStreamReader.START_ELEMENT) {
                         String name = reader.getLocalName();
                         if ("version".equals(name) && parents.equals(versionList)) {
@@ -122,19 +149,23 @@ final class MetadataVersions {
         }
     }
 
+    private static URI uri(String url) {
+        return URI.create(url);
+    }
+
     /** One GET (or {@code file:} read) — metadata here, the Central index in {@code jeno add}. */
     static String text(String url) {
         if (url.startsWith("file:/")) {
             try {
                 return Files.readString(Path.of(URI.create(url)));
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 throw new IllegalStateException("cannot read " + url, e);
             }
         }
         IllegalStateException last = null;
         for (String candidate : SourceMirrors.candidates(url)) {
             try {
-                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(candidate))
+                HttpRequest.Builder request = HttpRequest.newBuilder(uri(candidate))
                         .timeout(requestTimeout())
                         .GET();
                 String authorization = ReadAuth.authorizationFor(candidate);
@@ -149,6 +180,9 @@ final class MetadataVersions {
                 last = new IllegalStateException(candidate + " answered " + response.statusCode());
             } catch (IOException e) {
                 last = new IllegalStateException("cannot fetch " + candidate
+                        + " — " + e.getMessage(), e);
+            } catch (IllegalArgumentException e) {
+                last = new IllegalStateException("invalid URL " + candidate
                         + " — " + e.getMessage(), e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

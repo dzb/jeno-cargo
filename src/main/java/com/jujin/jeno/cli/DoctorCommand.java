@@ -99,6 +99,8 @@ public final class DoctorCommand implements Command {
         String workspaceError = null;
         try {
             workspace = Workspaces.rootAt(root).orElse(null);
+        } catch (LegacyNames.LegacyException e) {
+            workspaceError = e.getMessage();
         } catch (Workspaces.WorkspaceException e) {
             workspaceError = e.getMessage();
         }

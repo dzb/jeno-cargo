@@ -112,6 +112,28 @@ class WorkspaceRelativeRepoTest {
     }
 
     @Test
+    void aRootJsonLockResolvesEachModulesRelativeRepositoryAgainstItsOwnDirectory()
+            throws Exception {
+        Result result = run(root, lock(), "--json");
+
+        assertEquals(0, result.exit(), result.out() + result.err());
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                result.out().strip());
+        assertEquals("lock", json.getString("command"));
+        assertEquals("all", json.getObject("workspace").getString("mode"));
+        assertEquals(2, json.getArray("modules").size());
+        List<LockedArtifact> locked = LockFileReader.read(
+                Files.readString(b.resolve("jeno.lock")));
+        LockedArtifact lib = locked.stream()
+                .filter(artifact -> artifact.id().equals("org.example:lib"))
+                .findFirst().orElseThrow();
+        assertEquals("maven:local:../vendor", lib.source());
+        assertTrue(lib.url().equals("file:../vendor/org/example/lib/1.0.0/lib-1.0.0.jar"),
+                "JSON lock uses the module's own root too: " + lib.url());
+        assertTrue(Files.exists(a.resolve("jeno.lock")));
+    }
+
+    @Test
     void aRootBuildCompilesAgainstTheLocalModuleClasses() throws Exception {
         assertEquals(0, run(root, lock()).exit());
 
@@ -271,7 +293,7 @@ class WorkspaceRelativeRepoTest {
         }
     }
 
-    private static Result run(Path dir, Command command) {
+    private static Result run(Path dir, Command command, String... args) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -280,7 +302,7 @@ class WorkspaceRelativeRepoTest {
         try {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-            exit = command.execute(List.of());
+            exit = command.execute(List.of(args));
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

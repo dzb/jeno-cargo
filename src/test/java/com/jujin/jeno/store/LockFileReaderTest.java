@@ -110,9 +110,100 @@ class LockFileReaderTest {
     }
 
     @Test
+    void twoIdsCannotPointAtTheSameSourceUrl() {
+        String row = """
+            [[artifacts]]
+            id = "%s"
+            version = "1.0.0"
+            source = "central"
+            url = "https://repo.maven.apache.org/maven2/com/example/lib-a/1.0.0/lib-a-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            """;
+        String lock = row.formatted("com.example:lib-a", "a".repeat(64))
+                + row.formatted("com.example:alias", "b".repeat(64));
+
+        StoreException ex = assertThrows(StoreException.class,
+                () -> LockFileReader.read(lock));
+
+        assertTrue(ex.getMessage().contains("one source, one id"), ex.getMessage());
+    }
+
+    @Test
     void unknownSectionsAreRejected() {
         StoreException ex = assertThrows(StoreException.class,
                 () -> LockFileReader.read("[java]\nversion = 21\n"));
         assertTrue(ex.getMessage().contains("unknown section [java]"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void aLockUrlCannotEmbedCredentials() {
+        String row = """
+            [[artifacts]]
+            id = "vendored"
+            version = "1.0.0"
+            source = "url"
+            url = "https://user:secret@cdn.example.com/lib-1.0.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("a".repeat(64));
+        StoreException ex = assertThrows(StoreException.class, () -> LockFileReader.read(row));
+        assertTrue(ex.getMessage().contains("credentials"), ex.getMessage());
+    }
+
+    @Test
+    void aDepthBeyondIntRangeIsRejectedInsteadOfOverflowing() {
+        String row = """
+            [[artifacts]]
+            id = "com.example:lib"
+            version = "1.0.0"
+            source = "central"
+            url = "https://repo.maven.apache.org/maven2/com/example/lib/1.0.0/lib-1.0.0.jar"
+            sha256 = "%s"
+            depth = 2147483648
+            """.formatted("a".repeat(64));
+        StoreException ex = assertThrows(StoreException.class, () -> LockFileReader.read(row));
+        assertTrue(ex.getMessage().contains("depth"), ex.getMessage());
+    }
+
+    @Test
+    void lockPathsCannotTraverseThroughIdOrVersion() {
+        String row = """
+            [[artifacts]]
+            id = "com.example:lib"
+            version = "../escape"
+            source = "central"
+            url = "https://repo.maven.apache.org/maven2/com/example/lib/1.0.0/lib-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("a".repeat(64));
+        StoreException ex = assertThrows(StoreException.class,
+                () -> LockFileReader.read(row));
+        assertTrue(ex.getMessage().contains("path separators"), ex.getMessage());
+
+        String id = row.replace("version = \"../escape\"", "version = \"1.0.0\"")
+                .replace("com.example:lib", "com.example:bad\\\\id");
+        StoreException idEx = assertThrows(StoreException.class,
+                () -> LockFileReader.read(id));
+        assertTrue(idEx.getMessage().contains("path separators"), idEx.getMessage());
+    }
+
+    @Test
+    void aLockedUrlMustUseHttpsFileOrPrivateHttp() {
+        String row = """
+            [[artifacts]]
+            id = "com.example:lib"
+            version = "1.0.0"
+            source = "central"
+            url = "http://repo.example.com/lib-1.0.0.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("a".repeat(64));
+        StoreException ex = assertThrows(StoreException.class,
+                () -> LockFileReader.read(row));
+        assertTrue(ex.getMessage().contains("must be https://"), ex.getMessage());
+
+        String loopback = row.replace("http://repo.example.com/", "http://127.0.0.1:8080/");
+        assertEquals(1, LockFileReader.read(loopback).size());
     }
 }

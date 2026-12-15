@@ -111,7 +111,7 @@ final class LockedGraphView {
                         + artifact.version());
                 continue;
             }
-            if (!row.source().equals(artifact.source())) {
+            if (!LockedDeclarations.sourceMatches(row, artifact.source())) {
                 add(differences, id + ": lock source "
                         + Repository.displaySource(row.source()) + ", manifest "
                         + Repository.displaySource(artifact.source()));

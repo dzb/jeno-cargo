@@ -53,12 +53,31 @@ public final class Poms {
      */
     public static Pom decode(String groupId, String artifactId, String version,
                              String repositoryBase, PomSource source) {
-        Objects.requireNonNull(source, "source");
-        requireConcrete(groupId, artifactId, version, "the requested artifact");
-        Effective effective = load(groupId, artifactId, version, repositoryBase, source,
-                new LinkedHashSet<>());
-        return new Pom(effective.groupId(), artifactId, effective.version(),
-                effective.packaging(), effective.dependencies());
+        return new Decoder(source).decode(groupId, artifactId, version, repositoryBase);
+    }
+
+    /**
+     * A decode session that remembers completed effective POMs (including
+     * shared parents and BOM imports) so a resolution pass parses each POM
+     * once instead of once per dependent artifact. Not thread-safe; create one
+     * per resolver session.
+     */
+    public static final class Decoder {
+        private final PomSource source;
+        private final Map<String, Effective> cache = new LinkedHashMap<>();
+
+        public Decoder(PomSource source) {
+            this.source = Objects.requireNonNull(source, "source");
+        }
+
+        public synchronized Pom decode(String groupId, String artifactId, String version,
+                                       String repositoryBase) {
+            requireConcrete(groupId, artifactId, version, "the requested artifact");
+            Effective effective = load(groupId, artifactId, version, repositoryBase,
+                    source, new LinkedHashSet<>(), cache);
+            return new Pom(effective.groupId(), artifactId, effective.version(),
+                    effective.packaging(), effective.dependencies());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -67,12 +86,17 @@ public final class Poms {
 
     private static Effective load(
             String groupId, String artifactId, String version, String repositoryBase,
-            PomSource source, Set<String> chain) {
+            PomSource source, Set<String> chain, Map<String, Effective> cache) {
 
         String self = key(groupId, artifactId, version);
         if (chain.contains(self)) {
             throw new PomException("circular parent chain reaching " + self + " via "
                     + String.join(" -> ", chain));
+        }
+        String cacheKey = repositoryBase + "\n" + self;
+        Effective cached = cache.get(cacheKey);
+        if (cached != null) {
+            return cached;
         }
         Set<String> branch = new LinkedHashSet<>(chain);
         branch.add(self);
@@ -106,7 +130,7 @@ public final class Poms {
             requireConcrete(declared.groupId(), declared.artifactId(), declared.version(),
                     "the parent of " + self);
             parent = load(declared.groupId(), declared.artifactId(), declared.version(),
-                    repositoryBase, source, branch);
+                    repositoryBase, source, branch, cache);
             parentGroupId = declared.groupId();
             parentVersion = declared.version();
         }
@@ -152,23 +176,37 @@ public final class Poms {
             throw new PomException("pom for " + self + " declares groupId '"
                     + interpolatedGroupId + "' but was fetched as '" + groupId + "'");
         }
+        String interpolatedArtifactId = interpolate(raw.artifactId(), resolved);
+        if (blank(interpolatedArtifactId) || interpolatedArtifactId.contains("${")) {
+            throw new PomException("pom for " + self + " declares unresolvable artifactId '"
+                    + raw.artifactId() + "'");
+        }
+        if (!interpolatedArtifactId.equals(artifactId)) {
+            throw new PomException("pom for " + self + " declares artifactId '"
+                    + interpolatedArtifactId + "' but was fetched as '" + artifactId + "'");
+        }
 
+        // Maven's default packaging is jar and is never inherited from the
+        // parent: a child of a pom-packaging parent without its own <packaging>
+        // still produces a jar.
         String packaging = normalizePackaging(interpolate(
-                firstNonBlank(raw.packaging(),
-                        parent == null ? null : parent.packaging(), "jar"), resolved), self);
+                firstNonBlank(raw.packaging(), "jar"), resolved), self);
 
         Map<String, Managed> managed = management(raw, parent, resolved, repositoryBase,
-                source, branch);
+                source, branch, cache);
         List<PomDependency> dependencies = dependencies(raw.dependencies(), managed, resolved, self);
 
-        return new Effective(interpolatedGroupId, artifactId, interpolatedVersion, packaging,
-                resolved, managed, dependencies);
+        Effective effective = new Effective(interpolatedGroupId, artifactId, interpolatedVersion,
+                packaging, resolved, managed, dependencies);
+        cache.put(cacheKey, effective);
+        return effective;
     }
 
     /** Own managed entries override the parent's; BOM imports fill only gaps. */
     private static Map<String, Managed> management(
             RawPom raw, Effective parent, Map<String, String> resolved,
-            String repositoryBase, PomSource source, Set<String> chain) {
+            String repositoryBase, PomSource source, Set<String> chain,
+            Map<String, Effective> cache) {
 
         Map<String, Managed> managed = new LinkedHashMap<>(
                 parent == null ? Map.of() : parent.managed());
@@ -183,7 +221,8 @@ public final class Poms {
             String version = interpolate(entry.version(), resolved);
             if ("pom".equals(type) && "import".equals(scope)) {
                 requireConcrete(groupId, artifactId, version, "the imported BOM");
-                importedBoms.add(load(groupId, artifactId, version, repositoryBase, source, chain));
+                importedBoms.add(load(groupId, artifactId, version, repositoryBase, source, chain,
+                        cache));
             } else {
                 // An unmanaged entry nobody uses must not reject the whole POM
                 // (undertow-parent manages ${version.jakarta...} without using
@@ -194,7 +233,8 @@ public final class Poms {
                 // (compile) and log4j-api as a test-jar in the same section,
                 // and collapsing them made the test entry win.
                 own.put(managedKey(groupId, artifactId, type, classifier),
-                        new Managed(version, scope, exclusions(entry, resolved)));
+                        new Managed(version, scope,
+                                exclusions(entry, resolved, "a managed dependency")));
             }
         }
         managed.putAll(own);
@@ -223,6 +263,14 @@ public final class Poms {
                 // Optional dependencies do not propagate to consumers.
                 continue;
             }
+            if (groupId.contains("${")) {
+                throw new PomException("dependency " + groupId + ":" + artifactId + " of " + self
+                        + " uses unresolvable property '" + groupId + "' in groupId");
+            }
+            if (artifactId.contains("${")) {
+                throw new PomException("dependency " + groupId + ":" + artifactId + " of " + self
+                        + " uses unresolvable property '" + artifactId + "' in artifactId");
+            }
             String declaredScope = interpolate(raw.scope(), resolved);
             // The managed lookup needs the type/classifier, but the type is only
             // validated for dependencies that survive the scope filter: Maven
@@ -231,6 +279,14 @@ public final class Poms {
             // whole pom for a dependency that was about to be dropped anyway.
             String rawType = interpolate(raw.type(), resolved);
             String classifier = blank(raw.classifier()) ? null : interpolate(raw.classifier(), resolved);
+            if (classifier != null && classifier.contains("${")) {
+                throw new PomException("dependency " + groupId + ":" + artifactId + " of " + self
+                        + " uses unresolvable property '" + classifier + "' in classifier");
+            }
+            if (classifier != null && !COORDINATE_PART.matcher(classifier).matches()) {
+                throw new PomException("dependency " + groupId + ":" + artifactId + " of " + self
+                        + " has an invalid classifier '" + classifier + "'");
+            }
             Managed byManagement = managed.get(managedKey(groupId, artifactId, rawType, classifier));
 
             // The effective scope is decided before the version: a managed entry
@@ -260,7 +316,7 @@ public final class Poms {
                 }
             }
             String type = normalizeType(rawType, groupId, artifactId, self);
-            List<PomDependency.Exclusion> exclusions = exclusions(raw, resolved);
+            List<PomDependency.Exclusion> exclusions = exclusions(raw, resolved, self);
             if (byManagement != null) {
                 // managed exclusions apply whenever the entry matches, not only
                 // when it also supplied the version
@@ -289,13 +345,25 @@ public final class Poms {
         return List.copyOf(result);
     }
 
+    private static final Pattern EXCLUSION_PART =
+            Pattern.compile("\\*|[A-Za-z0-9_.-]+");
+
     private static List<PomDependency.Exclusion> exclusions(
-            RawPom.RawDependency raw, Map<String, String> resolved) {
+            RawPom.RawDependency raw, Map<String, String> resolved, String what) {
         List<PomDependency.Exclusion> exclusions = new ArrayList<>();
         for (RawPom.RawDependency.Exclusion exclusion : raw.exclusions()) {
-            exclusions.add(new PomDependency.Exclusion(
-                    interpolate(exclusion.groupId(), resolved),
-                    interpolate(exclusion.artifactId(), resolved)));
+            String groupId = interpolate(exclusion.groupId(), resolved);
+            String artifactId = interpolate(exclusion.artifactId(), resolved);
+            if (blank(groupId) || blank(artifactId)) {
+                throw new PomException("an exclusion of " + what
+                        + " must have both groupId and artifactId");
+            }
+            if (!EXCLUSION_PART.matcher(groupId).matches()
+                    || !EXCLUSION_PART.matcher(artifactId).matches()) {
+                throw new PomException("an exclusion of " + what
+                        + " has an invalid coordinate '" + groupId + ":" + artifactId + "'");
+            }
+            exclusions.add(new PomDependency.Exclusion(groupId, artifactId));
         }
         return List.copyOf(exclusions);
     }
@@ -434,13 +502,23 @@ public final class Poms {
         return out.toString();
     }
 
+    private static final Pattern COORDINATE_PART = Pattern.compile("[A-Za-z0-9_.-]+");
+
     private static void requireConcrete(String groupId, String artifactId, String version, String what) {
         String named = what + " (" + key(groupId, artifactId) + ")";
+        if (groupId == null || !COORDINATE_PART.matcher(groupId).matches()
+                || artifactId == null || !COORDINATE_PART.matcher(artifactId).matches()) {
+            throw new PomException(named + " has an invalid Maven coordinate");
+        }
         if (version == null || version.isBlank()) {
             throw new PomException(named + " has no version");
         }
         if (version.contains("${")) {
             throw new PomException(named + " uses unresolvable property '" + version + "'");
+        }
+        if (version.contains("/") || version.contains("\\")) {
+            throw new PomException(named + " has a version with a path separator: '"
+                    + version + "'");
         }
         if (version.startsWith("[") || version.startsWith("(")) {
             throw new PomException(named + " uses version range '" + version

@@ -408,7 +408,7 @@ descriptor 中的裸版本（`"gadget" = "0.9.0"`）仍是当前 descriptor 实�
 # processor = true 表示从 [build].processors 根可达（与 scope 正交；共享工件仍是 main）
 [[artifacts]]
 id = "com.example:foo"    # Maven: "group:artifact"; Jeno native: "group/name" or bare name
-version = "1.2.3"
+version = "1.2.3"         # URL 叶子无版本概念,写占位值 "url"
 source = "central"        # "central" / "gh:owner/repo" / "url" /
                           # "https://…" (jeno-native,默认) / "local:…" (jeno local) /
                           # "maven:https://…" (Maven network) /

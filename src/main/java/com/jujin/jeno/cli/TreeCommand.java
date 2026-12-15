@@ -103,9 +103,11 @@ public final class TreeCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new TreeCommand(store, pomSource, descriptorSource, dir)
-                        .execute(rest));
+        WorkspaceRun.Child route = (dir, rest) ->
+                new TreeCommand(store, pomSource, descriptorSource, dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("tree", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -131,6 +133,16 @@ public final class TreeCommand implements Command {
                 System.err.println(Ui.errPrefix() + message);
             }
             return 1;
+        } catch (LegacyNames.LegacyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = "jeno.toml is invalid — " + e.getMessage();
+            if (json) {
+                JsonResult.error("tree", 1, "MANIFEST_INVALID", message).emit(1);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
+            }
+            return 1;
         }
         ResolvedGraph graph;
         try {
@@ -140,6 +152,17 @@ public final class TreeCommand implements Command {
                 JsonResult.error("tree", 1, "LOCK_STALE", e.getMessage()).emit(1);
             } else {
                 System.err.println(Ui.errPrefix() + e.getMessage());
+            }
+            return 1;
+        } catch (LegacyNames.LegacyException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName() : e.getMessage();
+            if (json) {
+                JsonResult.error("tree", 1, "RESOLVE_FAILED", message).emit(1);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
             }
             return 1;
         }

@@ -48,11 +48,82 @@ final class GitHubReleases {
                 : System.getProperty("jeno.github.token");
     }
 
+    /** A validated {@code gh:owner/repo} release origin. */
+    record Origin(String owner, String repo) {}
+
+    private static final java.util.regex.Pattern ORIGIN_PART =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_.-]+");
+
+    /**
+     * Parses a {@code gh:owner/repo} target strictly: exactly one slash, both
+     * segments non-empty and safe path segments. A malformed target must fail
+     * before any URL is built or request sent.
+     */
+    static Origin parseOrigin(String target) {
+        if (target == null || !target.startsWith("gh:")) {
+            throw new IllegalArgumentException("gh: target is gh:<owner>/<repo> — got '"
+                    + target + "'");
+        }
+        String origin = target.substring("gh:".length());
+        int slash = origin.indexOf('/');
+        if (slash <= 0 || slash == origin.length() - 1
+                || origin.indexOf('/', slash + 1) >= 0) {
+            throw new IllegalArgumentException("gh: target is gh:<owner>/<repo> — got '"
+                    + target + "'");
+        }
+        String owner = origin.substring(0, slash);
+        String repo = origin.substring(slash + 1);
+        if (!ORIGIN_PART.matcher(owner).matches() || !ORIGIN_PART.matcher(repo).matches()
+                || owner.equals(".") || owner.equals("..")
+                || repo.equals(".") || repo.equals("..")) {
+            throw new IllegalArgumentException("gh: target owner/repo may contain only"
+                    + " letters, digits, '.', '_' and '-' — got '" + target + "'");
+        }
+        return new Origin(owner, repo);
+    }
+
+    private static URI uri(String url) throws IOException {
+        if (url.chars().anyMatch(c -> Character.isWhitespace(c)
+                || Character.isISOControl(c))) {
+            throw new IOException("GitHub API URL must not contain whitespace or"
+                    + " control characters");
+        }
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("invalid URL " + url + ": " + e.getMessage(), e);
+        }
+        if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("GitHub API calls need an http/https URL, got " + url);
+        }
+        if (uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IOException("GitHub API URL needs a host: " + url);
+        }
+        if (uri.getRawUserInfo() != null) {
+            throw new IOException("GitHub API URL must not embed credentials");
+        }
+        return uri;
+    }
+
+    private static String pathSegment(String value) {
+        return java.net.URLEncoder.encode(value == null ? "" : value,
+                        java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static String queryValue(String value) {
+        return java.net.URLEncoder.encode(value == null ? "" : value,
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** Creates a release or attaches to the existing one; returns its id. */
     static String create(String origin, String owner, String repo, String tag, String token,
                          String body) throws IOException, InterruptedException {
-        String url = apiBase() + "/repos/" + owner + "/" + repo + "/releases";
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+        String url = apiBase() + "/repos/" + pathSegment(owner) + "/" + pathSegment(repo)
+                + "/releases";
+        HttpRequest request = HttpRequest.newBuilder(uri(url))
+                .timeout(MetadataVersions.requestTimeout())
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + token)
                 .POST(HttpRequest.BodyPublishers.ofString(body))
@@ -81,8 +152,10 @@ final class GitHubReleases {
     /** The release id for a tag, or null. */
     static String find(String owner, String repo, String tag, String token)
             throws IOException, InterruptedException {
-        String url = apiBase() + "/repos/" + owner + "/" + repo + "/releases/tags/" + tag;
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).GET()
+        String url = apiBase() + "/repos/" + pathSegment(owner) + "/" + pathSegment(repo)
+                + "/releases/tags/" + pathSegment(tag);
+        HttpRequest request = HttpRequest.newBuilder(uri(url))
+                .timeout(MetadataVersions.requestTimeout()).GET()
                 .header("Authorization", "Bearer " + token).build();
         HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
@@ -111,9 +184,11 @@ final class GitHubReleases {
             throws IOException, InterruptedException {
         byte[] bytes = Files.readAllBytes(file);
         String fileName = file.getFileName().toString();
-        String url = uploadsBase() + "/repos/" + owner + "/" + repo
-                + "/releases/" + releaseId + "/assets?name=" + fileName;
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+        String url = uploadsBase() + "/repos/" + pathSegment(owner) + "/" + pathSegment(repo)
+                + "/releases/" + pathSegment(releaseId)
+                + "/assets?name=" + queryValue(fileName);
+        HttpRequest request = HttpRequest.newBuilder(uri(url))
+                .timeout(MetadataVersions.requestTimeout())
                 .header("Authorization", "Bearer " + token)
                 .header("Content-Type", "application/octet-stream")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
@@ -138,17 +213,22 @@ final class GitHubReleases {
     static byte[] download(String url) throws IOException, InterruptedException {
         IOException last = null;
         for (String candidate : SourceMirrors.candidates(url)) {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(candidate)).GET();
-            String authorization = ReadAuth.authorizationFor(candidate);
-            if (authorization != null) {
-                builder.header("Authorization", authorization);
+            try {
+                HttpRequest.Builder builder = HttpRequest.newBuilder(uri(candidate))
+                        .timeout(MetadataVersions.requestTimeout()).GET();
+                String authorization = ReadAuth.authorizationFor(candidate);
+                if (authorization != null) {
+                    builder.header("Authorization", authorization);
+                }
+                HttpResponse<byte[]> response = HTTP.send(builder.build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() == 200) {
+                    return response.body();
+                }
+                last = new IOException(candidate + " answered " + response.statusCode());
+            } catch (IOException e) {
+                last = e;
             }
-            HttpResponse<byte[]> response = HTTP.send(builder.build(),
-                    HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() == 200) {
-                return response.body();
-            }
-            last = new IOException(candidate + " answered " + response.statusCode());
         }
         throw last == null ? new IOException("cannot fetch " + url) : last;
     }

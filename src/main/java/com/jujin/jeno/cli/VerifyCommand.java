@@ -189,7 +189,16 @@ public final class VerifyCommand implements Command {
         for (Path moduleDir : modules) {
             String label = mode.equals("single") ? "."
                     : Workspaces.display(root, moduleDir);
-            VerifyModule module = inspectModule(moduleDir);
+            VerifyModule module;
+            try {
+                module = inspectModule(moduleDir);
+            } catch (LegacyNames.LegacyException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                String message = e.getMessage() == null || e.getMessage().isBlank()
+                        ? e.getClass().getSimpleName() : e.getMessage();
+                module = VerifyModule.fatal(moduleDir, "VERIFY_FAILED", message);
+            }
             JsonObject entry = moduleJson(label, moduleDir, module);
             moduleArray.add(entry);
             if (!module.ok()) {
@@ -270,6 +279,10 @@ public final class VerifyCommand implements Command {
     }
 
     private VerifyModule inspectModule(Path dir) {
+        return WorkspaceRun.withProjectRoot(dir, () -> inspectModuleInScope(dir));
+    }
+
+    private VerifyModule inspectModuleInScope(Path dir) {
         JenoProject project;
         List<LockedArtifact> locked;
         int lockVersion;
@@ -289,7 +302,7 @@ public final class VerifyCommand implements Command {
 
         List<CheckResult> checks = new ArrayList<>();
         checks.addAll(declarations(project, locked));
-        checks.addAll(processorClosure(project, locked, lockVersion));
+        checks.addAll(processorClosure(project, locked, lockVersion, dir));
         checks.addAll(storeBytes(project, locked, dir));
         checks.addAll(artifacts(project, dir));
         return new VerifyModule(dir, project, List.copyOf(checks), null, null);
@@ -309,22 +322,34 @@ public final class VerifyCommand implements Command {
                         "declared '" + requirement.id() + "' is not in jeno.lock — run jeno lock"));
                 continue;
             }
-            if (!row.version().equals(requirement.version())) {
+            if (!LockedDeclarations.versionMatches(project, requirement, row)) {
                 checks.add(CheckResult.failed("declaration.version-mismatch",
                         requirement.id() + ": jeno.toml " + requirement.version()
                         + ", jeno.lock " + row.version() + " — run jeno lock"));
             }
-            String source = expectedSource(project, requirement);
-            if (source != null && !row.source().equals(source)) {
+            String source = LockedDeclarations.expectedSource(project, requirement);
+            if (!LockedDeclarations.sourceMatches(row, source)) {
                 checks.add(CheckResult.failed("declaration.source-mismatch",
                         requirement.id() + ": jeno.toml source "
                         + Repository.displaySource(source) + ", jeno.lock source "
                         + Repository.displaySource(row.source()) + " — run jeno lock"));
             }
+            if (requirement.species() == Species.URL && !row.url().equals(requirement.url())) {
+                checks.add(CheckResult.failed("declaration.url-mismatch",
+                        requirement.id() + ": jeno.toml url " + requirement.url()
+                        + ", jeno.lock url " + row.url() + " — run jeno lock"));
+            }
             if (row.scope() != com.jujin.jeno.resolve.Scope.MAIN) {
                 checks.add(CheckResult.failed("declaration.scope-mismatch",
                         requirement.id() + ": [deps] is MAIN but the lock row is "
                         + row.scope().name().toLowerCase(java.util.Locale.ROOT)
+                        + " — run jeno lock"));
+            }
+            boolean api = project.apiRequirements().contains(requirement.id());
+            if (row.api() != api) {
+                checks.add(CheckResult.failed("declaration.api-mismatch",
+                        requirement.id() + ": [deps-api] marker is " + api
+                        + " but the lock row has api = " + row.api()
                         + " — run jeno lock"));
             }
         }
@@ -335,17 +360,30 @@ public final class VerifyCommand implements Command {
                 checks.add(CheckResult.failed("declaration.dev-not-locked",
                         "declared dev dependency '" + requirement.id()
                         + "' is not in jeno.lock — run jeno lock"));
-            } else if (!row.version().equals(requirement.version())) {
+            } else if (!LockedDeclarations.versionMatches(project, requirement, row)) {
                 checks.add(CheckResult.failed("declaration.dev-version-mismatch",
                         "declared dev dependency '" + requirement.id()
                         + "' does not match jeno.lock — run jeno lock"));
             } else {
-                String source = expectedSource(project, requirement);
-                if (source != null && !row.source().equals(source)) {
+                if (row.scope() != com.jujin.jeno.resolve.Scope.MAIN
+                        && row.scope() != com.jujin.jeno.resolve.Scope.DEV) {
+                    checks.add(CheckResult.failed("declaration.dev-scope-mismatch",
+                            requirement.id() + ": [deps-dev] expects dev or main scope but the "
+                            + "lock row is "
+                            + row.scope().name().toLowerCase(java.util.Locale.ROOT)
+                            + " — run jeno lock"));
+                }
+                String source = LockedDeclarations.expectedSource(project, requirement);
+                if (!LockedDeclarations.sourceMatches(row, source)) {
                     checks.add(CheckResult.failed("declaration.dev-source-mismatch",
                             requirement.id() + ": dev jeno.toml source "
                             + Repository.displaySource(source) + ", jeno.lock source "
                             + Repository.displaySource(row.source()) + " — run jeno lock"));
+                }
+                if (requirement.species() == Species.URL && !row.url().equals(requirement.url())) {
+                    checks.add(CheckResult.failed("declaration.dev-url-mismatch",
+                            requirement.id() + ": dev jeno.toml url " + requirement.url()
+                            + ", jeno.lock url " + row.url() + " — run jeno lock"));
                 }
             }
         }
@@ -356,7 +394,7 @@ public final class VerifyCommand implements Command {
                 checks.add(CheckResult.failed("declaration.processor-not-locked",
                         "declared processor '" + requirement.id()
                         + "' is not in jeno.lock — run jeno lock"));
-            } else if (!row.version().equals(requirement.version())) {
+            } else if (!LockedDeclarations.versionMatches(project, requirement, row)) {
                 checks.add(CheckResult.failed("declaration.processor-version-mismatch",
                         "declared processor '" + requirement.id()
                         + "' does not match jeno.lock — run jeno lock"));
@@ -365,12 +403,18 @@ public final class VerifyCommand implements Command {
                         "declared processor '" + requirement.id()
                         + "' has no processor = true in jeno.lock — run jeno lock"));
             } else {
-                String source = expectedSource(project, requirement);
-                if (source != null && !row.source().equals(source)) {
+                String source = LockedDeclarations.expectedSource(project, requirement);
+                if (!LockedDeclarations.sourceMatches(row, source)) {
                     checks.add(CheckResult.failed("declaration.processor-source-mismatch",
                             requirement.id() + ": processor jeno.toml source "
                             + Repository.displaySource(source) + ", jeno.lock source "
                             + Repository.displaySource(row.source()) + " — run jeno lock"));
+                }
+                if (requirement.species() == Species.URL && !row.url().equals(requirement.url())) {
+                    checks.add(CheckResult.failed("declaration.processor-url-mismatch",
+                            requirement.id() + ": processor jeno.toml url "
+                            + requirement.url() + ", jeno.lock url " + row.url()
+                            + " — run jeno lock"));
                 }
             }
         }
@@ -384,7 +428,8 @@ public final class VerifyCommand implements Command {
     }
 
     private List<CheckResult> processorClosure(JenoProject project,
-                                               List<LockedArtifact> locked, int lockVersion) {
+                                               List<LockedArtifact> locked, int lockVersion,
+                                               Path dir) {
         if (project.processorRequirements().isEmpty()) {
             return List.of();
         }
@@ -393,7 +438,7 @@ public final class VerifyCommand implements Command {
                     "jeno.lock predates processor-closure tracking — run jeno lock"));
         }
         try {
-            LockedGraphView.graph(projectDir, project,
+            LockedGraphView.graph(dir, project,
                     new LockedPomSource(locked, store),
                     new LockedDescriptorSource(locked, store));
             return List.of(CheckResult.ok("lock.processor-closure",
@@ -589,33 +634,6 @@ public final class VerifyCommand implements Command {
             byId.put(artifact.id(), artifact);
         }
         return byId;
-    }
-
-    private static String expectedSource(JenoProject project, Requirement requirement) {
-        if (requirement.species() == Species.GH) {
-            return requirement.origin();
-        }
-        if (requirement.species() == Species.URL) {
-            return "url";
-        }
-        if (requirement.species() == Species.NAMED) {
-            if (requirement.repositoryUrl() != null) {
-                return requirement.repositoryUrl();
-            }
-            return project.repos().get(requirement.repository()).declaration();
-        }
-        if (requirement.species() == Species.CENTRAL) {
-            if (requirement.repositoryUrl() != null) {
-                return requirement.repositoryUrl();
-            }
-            if (requirement.repository() == null) {
-                return "central";
-            }
-            Repository declared = project.repos().get(requirement.repository());
-            return declared.layout() == Repository.Layout.MAVEN
-                    ? Repository.lockSource(declared) : declared.declaration();
-        }
-        return null;
     }
 
     /**

@@ -11,6 +11,7 @@ import com.jujin.jeno.project.Species;
 import com.jujin.jeno.project.ProjectReader;
 import com.jujin.jeno.project.Requirement;
 import com.jujin.jeno.resolve.ArtifactLocations;
+import com.jujin.jeno.resolve.Versions;
 import com.jujin.jeno.store.ArtifactStore;
 
 import java.io.IOException;
@@ -154,15 +155,24 @@ public final class PublishCommand implements Command {
             return error(json, dryRun, 2, "MODULE_WITHOUT_WORKSPACE",
                     "--module is only used at a workspace root");
         }
+        for (String arg : moduleArgs) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                return error(json, dryRun, 2, "USAGE",
+                        "unknown publish option '" + arg
+                                + "' — publish takes [target|repo-name] [--dry-run]");
+            }
+        }
         if (moduleArgs.size() > 1) {
             return error(json, dryRun, 2, "USAGE",
                     "publish takes at most one target — got '" + moduleArgs.get(1) + "'");
         }
 
         String target = moduleArgs.isEmpty() ? null : moduleArgs.getFirst();
+        final Path targetModule = moduleDir;
         PublishPlan plan;
         try {
-            plan = publishPlan(moduleDir, target);
+            plan = WorkspaceRun.withProjectRoot(targetModule,
+                    () -> publishPlan(targetModule, target));
         } catch (RuntimeException e) {
             return error(json, dryRun, 1, "PUBLISH_PLAN_FAILED", e.getMessage());
         }
@@ -173,12 +183,18 @@ public final class PublishCommand implements Command {
         if (!dryRun) {
             Path targetDir = moduleDir;
             List<String> targetArgs = moduleArgs;
-            JsonCapture.Result captured = JsonCapture.run(() ->
-                    new PublishCommand(targetDir).executeHuman(targetArgs));
+            JsonCapture.Result captured = WorkspaceRun.withProjectRoot(targetModule, () ->
+                    JsonCapture.run(() ->
+                            new PublishCommand(targetDir).executeHuman(targetArgs)));
             if (captured.exitCode() != 0) {
                 return error(json, dryRun, captured.exitCode(), "PUBLISH_FAILED", captured.message());
             }
-            plan = publishPlan(moduleDir, target);
+            try {
+                plan = WorkspaceRun.withProjectRoot(targetModule,
+                        () -> publishPlan(targetModule, target));
+            } catch (RuntimeException e) {
+                return error(json, dryRun, 1, "PUBLISH_PLAN_FAILED", e.getMessage());
+            }
         }
 
         if (json) {
@@ -204,6 +220,13 @@ public final class PublishCommand implements Command {
         if (workspace != null) {
             return workspace;
         }
+        for (String arg : args) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                System.err.println(Ui.errPrefix() + "unknown publish option '" + arg
+                        + "' — publish takes [target|repo-name] [--dry-run]");
+                return 2;
+            }
+        }
         if (args.size() > 1) {
             System.err.println(Ui.errPrefix() + "publish takes at most one target — got '" + args.get(1) + "'");
             return 2;
@@ -212,7 +235,8 @@ public final class PublishCommand implements Command {
         // phase too: locking only the write phase would let clean --dist pull a
         // jar out from under a running upload. The cost is that another writer
         // waits for the upload — on purpose (REMINDS 13).
-        return ProjectLock.with(projectDir, () -> publish(args));
+        return WorkspaceRun.withProjectRoot(projectDir,
+                () -> ProjectLock.with(projectDir, () -> publish(args)));
     }
 
     private int publish(List<String> args) {
@@ -227,6 +251,12 @@ public final class PublishCommand implements Command {
 
         String name = project.name();
         String version = project.version();
+        if (!Versions.isNativeSemver(version)) {
+            System.err.println(Ui.errPrefix() + "project version '" + version
+                    + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                    + " — publish requires semver");
+            return 1;
+        }
         String jarName = name + "-" + version + ".jar";
         String descriptorName = name + "-" + version + ".jeno.toml";
         String shaName = name + "-" + version + ".sha256";
@@ -242,7 +272,14 @@ public final class PublishCommand implements Command {
         // before anything is written: jeno emits no POM, so neither jeno nor
         // Maven could consume what it just uploaded.
         Repository publishTarget = null;
-        if (target != null && !target.startsWith("gh:")) {
+        if (target != null && target.startsWith("gh:")) {
+            try {
+                GitHubReleases.parseOrigin(target);
+            } catch (IllegalArgumentException e) {
+                System.err.println(Ui.errPrefix() + e.getMessage());
+                return 1;
+            }
+        } else if (target != null) {
             try {
                 publishTarget = Repository.resolveJenoTarget(project, target);
             } catch (IllegalArgumentException e) {
@@ -316,9 +353,11 @@ public final class PublishCommand implements Command {
         }
 
         try {
-            Files.writeString(dist.resolve(descriptorName), descriptor(project, siblings));
-            Files.writeString(dist.resolve(shaName),
-                    ArtifactStore.sha256(jarFile) + "\n");
+            writeAtomically(dist.resolve(descriptorName),
+                    descriptor(project, siblings).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeAtomically(dist.resolve(shaName),
+                    (ArtifactStore.sha256(jarFile) + "\n")
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot write the descriptor or sha256 into target/dist/");
             return 1;
@@ -619,18 +658,7 @@ public final class PublishCommand implements Command {
 
     /** Writes beside the target and moves it into place, so a reader never sees half a file. */
     private static void writeAtomically(Path target, byte[] bytes) throws IOException {
-        Path temp = Files.createTempFile(target.getParent(), ".jeno-publish-", ".tmp");
-        try {
-            Files.write(temp, bytes);
-            try {
-                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        AtomicFiles.write(target, bytes);
     }
 
     /** The content type of one jeno-layout artifact. */
@@ -666,6 +694,11 @@ public final class PublishCommand implements Command {
         } catch (IOException e) {
             throw new IllegalStateException("no jeno.toml in " + moduleDir
                     + " — run jeno init to create one");
+        }
+        if (!Versions.isNativeSemver(project.version())) {
+            throw new IllegalStateException("project version '" + project.version()
+                    + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                    + " — publish requires semver");
         }
         if (!Files.isDirectory(moduleDir.resolve(CLASSES))) {
             throw new IllegalStateException(CLASSES + " is missing — run jeno build first");
@@ -739,12 +772,10 @@ public final class PublishCommand implements Command {
             return null;
         }
         if (target.startsWith("gh:")) {
-            String origin = target.substring("gh:".length());
-            int slash = origin.indexOf('/');
-            String owner = origin.substring(0, slash);
-            String repo = origin.substring(slash + 1);
-            return ArtifactLocations.githubHost() + "/" + owner + "/" + repo
-                    + "/releases/download/v" + project.version() + "/" + fileName;
+            GitHubReleases.Origin origin = GitHubReleases.parseOrigin(target);
+            return ArtifactLocations.githubHost() + "/" + origin.owner() + "/"
+                    + origin.repo() + "/releases/download/v" + project.version()
+                    + "/" + fileName;
         }
         if (repository.isLocal()) {
             return ArtifactLocations.localDirectory(repository)
@@ -838,8 +869,15 @@ public final class PublishCommand implements Command {
                        Path dist, String jarName, String descriptorName, String shaName) {
         String origin = target;
         String host = ArtifactLocations.githubHost();
-        String owner = origin.substring(origin.indexOf(':') + 1, origin.indexOf('/'));
-        String repo = origin.substring(origin.indexOf('/') + 1);
+        GitHubReleases.Origin parsed;
+        try {
+            parsed = GitHubReleases.parseOrigin(target);
+        } catch (IllegalArgumentException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
+            return 1;
+        }
+        String owner = parsed.owner();
+        String repo = parsed.repo();
         String version = project.version();
         String tag = "v" + version;
 
@@ -850,9 +888,12 @@ public final class PublishCommand implements Command {
 
         String releaseId;
         try {
+            JsonObject releaseBody = JsonUtils.object();
+            releaseBody.put("tag_name", tag);
+            releaseBody.put("name", tag);
+            releaseBody.put("body", "released with Jeno publish");
             releaseId = GitHubReleases.create(origin, owner, repo, tag, token,
-                    "{\"tag_name\":\"" + tag + "\",\"name\":\"" + tag
-                            + "\",\"body\":\"released with Jeno publish\"}");
+                    releaseBody.toString());
         } catch (IOException | InterruptedException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -879,11 +920,11 @@ public final class PublishCommand implements Command {
     private static String descriptor(JenoProject project, java.util.Set<String> siblings) {
         StringBuilder out = new StringBuilder();
         out.append("[project]\n");
-        out.append("name = \"").append(project.name()).append("\"\n");
+        out.append("name = \"").append(escape(project.name())).append("\"\n");
         if (project.group() != null) {
             out.append("group = \"").append(escape(project.group())).append("\"\n");
         }
-        out.append("version = \"").append(project.version()).append("\"\n");
+        out.append("version = \"").append(escape(project.version())).append("\"\n");
         // identity facts travel with the release: they are what `jeno info`
         // shows a stranger who is deciding whether to depend on this
         if (project.summary() != null) {
@@ -901,9 +942,9 @@ public final class PublishCommand implements Command {
         if (!project.requirements().isEmpty()) {
             out.append("\n[deps]\n");
             for (Requirement requirement : project.requirements()) {
-                out.append("\"").append(requirement.id()).append("\" = \"")
-                        .append(requirementValue(project, requirement,
-                                siblings.contains(requirement.id())))
+                out.append("\"").append(escape(requirement.id())).append("\" = \"")
+                        .append(escape(requirementValue(project, requirement,
+                                siblings.contains(requirement.id()))))
                         .append("\"\n");
             }
         }
@@ -913,9 +954,9 @@ public final class PublishCommand implements Command {
                 if (!project.apiRequirements().contains(requirement.id())) {
                     continue;
                 }
-                out.append("\"").append(requirement.id()).append("\" = \"")
-                        .append(requirementValue(project, requirement,
-                                siblings.contains(requirement.id())))
+                out.append("\"").append(escape(requirement.id())).append("\" = \"")
+                        .append(escape(requirementValue(project, requirement,
+                                siblings.contains(requirement.id()))))
                         .append("\"\n");
             }
         }
@@ -924,7 +965,27 @@ public final class PublishCommand implements Command {
 
     /** TOML basic-string escaping for the identity facts (quotes, backslashes). */
     private static String escape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> out.append("\\\\");
+                case '"' -> out.append("\\\"");
+                case '\b' -> out.append("\\b");
+                case '\t' -> out.append("\\t");
+                case '\n' -> out.append("\\n");
+                case '\f' -> out.append("\\f");
+                case '\r' -> out.append("\\r");
+                default -> {
+                    if (c < 0x20 || c == 0x7F) {
+                        out.append("\\u").append(String.format("%04X", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.toString();
     }
 
     private static String requirementValue(JenoProject project, Requirement requirement,

@@ -37,6 +37,8 @@ class AuditCommandTest {
     private final Set<String> vulnerable = new HashSet<>();
     private final List<String> queries = new ArrayList<>();
     private volatile boolean failBatch;
+    private volatile String advisoryId = ADVISORY;
+    private volatile String lastAdvisoryRawPath;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -70,6 +72,22 @@ class AuditCommandTest {
         assertTrue(result.out().contains("(fixed in 2.25.4)"), result.out());
         assertFalse(result.out().contains("com.example:clean"),
                 "a clean artifact is not listed: " + result.out());
+    }
+
+    @Test
+    void advisoryIdsAreEncodedInDetailRequests() throws Exception {
+        advisoryId = "GHSA/../x?y z";
+        lock(central("com.example:vulnerable", "1.2.3"));
+        vulnerable.add("com.example:vulnerable");
+
+        Result result = audit("--json");
+
+        assertEquals(1, result.exit(), result.out());
+        assertEquals("/v1/vulns/GHSA%2F..%2Fx%3Fy%20z", lastAdvisoryRawPath,
+                "an advisory id must be a single encoded path segment");
+        Map<String, Object> root = JsonUtils.parseObject(result.out().strip()).toMap();
+        assertTrue(String.valueOf(root.get("vulnerabilities")).contains("GHSA/../x?y z"),
+                result.out());
     }
 
     @Test
@@ -197,6 +215,45 @@ class AuditCommandTest {
                 errors.toString());
     }
 
+    @Test
+    void aClassifiedArtifactQueriesTheBaseMavenCoordinate() throws Exception {
+        lock(central("com.example:vulnerable:linux-x86_64", "1.2.3"));
+        vulnerable.add("com.example:vulnerable");
+
+        Result result = audit("--json");
+
+        assertEquals(1, result.exit(), result.out());
+        assertTrue(queries.contains("com.example:vulnerable"),
+                "OSV Maven package names are group:artifact without classifier: " + queries);
+        assertTrue(result.out().contains("com.example:vulnerable:linux-x86_64"), result.out());
+    }
+
+    @Test
+    void advisoryFixedVersionsAreNotSharedAcrossArtifactVersions() throws Exception {
+        lock(central("com.example:a", "2.0.0"), central("com.example:b", "3.0.0"));
+        vulnerable.add("com.example:a");
+        vulnerable.add("com.example:b");
+
+        Result result = audit("--json");
+
+        assertEquals(1, result.exit(), result.out());
+        Map<String, Object> root = JsonUtils.parseObject(result.out().strip()).toMap();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> entries =
+                (List<Map<String, Object>>) root.get("vulnerabilities");
+        Map<String, Object> fixedById = new java.util.HashMap<>();
+        for (Map<String, Object> entry : entries) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> advisories =
+                    (List<Map<String, Object>>) entry.get("advisories");
+            fixedById.put(String.valueOf(entry.get("id")),
+                    advisories.getFirst().get("fixed"));
+        }
+        assertEquals("2.25.4", fixedById.get("com.example:a"));
+        assertEquals(null, fixedById.get("com.example:b"),
+                "no fixed version above 3.0.0: " + fixedById);
+    }
+
     // ------------------------------------------------------------------
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -216,7 +273,7 @@ class AuditCommandTest {
                     results.append(',');
                 }
                 results.append(vulnerable.contains(names.get(i))
-                        ? "{\"vulns\":[{\"id\":\"" + ADVISORY + "\",\"modified\":\"2026-01-01\"}]}"
+                        ? "{\"vulns\":[{\"id\":\"" + advisoryId + "\",\"modified\":\"2026-01-01\"}]}"
                         : "{}");
             }
             results.append("]}");
@@ -224,6 +281,7 @@ class AuditCommandTest {
             return;
         }
         if (path.startsWith("/v1/vulns/")) {
+            lastAdvisoryRawPath = exchange.getRequestURI().getRawPath();
             respond(exchange, 200, """
                 {"id":"%s",
                  "summary":"Apache Log4j Core: Silent log event loss",
@@ -232,7 +290,7 @@ class AuditCommandTest {
                  "severity":[{"type":"CVSS_V4","score":"CVSS:4.0/AV:N"}],
                  "affected":[{"ranges":[{"type":"ECOSYSTEM",
                    "events":[{"introduced":"0"},{"fixed":"1.0.0"},{"fixed":"2.25.4"}]}]}]}
-                """.formatted(ADVISORY));
+                """.formatted(advisoryId));
             return;
         }
         respond(exchange, 404, "{\"message\":\"not found\"}");

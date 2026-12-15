@@ -61,12 +61,18 @@ public final class Jeno {
             System.exit(e.exitCode);
             return;
         } catch (RuntimeException e) {
-            container.close();
+            closeQuietly(container);
             System.err.println(Ui.error(describe(e)));
             System.exit(1);
             return;
         }
-        container.close();
+        try {
+            container.close();
+        } catch (RuntimeException e) {
+            System.err.println(Ui.error(describe(e)));
+            System.exit(1);
+            return;
+        }
         System.exit(exit);
     }
 
@@ -83,6 +89,14 @@ public final class Jeno {
      * <p>So: use the outermost message when it says something, otherwise fall
      * back to the innermost, otherwise the class name.
      */
+    private static void closeQuietly(Container container) {
+        try {
+            container.close();
+        } catch (RuntimeException ignored) {
+            // preserve the original command failure
+        }
+    }
+
     private static String describe(Throwable failure) {
         for (Throwable current = failure; current != null; ) {
             String message = current.getMessage();

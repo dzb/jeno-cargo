@@ -16,6 +16,7 @@ import com.jujin.jeno.store.LockedArtifact;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,8 +101,10 @@ public final class InfoCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new InfoCommand(store, dir).execute(rest));
+        WorkspaceRun.Child route = (dir, rest) -> new InfoCommand(store, dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("info", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -112,6 +115,15 @@ public final class InfoCommand implements Command {
                 continue;
             } else if (arg.equals("--source")) {
                 fetchSource = true;
+            } else if (arg.startsWith("-") && arg.length() > 1) {
+                String message = "unknown info option '" + arg
+                        + "' — info takes <id> [--source]";
+                if (json) {
+                    JsonResult.error("info", 2, "USAGE", message).emit(2);
+                } else {
+                    System.err.println(Ui.errPrefix() + message);
+                }
+                return 2;
             } else if (id == null) {
                 id = arg;
             } else {
@@ -484,8 +496,8 @@ public final class InfoCommand implements Command {
     }
 
     private int fetchSource(LockedArtifact artifact) {
-        Path target = sourcesDir().resolve(artifact.id().replace(':', '_')
-                + "@" + artifact.version());
+        Path root = sourcesDir().toAbsolutePath().normalize();
+        Path target = sourceTarget(root, artifact);
         if (artifact.source().startsWith("gh:")) {
             return fetchNativeTree(artifact, target);
         }
@@ -544,6 +556,10 @@ public final class InfoCommand implements Command {
         }
         String group = artifact.id().substring(0, colon);
         String name = artifact.id().substring(colon + 1);
+        int classifier = name.indexOf(':');
+        if (classifier >= 0) {
+            name = name.substring(0, classifier);
+        }
         String url = ArtifactLocations.mavenFile(
                 repository == null
                         ? ArtifactLocations.centralBase() : repository.declaration(),
@@ -574,9 +590,10 @@ public final class InfoCommand implements Command {
     // ------------------------------------------------------------------
 
     private boolean unpack(Path tarGz, Path target) {
+        Process tar = null;
         try {
             Files.createDirectories(target);
-            Process tar = new ProcessBuilder("tar", "-xzf", tarGz.toString(),
+            tar = new ProcessBuilder("tar", "-xzf", tarGz.toString(),
                     "-C", target.toString(), "--strip-components=1")
                     .inheritIO().start();
             if (tar.waitFor() != 0) {
@@ -588,6 +605,9 @@ public final class InfoCommand implements Command {
             System.err.println(Ui.errPrefix() + "cannot run tar — is it on the PATH? " + e.getMessage());
             return false;
         } catch (InterruptedException e) {
+            if (tar != null) {
+                tar.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             return false;
         }
@@ -595,10 +615,13 @@ public final class InfoCommand implements Command {
 
     private boolean unpackJar(Path jar, Path target) {
         try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
-            Files.createDirectories(target);
-            for (var entry : zip.stream().toList()) {
-                Path destination = target.resolve(entry.getName()).normalize();
-                if (!destination.startsWith(target)) {
+            Path root = target.toAbsolutePath().normalize();
+            Files.createDirectories(root);
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                Path destination = root.resolve(entry.getName()).normalize();
+                if (!destination.startsWith(root)) {
                     System.err.println(Ui.errPrefix() + "the sources jar contains a path escape: "
                             + entry.getName());
                     return false;
@@ -609,7 +632,7 @@ public final class InfoCommand implements Command {
                 }
                 Files.createDirectories(destination.getParent());
                 try (var in = zip.getInputStream(entry)) {
-                    Files.copy(in, destination);
+                    Files.copy(in, destination, StandardCopyOption.REPLACE_EXISTING);
                 }
             }
             return true;
@@ -626,5 +649,22 @@ public final class InfoCommand implements Command {
             return Path.of(override);
         }
         return com.jujin.jeno.store.Paths.sources();
+    }
+
+    /** One confined directory under the sources root for an artifact's extracted tree. */
+    static Path sourceTarget(Path sourcesRoot, LockedArtifact artifact) {
+        Path root = sourcesRoot.toAbsolutePath().normalize();
+        String folder = safeSegment(artifact.id()) + "@" + safeSegment(artifact.version());
+        Path target = root.resolve(folder).normalize();
+        if (!target.startsWith(root) || target.equals(root)) {
+            throw new IllegalStateException("source path escapes " + root);
+        }
+        return target;
+    }
+
+    private static String safeSegment(String value) {
+        String safe = value.replaceAll("[^A-Za-z0-9._@-]", "_")
+                .replaceAll("\\.{2,}", "_");
+        return safe.isEmpty() || safe.equals(".") || safe.equals("..") ? "_" : safe;
     }
 }

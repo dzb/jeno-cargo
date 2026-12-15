@@ -44,6 +44,7 @@ public final class LockFileReader {
         }
         List<LockedArtifact> result = new ArrayList<>();
         Set<String> ids = new java.util.HashSet<>();
+        Map<String, String> idsByUrl = new java.util.HashMap<>();
         for (Object rowObject : rows) {
             if (!(rowObject instanceof Map<?, ?> row)) {
                 throw new StoreException("jeno.lock: an [[artifacts]] row is not a table");
@@ -76,6 +77,7 @@ public final class LockFileReader {
                     string(fields, "url"), string(fields, "sha256"),
                     fields.containsKey("meta-sha256") ? string(fields, "meta-sha256") : null,
                     depth(fields), scope(fields), api(fields), processor(fields));
+            validateUrl(artifact.id(), artifact.url());
             if (!HEX64.matcher(artifact.sha256()).matches()) {
                 throw new StoreException("jeno.lock: sha256 for '" + artifact.id()
                         + "' is not 64 hex characters");
@@ -85,9 +87,22 @@ public final class LockFileReader {
                 throw new StoreException("jeno.lock: meta-sha256 for '" + artifact.id()
                         + "' is not 64 hex characters");
             }
+            if (artifact.id().contains("\\")
+                    || artifact.id().chars().anyMatch(Character::isISOControl)
+                    || artifact.version().contains("/") || artifact.version().contains("\\")
+                    || artifact.version().chars().anyMatch(Character::isISOControl)) {
+                throw new StoreException("jeno.lock: id/version for '" + artifact.id()
+                        + "' must not contain path separators or control characters");
+            }
             if (!ids.add(artifact.id())) {
                 throw new StoreException("jeno.lock: '" + artifact.id()
                         + "' appears twice — one id, one version");
+            }
+            String previousId = idsByUrl.putIfAbsent(artifact.url(), artifact.id());
+            if (previousId != null && !previousId.equals(artifact.id())) {
+                throw new StoreException("jeno.lock: '" + previousId + "' and '"
+                        + artifact.id() + "' point at the same source " + artifact.url()
+                        + " — one source, one id");
             }
             result.add(artifact);
         }
@@ -194,6 +209,31 @@ public final class LockFileReader {
         }
     }
 
+    /** SPEC §4.2 #3: a locked url is https, file, or a literal private-network http URL. */
+    private static void validateUrl(String id, String url) {
+        if (url.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
+            throw new StoreException("jeno.lock: url for '" + id
+                    + "' must not contain whitespace or control characters");
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            if (uri.getRawUserInfo() != null) {
+                throw new StoreException("jeno.lock: url for '" + id
+                        + "' must not embed credentials — use credentials.toml instead");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new StoreException("jeno.lock: url for '" + id + "' is not a valid URL");
+        }
+        if (url.startsWith("https://") || url.startsWith("file:")) {
+            return;
+        }
+        if (url.startsWith("http://") && Repository.isLocalNetworkHttp(url)) {
+            return;
+        }
+        throw new StoreException("jeno.lock: url for '" + id
+                + "' must be https://, file:, or a private-network http:// URL — got " + url);
+    }
+
     private static String string(Map<String, Object> fields, String key) {
         Object value = fields.get(key);
         if (!(value instanceof String string) || string.isBlank()) {
@@ -204,7 +244,7 @@ public final class LockFileReader {
 
     private static int depth(Map<String, Object> fields) {
         Object value = fields.get("depth");
-        if (!(value instanceof Long depth) || depth < 1) {
+        if (!(value instanceof Long depth) || depth < 1 || depth > Integer.MAX_VALUE) {
             throw new StoreException("jeno.lock: 'depth' must be an integer >= 1");
         }
         return depth.intValue();

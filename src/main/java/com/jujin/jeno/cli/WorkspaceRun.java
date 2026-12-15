@@ -55,12 +55,22 @@ final class WorkspaceRun {
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
             if (arg.equals("--module")) {
-                if (i + 1 >= args.size()) {
+                if (i + 1 >= args.size() || args.get(i + 1).isBlank()) {
                     throw new Workspaces.UsageException("--module needs a module path");
+                }
+                if (requested != null) {
+                    throw new Workspaces.UsageException("--module may be given only once");
                 }
                 requested = args.get(++i);
             } else if (arg.startsWith("--module=")) {
-                requested = arg.substring("--module=".length());
+                String value = arg.substring("--module=".length());
+                if (value.isBlank()) {
+                    throw new Workspaces.UsageException("--module needs a module path");
+                }
+                if (requested != null) {
+                    throw new Workspaces.UsageException("--module may be given only once");
+                }
+                requested = value;
             } else if (stopAtFirstPositional && !arg.startsWith("-")) {
                 rest.addAll(args.subList(i, args.size()));
                 break;
@@ -130,37 +140,39 @@ final class WorkspaceRun {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
         }
-        List<String> failed = new ArrayList<>();
-        int passed = 0;
-        for (Path module : modules) {
-            String name = Workspaces.display(run.workspace().root(), module);
-            System.out.println(name);
-            int code;
-            try {
-                code = withIndentedOutput(() -> inModule(module,
-                        () -> child.run(module, run.args())));
-            } catch (ShutdownAfterBuildOutput e) {
-                throw e;  // the process is about to exit on purpose
-            } catch (RuntimeException e) {
-                System.err.println(Ui.errPrefix() + e.getMessage());
-                code = 1;
+        return Substitutions.withWorkspace(run.workspace(), () -> {
+            List<String> failed = new ArrayList<>();
+            int passed = 0;
+            for (Path module : modules) {
+                String name = Workspaces.display(run.workspace().root(), module);
+                System.out.println(name);
+                int code;
+                try {
+                    code = withIndentedOutput(() -> inModule(module,
+                            () -> child.run(module, run.args())));
+                } catch (ShutdownAfterBuildOutput e) {
+                    throw e;  // the process is about to exit on purpose
+                } catch (RuntimeException e) {
+                    System.err.println(Ui.errPrefix() + e.getMessage());
+                    code = 1;
+                }
+                if (code == 0) {
+                    passed++;
+                    continue;
+                }
+                failed.add(name);
+                if (!keepGoing) {
+                    System.out.println(label + ": " + passed + ", failed: " + failed.size());
+                    return code;
+                }
             }
-            if (code == 0) {
-                passed++;
-                continue;
+            System.out.println(label + ": " + passed + ", failed: " + failed.size());
+            if (!failed.isEmpty()) {
+                System.out.println("failed modules: " + String.join(", ", failed));
+                return 1;
             }
-            failed.add(name);
-            if (!keepGoing) {
-                System.out.println(label + ": " + passed + ", failed: " + failed.size());
-                return code;
-            }
-        }
-        System.out.println(label + ": " + passed + ", failed: " + failed.size());
-        if (!failed.isEmpty()) {
-            System.out.println("failed modules: " + String.join(", ", failed));
-            return 1;
-        }
-        return 0;
+            return 0;
+        });
     }
 
     /**
@@ -173,29 +185,66 @@ final class WorkspaceRun {
 
     static Integer requireModule(Path projectDir, List<String> args,
                                  boolean stopAtFirstPositional, Child child) {
+        return requireModule(projectDir, args, stopAtFirstPositional, child, null);
+    }
+
+    /** JSON-aware variant: selector failures become structured documents, not bare stderr. */
+    static Integer requireModuleJson(String command, Path projectDir, List<String> args,
+                                     Child child) {
+        return requireModule(projectDir, args, false, child, command);
+    }
+
+    static Integer requireModuleJson(String command, Path projectDir, List<String> args,
+                                     boolean stopAtFirstPositional, Child child) {
+        return requireModule(projectDir, args, stopAtFirstPositional, child, command);
+    }
+
+    private static Integer requireModule(Path projectDir, List<String> args,
+                                         boolean stopAtFirstPositional, Child child,
+                                         String jsonCommand) {
+        boolean json = jsonCommand != null;
         boolean namesModule = namesModuleInPrefix(args, stopAtFirstPositional);
         if (!namesModule && Workspaces.rootAt(projectDir).isEmpty()) {
             return null;  // ordinary single-project invocation
         }
         if (!namesModule) {
-            System.err.println(Ui.errPrefix() + "this directory is a workspace root — say which module:"
-                    + " --module <path>");
+            String message = "this directory is a workspace root — say which module:"
+                    + " --module <path>";
+            if (json) {
+                JsonResult.error(jsonCommand, 2, "MODULE_REQUIRED", message).emit(2);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
+            }
             return 2;
         }
         Run run;
         try {
             run = root(projectDir, args, stopAtFirstPositional);
         } catch (Workspaces.UsageException e) {
+            if (json) {
+                JsonResult.error(jsonCommand, 2, "USAGE", e.getMessage()).emit(2);
+                return 2;
+            }
             return usage(e.getMessage());
         } catch (Workspaces.WorkspaceException e) {
+            if (json) {
+                JsonResult.error(jsonCommand, 1, "WORKSPACE_INVALID", e.getMessage()).emit(1);
+                return 1;
+            }
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
         }
         if (run == null) {
-            System.err.println(Ui.errPrefix() + "--module is only used at a workspace root");
+            String message = "--module is only used at a workspace root";
+            if (json) {
+                JsonResult.error(jsonCommand, 2, "MODULE_WITHOUT_WORKSPACE", message).emit(2);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
+            }
             return 2;
         }
-        return inModule(run.module(), () -> child.run(run.module(), run.args()));
+        return Substitutions.withWorkspace(run.workspace(),
+                () -> inModule(run.module(), () -> child.run(run.module(), run.args())));
     }
 
     /** Whether the argument list names a module at all ({@code --module} / {@code =}). */
@@ -227,14 +276,12 @@ final class WorkspaceRun {
      * module", exactly as it does when the module is the working directory.
      * The previous root is restored even when the command throws.
      */
-    private static int inModule(Path module, java.util.function.IntSupplier body) {
-        Path previous = com.jujin.jeno.resolve.ArtifactLocations.projectRoot();
-        com.jujin.jeno.resolve.ArtifactLocations.useProjectRoot(module);
-        try {
-            return body.getAsInt();
-        } finally {
-            com.jujin.jeno.resolve.ArtifactLocations.useProjectRoot(previous);
-        }
+    static <T> T withProjectRoot(Path module, java.util.function.Supplier<T> body) {
+        return com.jujin.jeno.resolve.ArtifactLocations.withProjectRoot(module, body);
+    }
+
+    static int inModule(Path module, java.util.function.IntSupplier body) {
+        return withProjectRoot(module, body::getAsInt);
     }
 
     private static int usage(String message) {
@@ -251,7 +298,10 @@ final class WorkspaceRun {
             return body.getAsInt();
         } finally {
             System.setOut(original);
-            String text = buffer.toString(StandardCharsets.UTF_8);
+            // A child module prints through System.out, which uses the platform
+            // line separator; normalize CRLF before splitting so Windows does
+            // not get a stray carriage return doubled into every indented line.
+            String text = buffer.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
             if (text.endsWith("\n")) {
                 text = text.substring(0, text.length() - 1);
             }

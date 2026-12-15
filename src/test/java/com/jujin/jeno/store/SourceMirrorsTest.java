@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SourceMirrorsTest {
 
@@ -42,5 +44,26 @@ class SourceMirrorsTest {
                 SourceMirrors.candidates("https://unrelated.example/lib/1/lib-1.jar"));
         assertEquals(List.of("file:vendor/lib/1/lib-1.jar"),
                 SourceMirrors.candidates("file:vendor/lib/1/lib-1.jar"));
+    }
+
+    @Test
+    void malformedMirrorConfigIsRejected() throws Exception {
+        Path mirrors = dir.resolve("bad-mirrors.toml");
+        Files.writeString(mirrors, "[other]\nx = 1\n");
+        System.setProperty("jeno.mirrors", mirrors.toString());
+        SourceMirrors.reloadForTesting();
+        IllegalArgumentException section = assertThrows(IllegalArgumentException.class,
+                () -> SourceMirrors.candidates("https://origin.example/lib.jar"));
+        assertTrue(section.getMessage().contains("unknown section [other]"),
+                section.getMessage());
+
+        Files.writeString(mirrors, """
+            [mirrors]
+            "ftp://origin.example/" = "https://mirror.example/"
+            """);
+        SourceMirrors.reloadForTesting();
+        IllegalArgumentException scheme = assertThrows(IllegalArgumentException.class,
+                () -> SourceMirrors.candidates("https://origin.example/lib.jar"));
+        assertTrue(scheme.getMessage().contains("http"), scheme.getMessage());
     }
 }

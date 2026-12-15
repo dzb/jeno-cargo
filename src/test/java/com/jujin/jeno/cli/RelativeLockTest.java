@@ -89,8 +89,16 @@ class RelativeLockTest {
     void aLegacyAbsoluteLockStillBuildsAndReLocksToTheRelativeForm() throws IOException {
         Path project = project(dir.resolve("legacy"));
         String relative = lock(project, new ArtifactStore(storeDir));
-        String legacy = relative.replaceAll("url = \"file:(.*?)\"",
-                "url = \"file://" + project.toAbsolutePath() + "/$1\"");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("url = \"file:(.*?)\"").matcher(relative);
+        StringBuilder legacyText = new StringBuilder();
+        while (matcher.find()) {
+            String absolute = project.resolve(matcher.group(1)).toAbsolutePath().toUri().toString();
+            matcher.appendReplacement(legacyText,
+                    java.util.regex.Matcher.quoteReplacement("url = \"" + absolute + "\""));
+        }
+        matcher.appendTail(legacyText);
+        String legacy = legacyText.toString();
         assertTrue(legacy.contains("file:///"), "the fixture is the old absolute form:\n" + legacy);
         Files.writeString(project.resolve("jeno.lock"), legacy);
 
@@ -166,7 +174,7 @@ class RelativeLockTest {
 
             [deps]
             "com.example:lib-a" = "vendor:1.0.0"
-            """.formatted(base);
+            """.formatted(TestToml.escape(base));
     }
 
     /** {@code <layout>/com/example/lib-a/1.0.0/} — a one-artifact Maven layout. */

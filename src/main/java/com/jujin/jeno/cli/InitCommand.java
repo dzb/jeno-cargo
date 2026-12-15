@@ -237,7 +237,7 @@ public final class InitCommand implements Command {
         }
 
         try {
-            Files.writeString(target, toml);
+            writeAtomically(target, toml);
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot write " + target);
             return 1;
@@ -268,8 +268,9 @@ public final class InitCommand implements Command {
         String legacyName = LegacyNames.MANIFEST;
         List<Path> modules;
         if (given.isEmpty()) {
-            modules = scan(projectDir);
-            List<Path> legacy = scanLegacy(projectDir);
+            Scanned scanned = scanBoth(projectDir);
+            modules = scanned.modules();
+            List<Path> legacy = scanned.legacy();
             if (modules.isEmpty()) {
                 System.err.println(Ui.errPrefix() + "no modules found under " + projectDir
                         + " (looked 3 levels deep)");
@@ -319,36 +320,47 @@ public final class InitCommand implements Command {
         out.append("[ws]\n");
         out.append("modules = [");
         for (int i = 0; i < modules.size(); i++) {
-            String relative = projectDir.relativize(modules.get(i)).toString()
-                    .replace('\\', '/');
+            String relative = Workspaces.display(projectDir, modules.get(i));
             out.append(i == 0 ? "" : ", ")
                     .append('"').append(relative.replace("\\", "\\\\").replace("\"", "\\\""))
                     .append('"');
         }
         out.append("]\n");
 
-        // never write a workspace jeno would refuse to read
+        // Validate the generated text before replacing an existing workspace;
+        // an invalid replacement must never destroy a working file.
+        Path temp = null;
         try {
-            Files.writeString(file, out.toString());
-            Workspaces.read(projectDir).orElseThrow(() ->
-                    new Workspaces.WorkspaceException("the generated file could not be read back"));
+            temp = Files.createTempFile(projectDir, ".jeno-ws-", ".tmp");
+            Files.writeString(temp, out.toString());
+            Workspaces.parse(projectDir, temp);
+            try {
+                Files.move(temp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            temp = null;
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot write " + file + " — " + e.getMessage());
             return 1;
         } catch (Workspaces.WorkspaceException e) {
             System.err.println(Ui.errPrefix() + "the generated workspace would not parse — " + e.getMessage());
-            try {
-                Files.deleteIfExists(file);
-            } catch (IOException ignored) {
-                // the file was unusable either way
-            }
             return 1;
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the temporary workspace file
+                }
+            }
         }
 
         System.out.println(Ui.ok("created " + file));
         System.out.println(Ui.heading("modules (" + modules.size() + "):"));
         for (Path module : modules) {
-            System.out.println("  " + projectDir.relativize(module).toString().replace('\\', '/'));
+            System.out.println("  " + Workspaces.display(projectDir, module));
         }
         return 0;
     }
@@ -365,33 +377,88 @@ public final class InitCommand implements Command {
                 .toList();
     }
 
+    private record Scanned(List<Path> modules, List<Path> legacy) {}
+
+    /** One traversal discovers both current modules and unmigrated legacy manifests. */
+    private static Scanned scanBoth(Path root) {
+        java.util.Set<String> skipped = java.util.Set.of(
+                "target", "dist", "node_modules", ".git");
+        List<Path> modules = new ArrayList<>();
+        List<Path> legacy = new ArrayList<>();
+        scanDirectoryBoth(root, 1, skipped, modules, legacy);
+        return new Scanned(dedupe(modules), dedupe(legacy));
+    }
+
+    private static void scanDirectoryBoth(Path dir, int depth, java.util.Set<String> skipped,
+                                          List<Path> modules, List<Path> legacy) {
+        if (depth > 3) {
+            return;
+        }
+        try (var entries = Files.list(dir)) {
+            for (Path child : (Iterable<Path>) entries::iterator) {
+                if (!Files.isDirectory(child, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                Path fileName = child.getFileName();
+                String name = fileName == null ? "" : fileName.toString();
+                if (skipped.contains(name) || name.startsWith(".")) {
+                    continue;
+                }
+                if (Files.isRegularFile(child.resolve("jeno.toml"),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    modules.add(child);
+                } else if (Files.isRegularFile(child.resolve(LegacyNames.MANIFEST),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    legacy.add(child);
+                }
+                if (depth < 3) {
+                    scanDirectoryBoth(child, depth + 1, skipped, modules, legacy);
+                }
+            }
+        } catch (IOException ignored) {
+            // an unreadable directory does not hide other modules
+        }
+    }
+
     private static List<Path> scanNamed(Path root, String manifestName) {
         java.util.Set<String> skipped = java.util.Set.of(
                 "target", "dist", "node_modules", ".git");
         List<Path> found = new ArrayList<>();
-        try (var stream = Files.walk(root, 3)) {
-            stream.filter(Files::isDirectory)
-                    .filter(path -> !path.equals(root))
-                    .filter(path -> {
-                        for (Path part : root.relativize(path)) {
-                            String name = part.toString();
-                            if (skipped.contains(name) || name.startsWith(".")) {
-                                return false;
-                            }
-                        }
-                        return true;
-                    })
-                    .filter(path -> Files.isRegularFile(path.resolve(manifestName)))
-                    .forEach(found::add);
-        } catch (IOException e) {
-            return List.of();
-        }
+        scanDirectory(root, root, 1, manifestName, skipped, found);
         return dedupe(found);
+    }
+
+    private static void scanDirectory(Path root, Path dir, int depth, String manifestName,
+                                      java.util.Set<String> skipped, List<Path> found) {
+        if (depth > 3) {
+            return;
+        }
+        try (var entries = Files.list(dir)) {
+            for (Path child : (Iterable<Path>) entries::iterator) {
+                if (!Files.isDirectory(child, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    continue;
+                }
+                Path fileName = child.getFileName();
+                String name = fileName == null ? "" : fileName.toString();
+                if (skipped.contains(name) || name.startsWith(".")) {
+                    continue;  // never descend into build output, dependencies or dot dirs
+                }
+                if (Files.isRegularFile(child.resolve(manifestName),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    found.add(child);
+                }
+                if (depth < 3) {
+                    scanDirectory(root, child, depth + 1, manifestName, skipped, found);
+                }
+            }
+        } catch (IOException ignored) {
+            // an unreadable directory does not hide other modules
+        }
     }
 
     private static String relativeList(Path root, List<Path> modules) {
         return modules.stream()
-                .map(path -> root.relativize(path).toString().replace('\\', '/'))
+                .map(path -> Workspaces.display(root, path))
                 .collect(java.util.stream.Collectors.joining(", "));
     }
 
@@ -427,6 +494,11 @@ public final class InitCommand implements Command {
 
             [deps]
             """.formatted(name);
+    }
+
+    /** Writes beside the target and replaces it, so a symlink is replaced, never followed. */
+    private static void writeAtomically(Path target, String text) throws IOException {
+        AtomicFiles.write(target, text);
     }
 
     /** A lowercase, dash-separated project name derived from the directory. */

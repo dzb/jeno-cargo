@@ -32,6 +32,19 @@ final class JenoUploads {
 
     private JenoUploads() {}
 
+    private static URI uri(String url) throws IOException {
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("invalid URL " + url + ": " + e.getMessage(), e);
+        }
+        if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("repository uploads need an http/https URL, got " + url);
+        }
+        return uri;
+    }
+
     /** One PUT with the generic binary content type. */
     static void put(String url, byte[] bytes) throws IOException, InterruptedException {
         put(url, "application/octet-stream", bytes, false);
@@ -66,7 +79,7 @@ final class JenoUploads {
                     + url + ") — declare the target repository with insecure = true, "
                     + "or set JENO_ALLOW_INSECURE_TOKEN=1 only for a trusted LAN");
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(url))
                 .timeout(MetadataVersions.requestTimeout())
                 .header("Content-Type", contentType)
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
@@ -114,7 +127,7 @@ final class JenoUploads {
     /** Same, with the repository-level cleartext token opt-in. */
     static byte[] getIfExists(String url, boolean allowInsecureToken)
             throws IOException, InterruptedException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(url))
                 .timeout(MetadataVersions.requestTimeout())
                 .GET();
         String authorization = null;
@@ -148,7 +161,7 @@ final class JenoUploads {
 
     /** Same, with the repository-level cleartext token opt-in. */
     static byte[] get(String url, boolean allowInsecureToken) throws IOException, InterruptedException {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(url))
                 .timeout(MetadataVersions.requestTimeout())
                 .GET();
         String authorization = null;

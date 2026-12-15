@@ -95,12 +95,14 @@ class DevDepsVisibilityTest {
             }
             """);
         Path mainJar = jarWith(storeDir.resolve("jars"), "main-lib-1.0.0.jar");
-        Path placed = storePlace(storeDir, mainJar);
+        Path testJar = jarWith(storeDir.resolve("jars"), "test-kit-1.0.0.jar");
+        Path placedMain = storePlace(storeDir, mainJar);
+        Path placedTest = storePlace(storeDir, testJar);
         Files.writeString(dir.resolve("jeno.lock"), """
             [[artifacts]]
             id = "com.example:main-lib"
             version = "1.0.0"
-            source = "local"
+            source = "central"
             url = "%s"
             sha256 = "%s"
             depth = 1
@@ -108,13 +110,13 @@ class DevDepsVisibilityTest {
             [[artifacts]]
             id = "com.example:test-kit"
             version = "1.0.0"
-            source = "local"
+            source = "central"
             url = "%s"
             sha256 = "%s"
             depth = 1
             scope = "dev"
-            """.formatted(placed.toUri(), ArtifactStore.sha256(mainJar),
-                placed.toUri(), ArtifactStore.sha256(mainJar)));
+            """.formatted(placedMain.toUri(), ArtifactStore.sha256(mainJar),
+                placedTest.toUri(), ArtifactStore.sha256(testJar)));
 
         assertEquals(0, new BuildCommand(new ArtifactStore(storeDir), dir)
                 .execute(List.of()), "build compiles against the main jar");
@@ -155,7 +157,7 @@ class DevDepsVisibilityTest {
             [[artifacts]]
             id = "%s"
             version = "1.0.0"
-            source = "local"
+            source = "central"
             url = "%s"
             sha256 = "%s"
             depth = 1
@@ -170,7 +172,7 @@ class DevDepsVisibilityTest {
         Path file = dir.resolve(name);
         try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(file))) {
             out.putNextEntry(new java.util.zip.ZipEntry("META-INF/MANIFEST.MF"));
-            out.write("Manifest-Version: 1.0\n".getBytes());
+            out.write(("Manifest-Version: 1.0\nName: " + name + "\n").getBytes());
             out.closeEntry();
         }
         return file;

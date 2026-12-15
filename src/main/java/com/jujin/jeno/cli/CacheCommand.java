@@ -80,13 +80,19 @@ public final class CacheCommand implements Command {
 
     @Override
     public int execute(List<String> args) {
-        if (args.isEmpty()) {
-            System.err.println(Ui.errPrefix() + "cache needs one subcommand — " + usage());
+        boolean json = args.contains("--json");
+        List<String> cleaned = args.stream().filter(arg -> !arg.equals("--json")).toList();
+        if (cleaned.isEmpty()) {
+            String message = "cache needs one subcommand — " + usage();
+            if (json) {
+                JsonResult.error("cache", 2, "USAGE", message).emit(2);
+            } else {
+                System.err.println(Ui.errPrefix() + message);
+            }
             return 2;
         }
-        String subcommand = args.getFirst();
-        List<String> rest = args.subList(1, args.size());
-        boolean json = rest.contains("--json");
+        String subcommand = cleaned.getFirst();
+        List<String> rest = cleaned.subList(1, cleaned.size());
 
         if (subcommand.equals("purge") || subcommand.equals("clean")) {
             boolean dryRun = false;
@@ -230,10 +236,19 @@ public final class CacheCommand implements Command {
                 }
                 Path index = store.resolve("index");
                 if (Files.isDirectory(index)) {
+                    java.util.Set<String> storedDigests = new java.util.HashSet<>();
+                    try (Stream<Path> files = Files.list(store)) {
+                        files.forEach(path -> {
+                            String name = path.getFileName().toString();
+                            if (name.length() > 65 && name.charAt(64) == '.') {
+                                storedDigests.add(name.substring(0, 64));
+                            }
+                        });
+                    }
                     try (Stream<Path> entries = Files.list(index)) {
                         for (Path entry : entries
                                 .filter(path -> path.toString().endsWith(".url")).toList()) {
-                            if (danglingIndexEntry(entry, store)) {
+                            if (danglingIndexEntry(entry, storedDigests)) {
                                 reclaimed += sizeOf(entry);
                                 if (Files.deleteIfExists(entry)) {
                                     removedFiles++;
@@ -259,6 +274,11 @@ public final class CacheCommand implements Command {
                     .put("reclaimedBytes", reclaimed)
                     .put("reclaimed", human(reclaimed))
                     .emit(0);
+        } else if (removedFiles == 0) {
+            System.out.println(Ui.dim("nothing to prune"));
+        } else {
+            System.out.println(Ui.ok("pruned " + removedFiles + " file(s), reclaimed "
+                    + human(reclaimed)));
         }
         return 0;
     }
@@ -272,19 +292,26 @@ public final class CacheCommand implements Command {
             return false;  // a lock written before the sidecar: unknown, keep
         }
         String project = text.substring(at + marker.length()).strip();
-        return !project.isEmpty() && !Files.exists(Path.of(project));
+        if (project.isEmpty()) {
+            return false;
+        }
+        Path projectPath;
+        try {
+            projectPath = Path.of(project);
+        } catch (RuntimeException e) {
+            return false;  // corrupt sidecar: unknown is not dead, keep the lock
+        }
+        return !Files.exists(projectPath);
     }
 
     /** The index names a digest whose artifact is no longer in the store. */
-    private static boolean danglingIndexEntry(Path entry, Path store) throws IOException {
+    private static boolean danglingIndexEntry(Path entry, java.util.Set<String> storedDigests)
+            throws IOException {
         String digest = Files.readString(entry, StandardCharsets.US_ASCII).strip();
         if (!digest.matches("[0-9a-f]{64}")) {
             return false;  // corrupt entries are ignored by the store too
         }
-        try (Stream<Path> files = Files.list(store)) {
-            return files.noneMatch(path -> path.getFileName().toString()
-                    .startsWith(digest + "."));
-        }
+        return !storedDigests.contains(digest);
     }
 
     /**
@@ -337,7 +364,7 @@ public final class CacheCommand implements Command {
         for (Path root : roots) {
             long size = bytes(root);
             try {
-                deleteTree(root);
+                DistOutput.clear(root);
             } catch (IOException e) {
                 if (json) {
                     JsonResult.error("cache", 1, "PURGE_FAILED",
@@ -377,21 +404,6 @@ public final class CacheCommand implements Command {
         }
         System.out.println(report.toString().strip());
         return 0;
-    }
-
-    private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) {
-            return;
-        }
-        if (Files.isSymbolicLink(root) || Files.isRegularFile(root)) {
-            Files.delete(root);
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
-            }
-        }
     }
 
     private static long sizeOf(Path path) {

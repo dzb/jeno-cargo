@@ -114,6 +114,22 @@ class PackageTest {
     }
 
     @Test
+    void uberJarRefusesUnsafeArchiveEntryNames(@TempDir Path work) throws Exception {
+        Path classes = Files.createDirectories(work.resolve("classes"));
+        Path evil = work.resolve("evil.jar");
+        fixtureJar(evil, Map.of("../escape.txt", "bad"));
+        Path output = work.resolve("out.jar");
+
+        java.io.IOException error = org.junit.jupiter.api.Assertions.assertThrows(
+                java.io.IOException.class, () -> UberJar.write(output,
+                        new UberJar.Input(classes, List.of(evil), List.of("evil-1.0.0")),
+                        new UberJar.Header("demo", "1.0.0", null)));
+
+        assertTrue(error.getMessage().contains("unsafe jar entry"), error.getMessage());
+        assertFalse(Files.exists(output), "the failed output leaves no partial jar behind");
+    }
+
+    @Test
     void servicesMergeAndSignaturesAndModuleInfoDrop() throws Exception {
         Path repo = dir.resolve("fix-repo");
         fixtureJar(repo.resolve("com/example/lib-a/1.0.0/lib-a-1.0.0.jar"), Map.of(
@@ -193,8 +209,12 @@ class PackageTest {
             name = "demo"
             version = "1.0.0"
 
+            [repos.fix]
+            type = "maven"
+            url = "fix-repo"
+
             [deps]
-            "com.example:lib-a" = "1.0.0"
+            "com.example:lib-a" = "fix:1.0.0"
             """);
         Files.createDirectories(dir.resolve("src/main/java/demo"));
         Files.writeString(dir.resolve("src/main/java/demo/Main.java"), """

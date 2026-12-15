@@ -76,6 +76,9 @@ public final class Resolver {
         Session session = new Session(project, pomSource, descriptorSource);
         session.collect();
         Map<String, String> selected = session.select();
+        while (session.collectSelected(selected)) {
+            selected = session.select();
+        }
         return session.graph(selected);
     }
 
@@ -88,9 +91,14 @@ public final class Resolver {
         private final JenoProject project;
         private final PomSource pomSource;
         private final DescriptorSource descriptorSource;
+        private final Poms.Decoder pomDecoder;
 
         /** id → (version → metadata); fetched at most once per version. */
         private final Map<String, Map<String, Metadata>> metadataById = new LinkedHashMap<>();
+        /** (id, version, exclusion-set) triples whose subtree was already walked. */
+        private final Set<Expansion> expanded = new HashSet<>();
+        /** Ids that already reported a declared-but-retracted selection. */
+        private final Set<String> retractionWarnings = new HashSet<>();
         /** id → species and origin, frozen at the first reference. */
         private final Map<String, Species> speciesById = new LinkedHashMap<>();
         private final Map<String, String> originById = new LinkedHashMap<>();
@@ -115,6 +123,7 @@ public final class Resolver {
             this.project = project;
             this.pomSource = pomSource;
             this.descriptorSource = descriptorSource;
+            this.pomDecoder = new Poms.Decoder(pomSource);
         }
 
         // ----------------------------------------------------------------
@@ -140,15 +149,51 @@ public final class Resolver {
             // annotation processors: their own reach, resolved like any other
             // coordinate so the lockfile pins and verifies them
             for (Requirement requirement : project.processorRequirements()) {
+                checkOverride(requirement, "[build].processors");
                 queue.add(constraint(requirement.id(), requirement.version(),
                         List.of(display(requirement.id(), requirement.version())),
                         false, Set.of(), requirement));
             }
+            drain(queue);
+        }
+
+        /**
+         * Expands any selected version that no walked constraint reached yet.
+         * An [overrides] pin can select a version none of the original paths
+         * referenced, so its own dependencies must be walked before the graph
+         * is closed. Returns whether anything new was expanded.
+         */
+        boolean collectSelected(Map<String, String> selected) {
+            Deque<Constraint> queue = new ArrayDeque<>();
+            for (Map.Entry<String, String> entry : selected.entrySet()) {
+                List<Constraint> constraints = constraintsById.get(entry.getKey());
+                if (constraints == null) {
+                    continue;
+                }
+                Set<Set<PomDependency.Exclusion>> seenExclusions = new HashSet<>();
+                for (Constraint constraint : constraints) {
+                    if (!seenExclusions.add(constraint.exclusions())) {
+                        continue;
+                    }
+                    queue.add(new Constraint(entry.getKey(), entry.getValue(),
+                            replaceLast(constraint.path(),
+                                    display(entry.getKey(), entry.getValue())),
+                            constraint.declared(), constraint.exclusions(),
+                            constraint.template()));
+                }
+            }
+            return drain(queue);
+        }
+
+        /** Walks queued constraints until every reached subtree is expanded. */
+        private boolean drain(Deque<Constraint> queue) {
+            boolean expanded = false;
             while (!queue.isEmpty()) {
                 Constraint current = queue.poll();
                 if (!expand(current)) {
                     continue;  // this version's metadata already expanded under this exclusion set
                 }
+                expanded = true;
                 Metadata metadata = metadata(current.id(), current.version());
                 for (Edge edge : metadata.requirements()) {
                     if (excluded(current.exclusions(), edge.requirement())) {
@@ -172,6 +217,7 @@ public final class Resolver {
                             false, Set.copyOf(inherited), edge.requirement()));
                 }
             }
+            return expanded;
         }
 
         /**
@@ -203,21 +249,19 @@ public final class Resolver {
                         + " distinct paths — the exclusion sets are forking combinatorially; "
                         + "simplify the exclusions in play");
             }
-            String key = constraint.id() + "@" + constraint.version() + "@"
-                    + constraint.exclusions().hashCode();
-            Map<String, Metadata> byVersion =
-                    metadataById.computeIfAbsent(constraint.id(), ignored -> new LinkedHashMap<>());
-            if (byVersion.containsKey(key)) {
+            if (!expanded.add(new Expansion(constraint.id(), constraint.version(),
+                    constraint.exclusions()))) {
                 return false;
             }
             expansions++;
             // Metadata is cached per version; the expansion marker is per
             // (version, exclusion set) — they are different facts.
+            Map<String, Metadata> byVersion =
+                    metadataById.computeIfAbsent(constraint.id(), ignored -> new LinkedHashMap<>());
             if (!byVersion.containsKey(constraint.version())) {
                 byVersion.put(constraint.version(), loadMetadata(constraint.id(),
                         constraint.version(), constraint.template()));
             }
-            byVersion.put(key, byVersion.get(constraint.version()));
             return true;
         }
 
@@ -317,8 +361,8 @@ public final class Resolver {
             try {
                 return switch (template.species()) {
                     case CENTRAL -> {
-                        Pom pom = Poms.decode(template.group(), template.artifactId(),
-                                version, repositoryBase, pomSource);
+                        Pom pom = pomDecoder.decode(template.group(), template.artifactId(),
+                                version, repositoryBase);
                         List<Edge> edges = pom.dependencies().stream()
                                 .map(dependency -> new Edge(
                                         centralRequirement(dependency, template.repository(),
@@ -453,6 +497,22 @@ public final class Resolver {
                     requireShape(id, forced, speciesById.get(id));
                     selected.put(id, forced);
                     metadata(id, forced);  // a pinned version no path referenced still needs its facts
+                    String retractReason = null;
+                    for (Constraint constraint : constraints) {
+                        if (constraint.version().equals(forced)) {
+                            continue;
+                        }
+                        String reason = metadata(id, constraint.version())
+                                .retract().get(forced);
+                        if (reason != null) {
+                            retractReason = reason;
+                            break;
+                        }
+                    }
+                    if (retractReason != null && retractionWarnings.add(id)) {
+                        System.err.println("warning: '" + id + "' is explicitly pinned at retracted version "
+                                + forced + (retractReason.isBlank() ? "" : " — " + retractReason));
+                    }
                     continue;
                 }
 
@@ -464,9 +524,12 @@ public final class Resolver {
                 // Retracted jeno-native versions drop out — unless the consumer
                 // pinned one directly (explicit choice beats author retraction).
                 Set<String> retracted = new HashSet<>();
+                Map<String, String> retractReasons = new LinkedHashMap<>();
                 Set<String> declaredVersions = new HashSet<>();
                 for (Constraint constraint : constraints) {
-                    retracted.addAll(metadata(id, constraint.version()).retract().keySet());
+                    metadata(id, constraint.version()).retract()
+                            .forEach(retractReasons::putIfAbsent);
+                    retracted.addAll(retractReasons.keySet());
                     if (constraint.declared()) {
                         declaredVersions.add(constraint.version());
                     }
@@ -479,7 +542,14 @@ public final class Resolver {
                     throw new ResolveException("'" + id + "' has no surviving version — every "
                             + "candidate (" + String.join(", ", candidates) + ") is retracted by its author");
                 }
-                selected.put(id, maximum(id, surviving, constraints));
+                String chosen = maximum(id, surviving, constraints);
+                selected.put(id, chosen);
+                if (declaredVersions.contains(chosen) && retracted.contains(chosen)
+                        && retractionWarnings.add(id)) {
+                    String reason = retractReasons.get(chosen);
+                    System.err.println("warning: '" + id + "' is explicitly pinned at retracted version "
+                            + chosen + (reason == null || reason.isBlank() ? "" : " — " + reason));
+                }
             }
             return selected;
         }
@@ -519,6 +589,14 @@ public final class Resolver {
         }
 
         private void requireShape(String id, String version, Species species) {
+            if (version == null || version.isBlank()
+                    || version.chars().anyMatch(c -> Character.isWhitespace(c)
+                            || Character.isISOControl(c))
+                    || version.contains("/") || version.contains("\\")) {
+                throw new ResolveException("[overrides]." + id + " = \"" + version
+                        + "\" — overrides pin one exact version without whitespace or"
+                        + " path separators");
+            }
             if ((species == Species.GH || species == Species.NAMED)
                     && !Versions.isNativeSemver(version)) {
                 throw new ResolveException("[overrides]." + id + " = \"" + version
@@ -777,6 +855,15 @@ public final class Resolver {
             return List.copyOf(appended);
         }
 
+        private static List<String> replaceLast(List<String> path, String step) {
+            if (path.isEmpty()) {
+                return List.of(step);
+            }
+            List<String> replaced = new ArrayList<>(path);
+            replaced.set(replaced.size() - 1, step);
+            return List.copyOf(replaced);
+        }
+
         private record Edge(Requirement requirement, Set<PomDependency.Exclusion> exclusions,
                             boolean api) {
 
@@ -822,6 +909,13 @@ public final class Resolver {
             }
         }
 
+        private record Expansion(String id, String version,
+                                 Set<PomDependency.Exclusion> exclusions) {
+            Expansion {
+                exclusions = Set.copyOf(exclusions);
+            }
+        }
+
         /**
          * Longest-path depths with an explicit cycle sweep: a node's depth is
          * the longest chain from the declared roots — the honest measure of
@@ -850,35 +944,82 @@ public final class Resolver {
             }
 
             void verifyAcyclic() {
-                Map<String, Integer> state = new LinkedHashMap<>();  // 1 on the stack, 2 done
-                List<String> stack = new ArrayList<>();
+                // Kahn's algorithm computes the longest-path depths in O(V+E)
+                // without recursion, so a deep graph cannot overflow the stack.
+                Map<String, Integer> remainingParents = new LinkedHashMap<>();
+                Map<String, Integer> maxParentDepth = new LinkedHashMap<>();
+                Deque<String> queue = new ArrayDeque<>();
                 for (String id : selected.keySet()) {
-                    visit(id, state, stack);
+                    int count = parents.getOrDefault(id, List.of()).size();
+                    remainingParents.put(id, count);
+                    if (count == 0) {
+                        queue.add(id);
+                    }
+                }
+                while (!queue.isEmpty()) {
+                    String id = queue.poll();
+                    int depth;
+                    if (declaredIds.contains(id)) {
+                        depth = 1;  // a direct dependency sits at depth 1, always
+                    } else {
+                        List<String> ownParents = parents.getOrDefault(id, List.of());
+                        depth = ownParents.isEmpty()
+                                ? 1 : maxParentDepth.getOrDefault(id, 0) + 1;
+                    }
+                    depths.put(id, depth);
+                    for (String child : children.getOrDefault(id, List.of())) {
+                        maxParentDepth.merge(child, depth, Math::max);
+                        int left = remainingParents.merge(child, -1, Integer::sum);
+                        if (left == 0) {
+                            queue.add(child);
+                        }
+                    }
+                }
+                if (depths.size() != selected.size()) {
+                    List<String> cycle = findCycle();
+                    throw new ResolveException("circular dependency: "
+                            + String.join(" -> ", cycle.stream()
+                                    .map(node -> display(node, selected.get(node)))
+                                    .toList())
+                            + "\nexits: break the cycle by swapping one of its members");
                 }
             }
 
-            private void visit(String id, Map<String, Integer> state, List<String> stack) {
-                Integer mark = state.get(id);
-                if (mark != null) {
-                    if (mark == 1) {
-                        List<String> cycle = new ArrayList<>(
-                                stack.subList(stack.indexOf(id), stack.size()));
-                        cycle.add(id);
-                        throw new ResolveException("circular dependency: "
-                                + String.join(" -> ", cycle.stream()
-                                        .map(node -> display(node, selected.get(node)))
-                                        .toList())
-                                + "\nexits: break the cycle by swapping one of its members");
+            /** Follow unprocessed parents until a node repeats, giving parent→child order. */
+            private List<String> findCycle() {
+                String start = null;
+                for (String id : selected.keySet()) {
+                    if (!depths.containsKey(id)) {
+                        start = id;
+                        break;
                     }
-                    return;  // already expanded
                 }
-                state.put(id, 1);
-                stack.add(id);
-                for (String child : children.getOrDefault(id, List.of())) {
-                    visit(child, state, stack);
+                List<String> chain = new ArrayList<>();
+                Map<String, Integer> position = new LinkedHashMap<>();
+                String current = start;
+                while (current != null && !position.containsKey(current)) {
+                    position.put(current, chain.size());
+                    chain.add(current);
+                    String next = null;
+                    for (String parent : parents.getOrDefault(current, List.of())) {
+                        if (!depths.containsKey(parent)) {
+                            next = parent;
+                            break;
+                        }
+                    }
+                    if (next == null) {
+                        break;
+                    }
+                    current = next;
                 }
-                stack.remove(stack.getLast());
-                state.put(id, 2);
+                if (current == null || !position.containsKey(current)) {
+                    return chain.isEmpty() ? List.of("(unresolved)") : List.copyOf(chain);
+                }
+                List<String> cycle = new ArrayList<>(
+                        chain.subList(position.get(current), chain.size()));
+                java.util.Collections.reverse(cycle);
+                cycle.add(cycle.getFirst());
+                return cycle;
             }
 
             int depth(String id) {

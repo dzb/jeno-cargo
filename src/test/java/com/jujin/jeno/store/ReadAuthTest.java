@@ -9,6 +9,8 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReadAuthTest {
 
@@ -52,5 +54,35 @@ class ReadAuthTest {
                 "credentials are bound to the configured host");
         assertEquals("Basic YWxpY2U6c2VjcmV0",
                 ReadAuth.authorizationFor("https://basic.example/lib/1.0.0/lib-1.0.0.jar"));
+    }
+
+    @Test
+    void malformedCredentialsConfigIsRejectedWithAUsefulMessage() throws Exception {
+        Path credentials = dir.resolve("credentials.toml");
+        Files.writeString(credentials, "[other]\nx = 1\n");
+        System.setProperty("jeno.credentials", credentials.toString());
+        ReadAuth.reloadForTesting();
+        IllegalArgumentException section = assertThrows(IllegalArgumentException.class,
+                () -> ReadAuth.tokenFor("https://nexus.example/lib.jar"));
+        assertTrue(section.getMessage().contains("unknown section [other]"),
+                section.getMessage());
+
+        Files.writeString(credentials, """
+            [hosts."nexus.example"]
+            token = 123
+            """);
+        ReadAuth.reloadForTesting();
+        IllegalArgumentException type = assertThrows(IllegalArgumentException.class,
+                () -> ReadAuth.tokenFor("https://nexus.example/lib.jar"));
+        assertTrue(type.getMessage().contains("must be a string"), type.getMessage());
+
+        Files.writeString(credentials, """
+            [hosts."bad host"]
+            token = "secret"
+            """);
+        ReadAuth.reloadForTesting();
+        IllegalArgumentException host = assertThrows(IllegalArgumentException.class,
+                () -> ReadAuth.tokenFor("https://nexus.example/lib.jar"));
+        assertTrue(host.getMessage().contains("host[:port]"), host.getMessage());
     }
 }

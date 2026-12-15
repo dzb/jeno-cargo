@@ -12,8 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.jar.Attributes;
-import java.util.jar.JarEntry;
-import java.util.jar.JarInputStream;
 import java.util.jar.Manifest;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -62,6 +60,30 @@ final class UberJar {
      */
     static void write(Path output, Input input, Header header) throws IOException {
         Files.createDirectories(output.getParent());
+        Path temp = Files.createTempFile(output.getParent(), ".uber-", ".tmp");
+        com.jujin.jeno.store.PosixPermissions.trySet(temp,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        try {
+            writeTo(temp, input, header);
+            try {
+                Files.move(temp, output, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temp, output, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            temp = null;
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the failed staging jar
+                }
+            }
+        }
+    }
+
+    private static void writeTo(Path output, Input input, Header header) throws IOException {
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(output))) {
             Manifest manifest = new Manifest();
             Attributes attributes = manifest.getMainAttributes();
@@ -112,41 +134,50 @@ final class UberJar {
                             .toList();
                     for (Path file : files) {
                         String name = classDir.relativize(file).toString().replace('\\', '/');
+                        requireSafeEntryName(name);
                         if (name.equals("META-INF/MANIFEST.MF")
                                 || (dependency && (isSignature(name) || isModuleInfo(name)))) {
                             continue;
                         }
-                        byte[] bytes = Files.readAllBytes(file);
                         if (name.startsWith("META-INF/services/")) {
                             services.computeIfAbsent(name, key -> new LinkedHashSet<>())
-                                    .addAll(serviceLines(bytes));
+                                    .addAll(serviceLines(Files.readAllBytes(file)));
                             continue;
                         }
                         if (written.add(name)) {
                             ZipEntries.ensureParentDirectories(out, directoryEntries, name);
-                            writeEntry(out, name, bytes);
+                            out.putNextEntry(ZipEntries.entry(name));
+                            Files.copy(file, out);
+                            out.closeEntry();
                         }
                     }
                 }
             }
             for (Path jar : input.jars()) {
-                try (JarInputStream in = new JarInputStream(Files.newInputStream(jar))) {
-                    JarEntry entry;
-                    while ((entry = in.getNextJarEntry()) != null) {
+                try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+                    var entries = zip.entries();
+                    while (entries.hasMoreElements()) {
+                        ZipEntry entry = entries.nextElement();
                         String name = entry.getName();
+                        requireSafeEntryName(name);
                         if (entry.isDirectory() || name.equals("META-INF/MANIFEST.MF")
                                 || isSignature(name) || isModuleInfo(name)) {
                             continue;
                         }
-                        byte[] bytes = in.readAllBytes();
                         if (name.startsWith("META-INF/services/")) {
-                            services.computeIfAbsent(name, key -> new LinkedHashSet<>())
-                                    .addAll(serviceLines(bytes));
+                            try (var in = zip.getInputStream(entry)) {
+                                services.computeIfAbsent(name, key -> new LinkedHashSet<>())
+                                        .addAll(serviceLines(in.readAllBytes()));
+                            }
                             continue;
                         }
                         if (written.add(name)) {
                             ZipEntries.ensureParentDirectories(out, directoryEntries, name);
-                            writeEntry(out, name, bytes);
+                            out.putNextEntry(ZipEntries.entry(name));
+                            try (var in = zip.getInputStream(entry)) {
+                                in.transferTo(out);
+                            }
+                            out.closeEntry();
                         }
                     }
                 }
@@ -163,18 +194,17 @@ final class UberJar {
     private static boolean carriesVersionedEntries(List<Path> jars, List<Path> classDirs)
             throws IOException {
         for (Path dir : classDirs) {
-            try (Stream<Path> stream = Files.walk(dir)) {
-                if (stream.anyMatch(file -> file.toString().replace('\\', '/')
-                        .contains("/META-INF/versions/"))) {
-                    return true;
-                }
+            if (Files.isDirectory(dir.resolve("META-INF/versions"))) {
+                return true;
             }
         }
+        // The zip central directory is enough: no entry bytes are inflated just
+        // to decide whether Multi-Release belongs in the manifest.
         for (Path jar : jars) {
-            try (JarInputStream in = new JarInputStream(Files.newInputStream(jar))) {
-                JarEntry entry;
-                while ((entry = in.getNextJarEntry()) != null) {
-                    if (entry.getName().startsWith("META-INF/versions/")) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+                var entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    if (entries.nextElement().getName().startsWith("META-INF/versions/")) {
                         return true;
                     }
                 }
@@ -188,6 +218,19 @@ final class UberJar {
         out.putNextEntry(ZipEntries.entry(name));
         out.write(bytes);
         out.closeEntry();
+    }
+
+    /** Refuse archive entries that could escape an extraction root. */
+    private static void requireSafeEntryName(String name) throws IOException {
+        if (name == null || name.isEmpty() || name.startsWith("/") || name.startsWith("\\")
+                || name.contains("\\") || name.indexOf('\0') >= 0) {
+            throw new IOException("refusing unsafe jar entry name '" + name + "'");
+        }
+        for (String part : name.split("/", -1)) {
+            if (part.equals(".") || part.equals("..")) {
+                throw new IOException("refusing unsafe jar entry name '" + name + "'");
+            }
+        }
     }
 
     private static boolean isSignature(String name) {

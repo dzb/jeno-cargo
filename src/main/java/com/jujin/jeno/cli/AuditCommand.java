@@ -42,7 +42,7 @@ public final class AuditCommand implements Command {
     // HTTP/1.1 on purpose, for the same reason the store is pinned there: a
     // single small request gains nothing from multiplexing, and HTTP/2 was the
     // transport that failed on the real network where HTTP/1.1 was stable.
-    private final HttpClient http = HttpClient.newBuilder()
+    private static final HttpClient HTTP = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(15))
@@ -115,8 +115,10 @@ public final class AuditCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new AuditCommand(dir).execute(rest));
+        WorkspaceRun.Child route = (dir, rest) -> new AuditCommand(dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("audit", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -201,25 +203,33 @@ public final class AuditCommand implements Command {
 
         Map<String, Advisory> details = new HashMap<>();
         List<Vulnerable> vulnerable = new ArrayList<>();
-        for (LockedArtifact artifact : queryable) {
+        boolean interrupted = false;
+        int index = 0;
+        for (; index < queryable.size(); index++) {
+            LockedArtifact artifact = queryable.get(index);
             List<String> ids = advisoryIds.get(artifact.id());
             if (ids == null) {
                 continue;  // the batch itself failed; already a named failure
             }
+            String coordinate = mavenCoordinate(artifact.id());
             List<Advisory> advisories = new ArrayList<>();
             for (String id : ids) {
-                Advisory advisory = details.get(id);
+                String cacheKey = id + "@" + coordinate + "@" + artifact.version();
+                Advisory advisory = details.get(cacheKey);
                 if (advisory == null) {
                     try {
-                        advisory = fetchDetail(id, artifact.version());
-                        details.put(id, advisory);  // one fetch per advisory per run
+                        advisory = fetchDetail(id, artifact.version(), coordinate);
+                        details.put(cacheKey, advisory);  // fixed/cache facts depend on version + package
                     } catch (IOException e) {
                         failures.add(new Failed(artifact.id(),
                                 "advisory " + id + ": " + e.getMessage()));
                         continue;
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return 1;
+                        failures.add(new Failed(artifact.id(),
+                                "advisory " + id + ": interrupted"));
+                        interrupted = true;
+                        break;
                     }
                 }
                 if (advisory != null) {
@@ -228,6 +238,14 @@ public final class AuditCommand implements Command {
             }
             if (!advisories.isEmpty()) {
                 vulnerable.add(new Vulnerable(artifact.id(), artifact.version(), advisories));
+            }
+            if (interrupted) {
+                break;
+            }
+        }
+        if (interrupted) {
+            for (int remaining = index + 1; remaining < queryable.size(); remaining++) {
+                failures.add(new Failed(queryable.get(remaining).id(), "interrupted"));
             }
         }
 
@@ -253,7 +271,7 @@ public final class AuditCommand implements Command {
         for (LockedArtifact artifact : artifacts) {
             var query = JsonUtils.object();
             var pkg = JsonUtils.object();
-            pkg.put("name", artifact.id());
+            pkg.put("name", mavenCoordinate(artifact.id()));
             pkg.put("ecosystem", "Maven");
             query.put("package", pkg);
             query.put("version", artifact.version());
@@ -262,10 +280,11 @@ public final class AuditCommand implements Command {
         root.put("queries", queries);
 
         HttpRequest request = HttpRequest.newBuilder(URI.create(host() + "/v1/querybatch"))
+                .timeout(MetadataVersions.requestTimeout())
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(root.toString()))
                 .build();
-        HttpResponse<String> response = http.send(request,
+        HttpResponse<String> response = HTTP.send(request,
                 HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
             for (LockedArtifact artifact : artifacts) {
@@ -311,12 +330,17 @@ public final class AuditCommand implements Command {
     }
 
     /** One advisory document, reduced to the facts the report shows. */
-    private Advisory fetchDetail(String id, String version)
+    private Advisory fetchDetail(String id, String version, String coordinate)
             throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(host() + "/v1/vulns/" + id))
+        String encodedId = java.net.URLEncoder.encode(id == null ? "" : id,
+                        java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        HttpRequest request = HttpRequest.newBuilder(
+                        URI.create(host() + "/v1/vulns/" + encodedId))
+                .timeout(MetadataVersions.requestTimeout())
                 .GET()
                 .build();
-        HttpResponse<String> response = http.send(request,
+        HttpResponse<String> response = HTTP.send(request,
                 HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) {
             throw new IOException("answered " + response.statusCode());
@@ -333,7 +357,7 @@ public final class AuditCommand implements Command {
                 map.get("id") == null ? id : String.valueOf(map.get("id")),
                 severity(map),
                 summary(map),
-                fixed(map, version),
+                fixed(map, version, coordinate),
                 aliases(map));
     }
 
@@ -374,14 +398,26 @@ public final class AuditCommand implements Command {
     }
 
     /** The smallest {@code fixed} event above the current version. */
-    private static String fixed(Map<String, Object> map, String version) {
+    private static String fixed(Map<String, Object> map, String version, String coordinate) {
         if (!(map.get("affected") instanceof List<?> affected)) {
             return null;
         }
         String best = null;
         for (Object entry : affected) {
-            if (!(entry instanceof Map<?, ?> affectedEntry)
-                    || !(affectedEntry.get("ranges") instanceof List<?> ranges)) {
+            if (!(entry instanceof Map<?, ?> affectedEntry)) {
+                continue;
+            }
+            if (affectedEntry.get("package") instanceof Map<?, ?> pkg) {
+                Object ecosystem = pkg.get("ecosystem");
+                if (ecosystem != null && !"Maven".equals(String.valueOf(ecosystem))) {
+                    continue;
+                }
+                Object name = pkg.get("name");
+                if (name != null && !coordinate.equals(String.valueOf(name))) {
+                    continue;
+                }
+            }
+            if (!(affectedEntry.get("ranges") instanceof List<?> ranges)) {
                 continue;
             }
             for (Object range : ranges) {
@@ -444,6 +480,16 @@ public final class AuditCommand implements Command {
         } catch (IllegalArgumentException unknownSource) {
             return false;
         }
+    }
+
+    /** OSV's Maven package name is group:artifact, never the classifier-qualified id. */
+    private static String mavenCoordinate(String id) {
+        int first = id.indexOf(':');
+        if (first < 0) {
+            return id;
+        }
+        int second = id.indexOf(':', first + 1);
+        return second < 0 ? id : id.substring(0, second);
     }
 
     // ------------------------------------------------------------------

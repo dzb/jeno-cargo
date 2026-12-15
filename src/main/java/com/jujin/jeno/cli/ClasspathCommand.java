@@ -88,8 +88,10 @@ public final class ClasspathCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new ClasspathCommand(store, dir).execute(rest));
+        WorkspaceRun.Child route = (dir, rest) -> new ClasspathCommand(store, dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("classpath", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -160,10 +162,18 @@ public final class ClasspathCommand implements Command {
 
         ClasspathAssembler.Classpath classpath;
         try {
+            LockedDeclarations.require(project, locked);
             classpath = ClasspathAssembler.of(
                     test ? ClasspathAssembler.Mode.EXPORT_TEST
                             : ClasspathAssembler.Mode.EXPORT_MAIN,
                     projectDir, store, ClasspathAssembler.Input.export(project, locked));
+        } catch (LockedDeclarations.StaleException e) {
+            if (json) {
+                JsonResult.error("classpath", 1, "LOCK_STALE", e.getMessage()).emit(1);
+            } else {
+                System.err.println(Ui.errPrefix() + e.getMessage());
+            }
+            return 1;
         } catch (ClasspathAssembler.ClasspathException e) {
             if (json) {
                 JsonResult.error("classpath", 1, "CLASSPATH_FAILED",

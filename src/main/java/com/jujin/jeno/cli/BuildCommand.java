@@ -21,8 +21,9 @@ import java.util.stream.Stream;
  * {@code jeno build}: compiles {@code src/main/java} into {@code target/classes}
  * against the compile classpath — the declared dependencies only (DESIGN.md
  * §4.4's strict visibility: importing anything undeclared is a compile error
- * by construction). The lockfile is the sole input; every jar is verified
- * against its pinned sha256 before a single source file is read.
+ * by construction). The lockfile is the dependency input and is checked
+ * against the manifest before use; every jar is verified against its pinned
+ * sha256 before a single source file is read.
  */
 public final class BuildCommand implements Command {
 
@@ -95,15 +96,16 @@ public final class BuildCommand implements Command {
             data.put("classesDir", classes.toString());
             data.put("sourceCount", countFiles(moduleDir.resolve(SOURCES), ".java"));
             data.put("resourceCount", countFiles(moduleDir.resolve(RESOURCES), null));
-            data.put("fileCount", countFiles(classes, null));
-            data.put("bytes", treeSize(classes));
+            TreeStats classStats = stats(classes);
+            data.put("fileCount", classStats.files());
+            data.put("bytes", classStats.bytes());
             data.put("durationMs", (System.nanoTime() - started) / 1_000_000L);
             JsonArray artifacts = JsonUtils.array();
             JsonObject artifact = JsonUtils.object();
             artifact.put("kind", "classes");
             artifact.put("path", classes.toString());
-            artifact.put("fileCount", countFiles(classes, null));
-            artifact.put("bytes", treeSize(classes));
+            artifact.put("fileCount", classStats.files());
+            artifact.put("bytes", classStats.bytes());
             artifacts.add(artifact);
             data.put("artifacts", artifacts);
             data.put("project", com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version());
@@ -149,9 +151,10 @@ public final class BuildCommand implements Command {
                     + " — run jeno lock before build");
             return 1;
         }
-        String processorProblem = processorProblem(project, locked);
-        if (processorProblem != null) {
-            System.err.println(Ui.errPrefix() + processorProblem);
+        try {
+            LockedDeclarations.require(project, locked);
+        } catch (LockedDeclarations.StaleException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
         }
 
@@ -191,8 +194,7 @@ public final class BuildCommand implements Command {
             return 1;
         }
         List<String> sources = sources();
-        boolean resources = hasResources();
-        if (sources.isEmpty() && !resources) {
+        if (sources.isEmpty() && !hasResources()) {
             System.err.println(Ui.errPrefix() + "no sources under " + projectDir.resolve(SOURCES)
                     + " and no resources under " + projectDir.resolve(RESOURCES)
                     + " — nothing to build");
@@ -200,8 +202,10 @@ public final class BuildCommand implements Command {
         }
 
         Path output = projectDir.resolve(OUTPUT);
+        Path staging;
         try {
-            Files.createDirectories(output);
+            Files.createDirectories(output.getParent());
+            staging = Files.createTempDirectory(output.getParent(), ".classes-");
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot create " + output);
             return 1;
@@ -210,8 +214,16 @@ public final class BuildCommand implements Command {
         // A resource-only module is a legal build product: no javac step, but
         // the resources (and the version stamp) still land in target/classes.
         if (sources.isEmpty()) {
-            SourceResources.copy(projectDir.resolve(RESOURCES), output);
-            writeVersionResource(project, output);
+            try {
+                SourceResources.copy(projectDir.resolve(RESOURCES), staging);
+                writeVersionResource(project, staging);
+                publishOutput(output, staging);
+            } catch (IOException e) {
+                System.err.println(Ui.errPrefix() + "cannot write " + output + ": " + e.getMessage());
+                return 1;
+            } finally {
+                clearStaging(staging);
+            }
             System.out.println(Ui.ok("copied resources into " + output
                     + " (no Java sources to compile)"));
             return 0;
@@ -226,7 +238,7 @@ public final class BuildCommand implements Command {
         }
         List<String> command = new ArrayList<>();
         command.add("-d");
-        command.add(output.toString());
+        command.add(staging.toString());
         command.add("-cp");
         command.add(compileClasspath);
         // full debug info: line numbers, source file, and local variable names
@@ -253,14 +265,62 @@ public final class BuildCommand implements Command {
         }
         command.addAll(project.buildParameters());
         command.addAll(sources);
-        int exit = compiler.run(null, null, null, command.toArray(String[]::new));
-        if (exit == 0) {
-            SourceResources.copy(projectDir.resolve("src/main/resources"), output);
-            writeVersionResource(project, output);
+        try {
+            int exit = compiler.run(null, null, null, command.toArray(String[]::new));
+            if (exit != 0) {
+                return exit;
+            }
+            SourceResources.copy(projectDir.resolve("src/main/resources"), staging);
+            writeVersionResource(project, staging);
+            publishOutput(output, staging);
             System.out.println(Ui.ok("compiled " + sources.size()
                     + " source file(s) into " + output) + Ui.duration(started));
+            return 0;
+        } catch (IOException e) {
+            System.err.println(Ui.errPrefix() + "cannot write " + output + ": " + e.getMessage());
+            return 1;
+        } finally {
+            clearStaging(staging);
         }
-        return exit;
+    }
+
+    /**
+     * Replaces {@code target/classes} only after a successful compile, so a
+     * deleted source cannot leave a stale class behind and a failed build
+     * keeps the last good output intact.
+     */
+    private static void publishOutput(Path output, Path staging) throws IOException {
+        Path backup = output.resolveSibling("." + output.getFileName() + ".backup");
+        DistOutput.clear(backup);
+        boolean hadOutput = Files.exists(output);
+        if (hadOutput) {
+            Files.move(output, backup);
+        }
+        try {
+            Files.move(staging, output);
+        } catch (IOException e) {
+            if (hadOutput && Files.exists(backup) && !Files.exists(output)) {
+                try {
+                    Files.move(backup, output);
+                } catch (IOException ignored) {
+                    // the original move failure is the useful error
+                }
+            }
+            throw e;
+        }
+        if (hadOutput) {
+            DistOutput.clear(backup);
+        }
+    }
+
+    private static void clearStaging(Path staging) {
+        try {
+            if (Files.exists(staging)) {
+                DistOutput.clear(staging);
+            }
+        } catch (IOException ignored) {
+            // disposable staging tree; the build result is already decided
+        }
     }
 
     /** Whether {@code src/main/resources} holds any file at all. */
@@ -289,20 +349,25 @@ public final class BuildCommand implements Command {
         }
     }
 
-    private static long treeSize(Path root) {
+    private record TreeStats(long files, long bytes) {}
+
+    private static TreeStats stats(Path root) {
         if (!Files.isDirectory(root)) {
-            return 0;
+            return new TreeStats(0, 0);
         }
         try (Stream<Path> walk = Files.walk(root)) {
-            return walk.filter(Files::isRegularFile).mapToLong(path -> {
+            long[] totals = new long[2];
+            walk.filter(Files::isRegularFile).forEach(path -> {
+                totals[0]++;
                 try {
-                    return Files.size(path);
-                } catch (IOException e) {
-                    return 0;
+                    totals[1] += Files.size(path);
+                } catch (IOException ignored) {
+                    // a disappearing file contributes its count but no bytes
                 }
-            }).sum();
+            });
+            return new TreeStats(totals[0], totals[1]);
         } catch (IOException e) {
-            return 0;
+            return new TreeStats(0, 0);
         }
     }
 
@@ -321,22 +386,6 @@ public final class BuildCommand implements Command {
         } catch (IOException e) {
             throw new IllegalStateException("cannot write " + target, e);
         }
-    }
-
-    private static String processorProblem(JenoProject project,
-                                           List<LockedArtifact> locked) {
-        java.util.Map<String, LockedArtifact> byId = new java.util.HashMap<>();
-        for (LockedArtifact artifact : locked) {
-            byId.put(artifact.id(), artifact);
-        }
-        for (com.jujin.jeno.project.Requirement requirement : project.processorRequirements()) {
-            LockedArtifact row = byId.get(requirement.id());
-            if (row == null || !row.processor()) {
-                return "processor '" + requirement.id() + "' is declared in [build].processors"
-                        + " but jeno.lock has no processor closure for it — run jeno lock";
-            }
-        }
-        return null;
     }
 
     private int lockVersion() {

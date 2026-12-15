@@ -60,14 +60,20 @@ public final class UpdateCommand implements Command {
     // HTTP/1.1 on purpose: the update check reads one JSON document; HTTP/2's
     // multiplexing buys nothing and it failed on this machine where HTTP/1.1
     // succeeded on every attempt (the same GitHub release path the store hit).
-    private final HttpClient http = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(connectTimeout())
-            .build();
+    // One client is reused per distinct connect-timeout setting so repeated
+    // invocations in the same JVM do not create a selector thread each time.
+    private static final Map<Duration, HttpClient> HTTP_CLIENTS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final HttpClient http;
 
     @Inject
     public UpdateCommand() {
+        Duration timeout = connectTimeout();
+        this.http = HTTP_CLIENTS.computeIfAbsent(timeout, ms -> HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(ms)
+                .build());
     }
 
     /**
@@ -159,6 +165,9 @@ public final class UpdateCommand implements Command {
             asset = findReleaseAsset(map, latestVersion);
             legacyLayout = hasLegacyAsset(map);
         } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             return fail(json, 1, "NETWORK_FAILED",
                     "cannot reach GitHub — check your network connection");
         }
@@ -167,7 +176,12 @@ public final class UpdateCommand implements Command {
             return fail(json, 1, "RELEASE_INVALID", "GitHub returned no release tag");
         }
         String latestVersion = latest.startsWith("v") ? latest.substring(1) : latest;
-        boolean updateAvailable = !latestVersion.equals(Jeno.VERSION);
+        if (!com.jujin.jeno.resolve.Versions.isNativeSemver(latestVersion)) {
+            return fail(json, 1, "RELEASE_INVALID",
+                    "GitHub returned a release tag that is not semver: '" + latest + "'");
+        }
+        boolean updateAvailable =
+                com.jujin.jeno.resolve.Versions.compare(latestVersion, Jeno.VERSION) > 0;
 
         if (checkOnly) {
             if (json) {
@@ -300,14 +314,19 @@ public final class UpdateCommand implements Command {
                     ps1 = Files.createTempFile("jeno-install-", ".ps1");
                     Files.write(ps1, installer.body());
                     Process install = installProcess(ps1);
-                    int exit = install.waitFor();
+                    int exit = waitFor(install);
                     if (exit != 0) {
                         System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
                         return 1;
                     }
                 } finally {
                     if (ps1 != null) {
-                        Files.deleteIfExists(ps1);
+                        try {
+                            Files.deleteIfExists(ps1);
+                        } catch (IOException ignored) {
+                            // best-effort cleanup must not turn a completed
+                            // installation into a reported failure
+                        }
                     }
                 }
                 System.out.println("upgraded to Jeno " + latestVersion
@@ -323,7 +342,7 @@ public final class UpdateCommand implements Command {
             tempDir = Files.createTempDirectory("jeno-upgrade-");
             Process tar = new ProcessBuilder("tar", "-xzf", tempTar.toString(),
                     "-C", tempDir.toString()).inheritIO().start();
-            if (tar.waitFor() != 0) {
+            if (waitFor(tar) != 0) {
                 System.err.println(Ui.errPrefix() + "extraction failed");
                 return 1;
             }
@@ -345,7 +364,7 @@ public final class UpdateCommand implements Command {
                 return 1;
             }
             Process install = installProcess(installScript);
-            int exit = install.waitFor();
+            int exit = waitFor(install);
 
             if (exit != 0) {
                 System.err.println(Ui.errPrefix() + "installation failed (exit " + exit + ")");
@@ -355,6 +374,9 @@ public final class UpdateCommand implements Command {
                     + " — takes effect on the next Jeno invocation");
             return 0;
         } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             System.err.println(Ui.errPrefix() + "upgrade failed: " + e.getMessage());
             return 1;
         } finally {
@@ -469,6 +491,16 @@ public final class UpdateCommand implements Command {
         }
     }
 
+    /** Waits for an upgrade child; an interrupt kills it instead of leaking it. */
+    private static int waitFor(Process process) throws InterruptedException {
+        try {
+            return process.waitFor();
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            throw e;
+        }
+    }
+
     /**
      * The installer subprocess. {@code -Djeno.update.home=<dir>} redirects the
      * packaged install.sh's {@code $HOME} — the hermetic-update-test seam
@@ -486,8 +518,16 @@ public final class UpdateCommand implements Command {
             // child the stock 5.1 module path; install.ps1 itself no longer
             // depends on that cmdlet (0.3.11), but the old one did.
             builder.environment().put("PSModulePath", cleanModulePath(System.getenv()));
+            String home = System.getProperty("jeno.update.home");
+            if (home != null && !home.isBlank()) {
+                // The Windows installer resolves its install root from
+                // USERPROFILE; redirect it alongside the POSIX HOME seam so
+                // upgrade tests stay hermetic on both platforms.
+                builder.environment().put("USERPROFILE", home);
+            }
         } else {
-            builder = new ProcessBuilder("bash", installScript.toString());
+            String shell = System.getProperty("jeno.update.shell", "bash");
+            builder = new ProcessBuilder(shell, installScript.toString());
             String home = System.getProperty("jeno.update.home");
             if (home != null && !home.isBlank()) {
                 builder.environment().put("HOME", home);
@@ -589,15 +629,15 @@ public final class UpdateCommand implements Command {
             return "cannot read " + asset.installerSigUrl() + " — " + signature.failure();
         }
         Minisign.PublicKeyValue downloaded = verifiedPublicKey;
-        if (downloaded == null) {
-            Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
-            if (publicKey.body() == null) {
-                return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
-            }
-            downloaded = Minisign.parsePublicKey(
-                    new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
-        }
         try {
+            if (downloaded == null) {
+                Fetch publicKey = downloadWithRetry(asset.publicKeyUrl());
+                if (publicKey.body() == null) {
+                    return "cannot read " + asset.publicKeyUrl() + " — " + publicKey.failure();
+                }
+                downloaded = Minisign.parsePublicKey(
+                        new String(publicKey.body(), java.nio.charset.StandardCharsets.UTF_8));
+            }
             Minisign.PublicKeyValue trusted = trustedPublicKey();
             if (!downloaded.sameAs(trusted)) {
                 return "release signing key changed — verify the new key out of band before upgrading";

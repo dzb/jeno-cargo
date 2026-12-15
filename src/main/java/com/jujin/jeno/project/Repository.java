@@ -80,9 +80,14 @@ public record Repository(String name, Layout layout, Transport transport,
                 throw new IllegalArgumentException("a local: repository needs a directory — "
                         + twoShapes());
             }
+            if (path.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException(
+                        "a local: repository path must not contain control characters");
+            }
             return new Repository(name, layout, Transport.LOCAL, declaration, path, null);
         }
         if (rest.startsWith("https://") || isLocalNetworkHttp(rest)) {
+            validateNetworkLocation(rest);
             return new Repository(name, layout, Transport.NETWORK, declaration, null,
                     rest.endsWith("/") ? rest : rest + "/");
         }
@@ -93,6 +98,31 @@ public record Repository(String name, Layout layout, Transport transport,
                     + " https:// for public hosts — got '" + declaration + "'");
         }
         throw new IllegalArgumentException(twoShapes());
+    }
+
+    /** A network repository must be an absolute URL with a host and no embedded credentials. */
+    private static void validateNetworkLocation(String location) {
+        if (location.chars().anyMatch(c -> Character.isWhitespace(c)
+                || Character.isISOControl(c))) {
+            throw new IllegalArgumentException(
+                    "repository URL must not contain whitespace or control characters");
+        }
+        java.net.URI uri;
+        try {
+            uri = java.net.URI.create(location);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "repository URL is not valid or has no host: '" + location + "'");
+        }
+        if (uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException(
+                    "repository URL must not embed credentials — put them in credentials.toml"
+                            + " and use a plain URL here");
+        }
+        if (uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException(
+                    "repository URL must be an absolute URL with a host, got '" + location + "'");
+        }
     }
 
     /** Same parser, for a declaration read back from a lock row. */
@@ -265,9 +295,14 @@ public record Repository(String name, Layout layout, Transport transport,
             }
         }
         if (network) {
+            validateNetworkLocation(location);
             String declaration = (layout == Layout.JENO ? "jeno:" : "") + location;
             return new Repository(name, layout, Transport.NETWORK, declaration, null,
                     location.endsWith("/") ? location : location + "/", insecure);
+        }
+        if (location.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException(
+                    "a local repository path must not contain control characters");
         }
         String declaration = (layout == Layout.JENO ? "jeno:" : "") + "local:" + location;
         return new Repository(name, layout, Transport.LOCAL, declaration, location, null, false);

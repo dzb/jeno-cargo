@@ -198,6 +198,9 @@ public final class CommandRunner {
             }
             return 1;
         } catch (RuntimeException e) {
+            if (e instanceof ShutdownAfterBuildOutput) {
+                throw e;  // the entry point must exit without closing the container
+            }
             if (!json) {
                 throw e;
             }

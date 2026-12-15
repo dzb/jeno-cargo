@@ -278,6 +278,39 @@ class InfoCommandTest {
     }
 
     @Test
+    void repeatedCentralSourceFetchOverwritesTheExistingTree(@TempDir Path storeDir) throws Exception {
+        Path sourcesJar = makeJar(dir.resolve("lib-1.0.0-sources.jar"),
+                "com/example/Lib.java", "package com.example; public final class Lib {}");
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        String base = "http://localhost:" + server.getAddress().getPort();
+        serve(server, "/com/example/lib/1.0.0/lib-1.0.0-sources.jar",
+                Files.readAllBytes(sourcesJar));
+        server.start();
+
+        try {
+            Files.writeString(dir.resolve("jeno.lock"), """
+                [[artifacts]]
+                id = "com.example:lib"
+                version = "1.0.0"
+                source = "%s"
+                url = "%s/com/example/lib/1.0.0/lib-1.0.0.jar"
+                sha256 = "%s"
+                depth = 1
+                """.formatted(base, base, "b".repeat(64)));
+            Path root = dir.resolve("repeat-sources");
+
+            assertEquals(0, runExit(storeDir,
+                    List.of("com.example:lib", "--source"), root));
+            assertEquals(0, runExit(storeDir,
+                    List.of("com.example:lib", "--source"), root),
+                    "a second fetch replaces the extracted files instead of failing");
+            assertTrue(Files.exists(root.resolve("com.example_lib@1.0.0/com/example/Lib.java")));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void infoDisplaysTheV3LockSourceWithoutTheLegacyJenoPrefix(
             @TempDir Path storeDir) throws Exception {
         Files.writeString(dir.resolve("jeno.lock"), """
@@ -431,6 +464,19 @@ class InfoCommandTest {
         return buffer.toString(StandardCharsets.UTF_8);
     }
 
+    private int runExit(Path storeDir, List<String> args, Path root) {
+        System.setProperty("jeno.sources.root", root.toString());
+        java.io.PrintStream original = System.out;
+        var buffer = new java.io.ByteArrayOutputStream();
+        try {
+            System.setOut(new java.io.PrintStream(buffer, true, StandardCharsets.UTF_8));
+            return new InfoCommand(new ArtifactStore(storeDir), dir).execute(args);
+        } finally {
+            System.setOut(original);
+            System.clearProperty("jeno.sources.root");
+        }
+    }
+
     private static Path placeInStore(Path storeDir, ArtifactStore.Kind kind, byte[] bytes)
             throws IOException {
         Files.createDirectories(storeDir);
@@ -480,6 +526,21 @@ class InfoCommandTest {
             out.closeEntry();
         }
         return target;
+    }
+
+    @Test
+    void sourceTargetForLockValuesStaysInsideTheSourcesRoot(@TempDir Path root) {
+        var artifact = new com.jujin.jeno.store.LockedArtifact(
+                "../../escape", "..\\\\version", "gh:acme/widget",
+                "https://github.com/acme/widget/releases/download/v1.0.0/widget-1.0.0.jar",
+                "a".repeat(64), null, 1, com.jujin.jeno.resolve.Scope.MAIN);
+
+        Path target = InfoCommand.sourceTarget(root, artifact);
+
+        Path rootPath = root.toAbsolutePath().normalize();
+        assertEquals(rootPath, target.getParent(), "the tree lands directly below the root");
+        assertTrue(target.startsWith(rootPath), target.toString());
+        assertFalse(target.getFileName().toString().contains(".."), target.toString());
     }
 
     @Test

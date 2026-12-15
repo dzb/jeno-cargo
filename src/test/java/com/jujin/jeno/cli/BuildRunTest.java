@@ -116,6 +116,61 @@ class BuildRunTest {
         assertEquals(1, exit, "a lock without the declared id is stale");
     }
 
+    @Test
+    void rebuildingRemovesClassesForDeletedSources(@TempDir Path storeDir) throws Exception {
+        writeProject(dir);
+        Files.writeString(dir.resolve("src/main/java/demo/Extra.java"), """
+            package demo;
+
+            public final class Extra {}
+            """);
+        writeLock(dir);
+        ArtifactStore store = new ArtifactStore(storeDir);
+
+        assertEquals(0, new BuildCommand(store, dir).execute(java.util.List.of()));
+        assertTrue(Files.exists(dir.resolve("target/classes/demo/Extra.class")));
+
+        Files.delete(dir.resolve("src/main/java/demo/Extra.java"));
+        assertEquals(0, new BuildCommand(store, dir).execute(java.util.List.of()));
+
+        assertTrue(Files.exists(dir.resolve("target/classes/demo/Main.class")));
+        assertFalse(Files.exists(dir.resolve("target/classes/demo/Extra.class")),
+                "a deleted source must not leave a stale class on the classpath");
+    }
+
+    @Test
+    void aFailedCompileKeepsTheLastGoodOutput(@TempDir Path storeDir) throws Exception {
+        writeProject(dir);
+        writeLock(dir);
+        ArtifactStore store = new ArtifactStore(storeDir);
+        assertEquals(0, new BuildCommand(store, dir).execute(java.util.List.of()));
+
+        Files.writeString(dir.resolve("src/main/java/demo/Broken.java"), """
+            package demo;
+            public final class Broken { this is not java }
+            """);
+
+        assertEquals(1, new BuildCommand(store, dir).execute(java.util.List.of()));
+        assertTrue(Files.exists(dir.resolve("target/classes/demo/Main.class")),
+                "a failed compile does not replace the previous classes tree");
+    }
+
+    @Test
+    void runRefusesAManifestThatDriftedFromTheLock(@TempDir Path storeDir) throws Exception {
+        writeProject(dir);
+        writeLock(dir);
+        ArtifactStore store = new ArtifactStore(storeDir);
+        assertEquals(0, new BuildCommand(store, dir).execute(java.util.List.of()));
+        Files.writeString(dir.resolve("jeno.toml"), Files.readString(dir.resolve("jeno.toml")) + """
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+            """);
+
+        assertEquals(1, new RunCommand(store, dir).execute(java.util.List.of("demo.Main")),
+                "run consumes the lock only after checking it still matches the manifest");
+    }
+
     private static void writeProject(Path dir) throws IOException {
         Files.createDirectories(dir.resolve("src/main/java/demo"));
         Files.writeString(dir.resolve("jeno.toml"), """

@@ -81,7 +81,7 @@ public final class BundleCommand implements Command {
         # lib/ holds this program with its shipped dependencies merged. The
         # lifecycle toolchain under lib/toolchain/ is test-only and is not on
         # this classpath.
-        exec "$JAVA" -cp "$JENO_HOME/lib/*" %3$s "$@"
+        exec "$JAVA" -cp "$JENO_HOME/lib/*" '%3$s' "$@"
         """;
 
     private static final String CMD_LAUNCHER_TEMPLATE = """
@@ -101,7 +101,11 @@ public final class BundleCommand implements Command {
 
         set -e
 
-        JAVA_MAJOR=$(java -version 2>&1 | head -1 | sed 's/.*"\\([0-9]*\\)\\..*/\\1/')
+        JAVA_BIN=java
+        if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+            JAVA_BIN="$JAVA_HOME/bin/java"
+        fi
+        JAVA_MAJOR=$("$JAVA_BIN" -version 2>&1 | head -1 | sed 's/.*"\\([0-9]*\\)\\..*/\\1/')
         if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt %4$d ]; then
             echo "%1$s requires JDK %4$d+ (found: ${JAVA_MAJOR:-none})"
             echo "  install a JDK %4$d+ and put it on PATH, or set JAVA_HOME"
@@ -276,10 +280,11 @@ public final class BundleCommand implements Command {
 
             JsonArray artifacts = JsonUtils.array();
             JsonObject directory = JsonUtils.object();
+            long[] totals = fileCountAndSize(bundleDir);
             directory.put("kind", "bundle-directory");
             directory.put("path", bundleDir.toString());
-            directory.put("fileCount", countFiles(bundleDir));
-            directory.put("bytes", treeSize(bundleDir));
+            directory.put("fileCount", totals[0]);
+            directory.put("bytes", totals[1]);
             artifacts.add(directory);
             JsonObject archive = JsonUtils.object();
             archive.put("kind", "tar.gz");
@@ -326,6 +331,7 @@ public final class BundleCommand implements Command {
                     Files.readString(projectDir.resolve("jeno.toml")));
             locked = LockFileReader.read(
                     Files.readString(projectDir.resolve("jeno.lock")));
+            LockedDeclarations.require(project, locked);
             substitutions = Substitutions.forProject(projectDir);
             jars = store.verifiedJars(locked,
                     artifact -> substitutions.find(artifact.id()) != null);
@@ -356,6 +362,12 @@ public final class BundleCommand implements Command {
 
         String name = project.name();
         String version = project.version();
+        if (!com.jujin.jeno.resolve.Versions.isNativeSemver(version)) {
+            System.err.println(Ui.errPrefix() + "project version '" + version
+                    + "' is not jeno-native semver (X.Y.Z with an optional -prerelease)"
+                    + " — bundle requires semver");
+            return 1;
+        }
         Path dist;
         try {
             dist = DistOutput.dist(projectDir).resolve(name + "-" + version);
@@ -505,14 +517,37 @@ public final class BundleCommand implements Command {
             Process tar = new ProcessBuilder("tar", "-czf", tarGz.toString(),
                     "-C", dist.getParent().toString(), dist.getFileName().toString())
                     .inheritIO().start();
-            tar.waitFor();
+            int tarExit;
+            try {
+                tarExit = tar.waitFor();
+            } catch (InterruptedException e) {
+                tar.destroyForcibly();
+                Thread.currentThread().interrupt();
+                try {
+                    DistOutput.clear(tarGz);
+                } catch (IOException ignored) {
+                    // the interrupted build result is the primary fact
+                }
+                System.err.println(Ui.errPrefix() + "dist assembly interrupted");
+                return 1;
+            }
+            if (tarExit != 0) {
+                try {
+                    DistOutput.clear(tarGz);
+                } catch (IOException ignored) {
+                    // the failed tar exit is the useful diagnosis
+                }
+                System.err.println(Ui.errPrefix() + "tar failed with exit code " + tarExit
+                        + " — cannot create " + tarGz);
+                return 1;
+            }
 
             System.out.println(Ui.ok("dist " + dist));
             System.out.println("  " + Ui.dim(bin.resolve(name) + " — the launcher"));
             System.out.println("  " + Ui.dim(dist.resolve("install.sh") + " — self-installing"));
             System.out.println("  " + Ui.dim(tarGz + " — the release artifact"));
             return 0;
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "dist assembly failed: " + e.getMessage());
             return 1;
         }
@@ -548,17 +583,21 @@ public final class BundleCommand implements Command {
             }
             List<String> command = List.of("jar", "--create", "--file", jarFile.toString(),
                     "--manifest", manifestFile.toString(), "-C", classes.toString(), ".");
+            Process process = null;
             try {
-                Process process = new ProcessBuilder(command).inheritIO().start();
+                process = new ProcessBuilder(command).inheritIO().start();
                 return process.waitFor();
+            } catch (InterruptedException e) {
+                if (process != null) {
+                    process.destroyForcibly();
+                }
+                Thread.currentThread().interrupt();
+                return 1;
             } finally {
                 Files.deleteIfExists(manifestFile);
             }
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot run jar — is a JDK on the PATH?");
-            return 1;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
             return 1;
         }
     }
@@ -567,13 +606,17 @@ public final class BundleCommand implements Command {
     static int plainJar(Path classes, Path jarFile) {
         List<String> command = List.of("jar", "--create", "--file", jarFile.toString(),
                 "--no-manifest", "-C", classes.toString(), ".");
+        Process process = null;
         try {
-            Process process = new ProcessBuilder(command).inheritIO().start();
+            process = new ProcessBuilder(command).inheritIO().start();
             return process.waitFor();
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot run jar — is a JDK on the PATH?");
             return 1;
         } catch (InterruptedException e) {
+            if (process != null) {
+                process.destroyForcibly();
+            }
             Thread.currentThread().interrupt();
             return 1;
         }
@@ -587,35 +630,35 @@ public final class BundleCommand implements Command {
     private static String originalName(LockedArtifact artifact) {
         String id = artifact.id();
         int colon = id.indexOf(':');
-        String artifactPart = colon < 0 ? id : id.substring(colon + 1);
+        String artifactPart;
+        if (colon >= 0) {
+            // Maven coordinate group:artifact[:classifier] — keep the classifier
+            // distinct while removing ':' from the file name.
+            artifactPart = id.substring(colon + 1).replace(':', '-');
+        } else {
+            artifactPart = com.jujin.jeno.project.NativeCoordinate.nameOf(id);
+        }
         return artifactPart + "-" + artifact.version() + ".jar";
     }
-    private static long countFiles(Path root) {
+    /** One walk reports both the file count and total size of a bundle directory. */
+    private static long[] fileCountAndSize(Path root) {
+        long[] totals = new long[2];
         if (!Files.isDirectory(root)) {
-            return 0;
+            return totals;
         }
         try (Stream<Path> walk = Files.walk(root)) {
-            return walk.filter(Files::isRegularFile).count();
-        } catch (IOException e) {
-            return 0;
-        }
-    }
-
-    private static long treeSize(Path root) {
-        if (!Files.isDirectory(root)) {
-            return 0;
-        }
-        try (Stream<Path> walk = Files.walk(root)) {
-            return walk.filter(Files::isRegularFile).mapToLong(path -> {
+            walk.filter(Files::isRegularFile).forEach(path -> {
+                totals[0]++;
                 try {
-                    return Files.size(path);
-                } catch (IOException e) {
-                    return 0;
+                    totals[1] += Files.size(path);
+                } catch (IOException ignored) {
+                    // skip files that vanished during the report walk
                 }
-            }).sum();
-        } catch (IOException e) {
-            return 0;
+            });
+        } catch (IOException ignored) {
+            // report what was counted so far
         }
+        return totals;
     }
 
 }

@@ -224,6 +224,23 @@ class LockFileTest {
     }
 
     @Test
+    void controlCharactersAreEscapedInLockStrings() {
+        ResolvedGraph graph = new ResolvedGraph(
+                List.of(new ResolvedGraph.ResolvedArtifact("weird\nid", "1.0",
+                        Species.URL, "url",
+                        "https://cdn.example.com/a\tb.jar",
+                        null, 1, true)),
+                List.of(), Map.of());
+        String lock = LockFile.serialize(graph, url -> stubSha(url));
+
+        com.jujin.freeway.commons.toml.TomlUtils.parse(lock);
+        assertTrue(lock.contains("weird\\nid"), lock);
+        assertTrue(lock.contains("a\\tb.jar"), lock);
+        assertThrows(StoreException.class, () -> LockFileReader.read(lock),
+                "a hand-written lock row with control characters is rejected on read");
+    }
+
+    @Test
     void apiRowsRoundTripAndFutureLockVersionsAreRefused() {
         ResolvedGraph graph = new ResolvedGraph(
                 List.of(new ResolvedGraph.ResolvedArtifact("com.example:lib-a", "1.0.0",

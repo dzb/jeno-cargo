@@ -98,8 +98,10 @@ public final class OutdatedCommand implements Command {
                     .emit(2);
             return 2;
         }
-        Integer workspace = WorkspaceRun.requireModule(projectDir, args,
-                (dir, rest) -> new OutdatedCommand(dir).execute(rest));
+        WorkspaceRun.Child route = (dir, rest) -> new OutdatedCommand(dir).execute(rest);
+        Integer workspace = json
+                ? WorkspaceRun.requireModuleJson("outdated", projectDir, args, route)
+                : WorkspaceRun.requireModule(projectDir, args, route);
         if (workspace != null) {
             return workspace;
         }
@@ -257,12 +259,13 @@ public final class OutdatedCommand implements Command {
     private void printJson(List<Update> updates, List<Update> majorJumps,
                            List<Skipped> unchecked, List<Failed> failures,
                            boolean upToDate) {
+        boolean failed = !failures.isEmpty();
         var root = com.jujin.freeway.commons.json.JsonUtils.object();
         root.put("schemaVersion", CommandCatalog.SCHEMA_VERSION);
         root.put("kind", "commandResult");
         root.put("command", "outdated");
-        root.put("status", "ok");
-        root.put("exitCode", 0);
+        root.put("status", failed ? "failed" : "ok");
+        root.put("exitCode", failed ? 1 : 0);
         root.put("dryRun", false);
         root.put("offline", com.jujin.jeno.store.ArtifactStore.isOffline());
         root.put("diagnostics", com.jujin.freeway.commons.json.JsonUtils.array());

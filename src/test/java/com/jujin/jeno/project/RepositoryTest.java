@@ -44,6 +44,27 @@ class RepositoryTest {
 
 
     @Test
+    void networkRepositoryUrlsMustNotEmbedCredentialsOrOmitTheHost() {
+        for (String declaration : List.of(
+                "https://user:secret@host/repo",
+                "jeno:https://user:secret@host/repo",
+                "http://user:secret@127.0.0.1:8080/repo",
+                "https://")) {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> Repository.parse("r", declaration), declaration);
+            assertTrue(error.getMessage().contains("credentials")
+                            || error.getMessage().contains("host"), error.getMessage());
+        }
+        for (String url : List.of(
+                "https://user:secret@host/repo",
+                "http://user:secret@127.0.0.1:8080/repo",
+                "https://")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> Repository.of("r", null, url), url);
+        }
+    }
+
+    @Test
     void structuredRepoDefaultsToJenoWhileLegacyStringsKeepTheirOldDefault() {
         Repository structured = Repository.of("r", null, "https://host/repo");
         assertEquals(Repository.Layout.JENO, structured.layout());

@@ -718,6 +718,66 @@ class PomsTest {
     }
 
     @Test
+    void unresolvedGroupArtifactAndClassifierPropertiesAreRejected() {
+        PomException group = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                        source("com.example:lib:1.0.0", """
+                            <project>
+                              <groupId>com.example</groupId>
+                              <artifactId>lib</artifactId>
+                              <version>1.0.0</version>
+                              <dependencies>
+                                <dependency>
+                                  <groupId>${missing.group}</groupId>
+                                  <artifactId>dep</artifactId>
+                                  <version>1.0.0</version>
+                                </dependency>
+                              </dependencies>
+                            </project>
+                            """)));
+        assertTrue(group.getMessage().contains("unresolvable property"), group.getMessage());
+
+        PomException artifact = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                        source("com.example:lib:1.0.0", """
+                            <project>
+                              <groupId>com.example</groupId>
+                              <artifactId>lib</artifactId>
+                              <version>1.0.0</version>
+                              <dependencies>
+                                <dependency>
+                                  <groupId>org.example</groupId>
+                                  <artifactId>${missing.artifact}</artifactId>
+                                  <version>1.0.0</version>
+                                </dependency>
+                              </dependencies>
+                            </project>
+                            """)));
+        assertTrue(artifact.getMessage().contains("unresolvable property"),
+                artifact.getMessage());
+
+        PomException classifier = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                        source("com.example:lib:1.0.0", """
+                            <project>
+                              <groupId>com.example</groupId>
+                              <artifactId>lib</artifactId>
+                              <version>1.0.0</version>
+                              <dependencies>
+                                <dependency>
+                                  <groupId>org.example</groupId>
+                                  <artifactId>dep</artifactId>
+                                  <version>1.0.0</version>
+                                  <classifier>${missing.classifier}</classifier>
+                                </dependency>
+                              </dependencies>
+                            </project>
+                            """)));
+        assertTrue(classifier.getMessage().contains("unresolvable property"),
+                classifier.getMessage());
+    }
+
+    @Test
     void rejectsUnsupportedPackaging() {
         PomException ex = assertThrows(PomException.class, () ->
                 Poms.decode("com.example", "webapp", "1.0.0", "https://repo.maven.apache.org/maven2/", source(
@@ -787,6 +847,42 @@ class PomsTest {
                         </project>
                         """)));
         assertTrue(ex.getMessage().contains("declares version '9.9.9'"), "got: " + ex.getMessage());
+    }
+
+    @Test
+    void rejectsAPomWhoseArtifactIdDisagreesWithTheRequestedCoordinate() {
+        PomException ex = assertThrows(PomException.class, () ->
+                Poms.decode("com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>other</artifactId>
+                          <version>1.0.0</version>
+                        </project>
+                        """)));
+
+        assertTrue(ex.getMessage().contains("declares artifactId 'other'"),
+                "got: " + ex.getMessage());
+        assertTrue(ex.getMessage().contains("fetched as 'lib'"),
+                "got: " + ex.getMessage());
+    }
+
+    @Test
+    void interpolatesTheDeclaredArtifactIdBeforeComparingIt() {
+        Pom pom = Poms.decode("com.example", "lib", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>${artifact.name}</artifactId>
+                          <version>1.0.0</version>
+                          <properties>
+                            <artifact.name>lib</artifact.name>
+                          </properties>
+                        </project>
+                        """));
+
+        assertEquals("lib", pom.artifactId());
     }
 
     @Test
@@ -1065,6 +1161,130 @@ class PomsTest {
         assertEquals("runtime", dep(pom, "two").scope());
         assertTrue(pom.dependencies().stream().noneMatch(d -> d.artifactId().equals("three")),
                 "an explicit test scope is still dropped");
+    }
+
+    @Test
+    void childPackagingDefaultsToJarEvenWhenTheParentIsPom() {
+        Pom pom = Poms.decode("com.example", "child", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:parent:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>parent</artifactId>
+                          <version>1.0.0</version>
+                          <packaging>pom</packaging>
+                        </project>
+                        """,
+                        "com.example:child:1.0.0", """
+                        <project>
+                          <parent>
+                            <groupId>com.example</groupId>
+                            <artifactId>parent</artifactId>
+                            <version>1.0.0</version>
+                          </parent>
+                          <artifactId>child</artifactId>
+                        </project>
+                        """));
+
+        assertEquals("jar", pom.packaging(),
+                "Maven packaging is not inherited: a child without <packaging> is a jar");
+    }
+
+    @Test
+    void anExclusionWithMissingOrInvalidCoordinatesIsRejected() {
+        PomException missing = assertThrows(PomException.class, () -> Poms.decode(
+                "com.example", "app", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                source("com.example:app:1.0.0", """
+                    <project>
+                      <groupId>com.example</groupId>
+                      <artifactId>app</artifactId>
+                      <version>1.0.0</version>
+                      <dependencies>
+                        <dependency>
+                          <groupId>org.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <exclusions>
+                            <exclusion><groupId>org.example</groupId></exclusion>
+                          </exclusions>
+                        </dependency>
+                      </dependencies>
+                    </project>
+                    """)));
+        assertTrue(missing.getMessage().contains("must have both groupId and artifactId"),
+                missing.getMessage());
+
+        PomException traversal = assertThrows(PomException.class, () -> Poms.decode(
+                "com.example", "app", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                source("com.example:app:1.0.0", """
+                    <project>
+                      <groupId>com.example</groupId>
+                      <artifactId>app</artifactId>
+                      <version>1.0.0</version>
+                      <dependencies>
+                        <dependency>
+                          <groupId>org.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <exclusions>
+                            <exclusion>
+                              <groupId>../escape</groupId>
+                              <artifactId>lib</artifactId>
+                            </exclusion>
+                          </exclusions>
+                        </dependency>
+                      </dependencies>
+                    </project>
+                    """)));
+        assertTrue(traversal.getMessage().contains("invalid coordinate"),
+                traversal.getMessage());
+    }
+
+    @Test
+    void aDecoderSessionParsesASharedParentOnlyOnce() {
+        java.util.Map<String, String> poms = new java.util.LinkedHashMap<>();
+        poms.put("com.example:parent:1.0.0", """
+                <project>
+                  <groupId>com.example</groupId>
+                  <artifactId>parent</artifactId>
+                  <version>1.0.0</version>
+                  <packaging>pom</packaging>
+                  <properties><lib.version>1.2.3</lib.version></properties>
+                </project>
+                """);
+        for (String child : List.of("a", "b", "c")) {
+            poms.put("com.example:" + child + ":1.0.0", """
+                    <project>
+                      <parent>
+                        <groupId>com.example</groupId>
+                        <artifactId>parent</artifactId>
+                        <version>1.0.0</version>
+                      </parent>
+                      <artifactId>%s</artifactId>
+                      <dependencies>
+                        <dependency>
+                          <groupId>org.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>${lib.version}</version>
+                        </dependency>
+                      </dependencies>
+                    </project>
+                    """.formatted(child));
+        }
+        java.util.Map<String, Integer> fetches = new java.util.LinkedHashMap<>();
+        PomSource counting = (groupId, artifactId, version, repositoryBase) -> {
+            String key = groupId + ":" + artifactId + ":" + version;
+            fetches.merge(key, 1, Integer::sum);
+            return poms.get(key);
+        };
+        Poms.Decoder decoder = new Poms.Decoder(counting);
+        for (String child : List.of("a", "b", "c")) {
+            Pom pom = decoder.decode("com.example", child, "1.0.0",
+                    "https://repo.maven.apache.org/maven2/");
+            assertEquals("1.2.3", dep(pom, "lib").version());
+        }
+        assertEquals(1, fetches.get("com.example:parent:1.0.0"),
+                "shared parent fetched once per decoder session: " + fetches);
     }
 
     @Test

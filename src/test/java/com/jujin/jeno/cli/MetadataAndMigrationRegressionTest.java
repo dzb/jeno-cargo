@@ -105,4 +105,24 @@ class MetadataAndMigrationRegressionTest {
         assertFalse(NativeCoordinate.isValidCoordinate("/widget"));
         assertTrue(NativeCoordinate.isValidCoordinate("widget"));
     }
+
+    @Test void rejectsMetadataWithADtdAndOversizedDocuments() {
+        assertThrows(IllegalStateException.class, () -> MetadataVersions.parse(
+                "<!DOCTYPE metadata [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>"
+                        + "<metadata><versioning><versions><version>1.0.0</version>"
+                        + "</versions></versioning></metadata>", "fixture"));
+        assertThrows(IllegalStateException.class, () -> MetadataVersions.parse(
+                "<metadata>" + " ".repeat(2 * 1024 * 1024) + "</metadata>", "fixture"));
+    }
+
+    @Test void metadataCoordinatesCannotTraverseOrInjectIntoTheUrl() {
+        assertThrows(IllegalArgumentException.class,
+                () -> MetadataVersions.from("https://repo.example/", "..", "lib"));
+        assertThrows(IllegalArgumentException.class,
+                () -> MetadataVersions.from("https://repo.example/", "com.example", "../lib"));
+        assertThrows(IllegalArgumentException.class,
+                () -> MetadataVersions.central("com.example:lib?x=1"));
+        assertThrows(IllegalArgumentException.class,
+                () -> MetadataVersions.central("com.example:lib#frag"));
+    }
 }

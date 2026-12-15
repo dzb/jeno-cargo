@@ -275,6 +275,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     }
 
     @Test
+    void testFiltersMatchForwardSlashPathsOnEveryPlatform() {
+        TestCommand.Filter filter = new TestCommand.Filter(
+                List.of("src/test/java/demo/*"), List.of("**/Skip*"));
+        assertTrue(filter.keeps("src\\test\\java\\demo\\Tests.java"),
+                "Windows path separators normalize before glob matching");
+        assertTrue(filter.keeps("src/test/java/demo/Tests.java"));
+        assertFalse(filter.keeps("src/test/java/demo/SkipTests.java"));
+    }
+
+    @Test
     void aMissingManifestMeansNoFilters() {
         // the one case that stays silent: lock/build already say jeno.toml is missing
         assertTrue(TestCommand.Filter.from(dir).keeps("anything.java"));
@@ -376,6 +386,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
             name = "demo"
             version = "0.1.0"
             """);
+    }
+
+    @Test
+    void shippedToolchainIsSkippedWhenTheClosureDeclaresJUnit(@TempDir Path storeDir)
+            throws Exception {
+        Path runtime = dir.resolve("dist/lib/jeno.jar");
+        Path shipped = dir.resolve("dist/lib/toolchain");
+        Files.createDirectories(shipped);
+        Path shippedJar = shipped.resolve("junit-jupiter-api-6.1.3.jar");
+        Files.writeString(runtime, "launcher");
+        Files.writeString(shippedJar, "toolchain");
+        lock();
+
+        TestCommand command = new TestCommand(new ArtifactStore(storeDir), dir, runtime);
+        assertEquals(List.of(shippedJar), command.toolchainPaths(),
+                "a distribution ships its toolchain when the closure has none");
+
+        Files.writeString(dir.resolve("jeno.lock"), """
+            [[artifacts]]
+            id = "org.junit.jupiter:junit-jupiter-api"
+            version = "6.1.3"
+            source = "central"
+            url = "https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("c".repeat(64)));
+
+        assertTrue(command.toolchainPaths().isEmpty(),
+                "one id, one version: do not add a second JUnit API beside the locked one");
     }
 
     private void lock() throws IOException {

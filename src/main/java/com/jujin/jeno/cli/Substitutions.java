@@ -81,9 +81,65 @@ final class Substitutions {
         if (!localOverrides) {
             return none();
         }
+        Scoped scoped = SCOPED.get();
+        if (scoped != null) {
+            Path dir = projectDir.toAbsolutePath().normalize();
+            if (dir.startsWith(scoped.workspace().root())
+                    && !Files.isRegularFile(dir.resolve(Workspaces.FILE))
+                    && !Files.isRegularFile(dir.resolve(LegacyNames.WORKSPACE))) {
+                if (scoped.cached() == null) {
+                    scoped.cache(of(scoped.workspace().root(), scoped.workspace().modules()));
+                }
+                return scoped.cached();
+            }
+        }
         return Workspaces.read(projectDir)
                 .map(workspace -> of(workspace.root(), workspace.modules()))
                 .orElseGet(Substitutions::none);
+    }
+
+    /** One workspace's substitution table shared by every child of an orchestration. */
+    private static final class Scoped {
+        private final Workspaces.Workspace workspace;
+        private Substitutions cached;
+
+        Scoped(Workspaces.Workspace workspace) {
+            this.workspace = workspace;
+        }
+
+        Workspaces.Workspace workspace() {
+            return workspace;
+        }
+
+        Substitutions cached() {
+            return cached;
+        }
+
+        void cache(Substitutions value) {
+            this.cached = value;
+        }
+    }
+
+    private static final ThreadLocal<Scoped> SCOPED = new ThreadLocal<>();
+
+    /**
+     * Runs a workspace orchestration with one lazily built substitution table
+     * shared by all module children; without this every module re-reads and
+     * re-parses every sibling manifest (O(N^2) on large workspaces).
+     */
+    static <T> T withWorkspace(Workspaces.Workspace workspace,
+                               java.util.function.Supplier<T> body) {
+        Scoped previous = SCOPED.get();
+        SCOPED.set(new Scoped(workspace));
+        try {
+            return body.get();
+        } finally {
+            if (previous == null) {
+                SCOPED.remove();
+            } else {
+                SCOPED.set(previous);
+            }
+        }
     }
 
     /** Builds the id table from module directories; two modules may not claim one id. */

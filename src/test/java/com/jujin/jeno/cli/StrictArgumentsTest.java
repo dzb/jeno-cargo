@@ -88,6 +88,42 @@ class StrictArgumentsTest {
     }
 
     @Test
+    void unknownOptionsNameTheCommandInsteadOfBecomingIdsOrTargets() {
+        LockService lockService = new LockService(store, null, null);
+        assertUnknown(2, "unknown add option", new AddCommand(lockService, store, project),
+                "add", "--bogus");
+        assertUnknown(2, "unknown remove option", new RemoveCommand(lockService, project),
+                "remove", "--bogus");
+        assertUnknown(2, "unknown info option", new InfoCommand(store, project),
+                "info", "--bogus");
+        assertUnknown(2, "unknown why option",
+                new WhyCommand(store, null, null, project), "why", "--bogus");
+        assertUnknown(2, "unknown publish option", new PublishCommand(project),
+                "publish", "--bogus");
+        assertUnknown(2, "unknown run option", new RunCommand(store, project),
+                "run", "--bogus");
+        assertFalse(Files.exists(project.resolve("--bogus")),
+                "an option-looking publish argument is never treated as a directory target");
+    }
+
+    @Test
+    void packageMainRequiresAJavaClassNameAndAValue() {
+        assertEquals(2, new PackageCommand(store, project)
+                .execute(List.of("--main", "--uber")));
+        assertEquals(2, new PackageCommand(store, project)
+                .execute(List.of("--main", "not a class")));
+    }
+
+    private void assertUnknown(int exit, String message, Command command,
+                               String name, String... args) {
+        Result result = run(new CommandRunner(List.of(command)),
+                java.util.stream.Stream.concat(java.util.stream.Stream.of(name),
+                        java.util.Arrays.stream(args)).toArray(String[]::new));
+        assertEquals(exit, result.exit(), result.err());
+        assertTrue(result.err().contains(message), result.err());
+    }
+
+    @Test
     void aModuleFlagOutsideAWorkspaceIsAUsageError() throws IOException {
         deleteTree(project.resolve("target/classes"));
         Result result = run(new CommandRunner(List.of(new BuildCommand(store, project))),

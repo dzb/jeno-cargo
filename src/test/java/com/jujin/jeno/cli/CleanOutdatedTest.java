@@ -174,7 +174,8 @@ class CleanOutdatedTest {
                 "target/cache", "tmpfs");
 
         List<Path> mounts = CleanCommand.nestedFileStores(root,
-                path -> stores.getOrDefault(dir.relativize(path).toString(), "dev1"));
+                path -> stores.getOrDefault(
+                        dir.relativize(path).toString().replace('\\', '/'), "dev1"));
 
         assertEquals(List.of(root.resolve("cache")), mounts,
                 "a nested directory on another store is a mount; siblings on the same one are not");
@@ -312,7 +313,7 @@ class CleanOutdatedTest {
             sha256 = "%s"
             meta-sha256 = "%s"
             depth = 1
-            """.formatted(repo, SHA, SHA));
+            """.formatted(TestToml.escape(repo), SHA, SHA));
 
         String out = runOutdated(0);
 
@@ -339,7 +340,7 @@ class CleanOutdatedTest {
             sha256 = "%s"
             meta-sha256 = "%s"
             depth = 1
-            """.formatted(repo, SHA, SHA));
+            """.formatted(TestToml.escape(repo), SHA, SHA));
 
         String out = runOutdated(0);
 
@@ -381,8 +382,8 @@ class CleanOutdatedTest {
             var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(out);
             assertEquals(2, json.getInt("schemaVersion"));
             assertEquals("outdated", json.getString("command"));
-            assertEquals("ok", json.getString("status"));
-            assertEquals(0, json.getInt("exitCode"));
+            assertEquals("failed", json.getString("status"));
+            assertEquals(1, json.getInt("exitCode"));
             assertEquals(false, json.getBoolean("upToDate"));
             var updates = json.getArray("updates");
             assertEquals(1, updates.size());
@@ -664,7 +665,7 @@ class CleanOutdatedTest {
             sha256 = "%s"
             meta-sha256 = "%s"
             depth = 1
-            """.formatted(id, version, url, SHA, SHA);
+            """.formatted(id, version, TestToml.escape(url), SHA, SHA);
     }
 
     private static byte[] metadata(String... versions) {

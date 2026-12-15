@@ -190,6 +190,12 @@ public final class ReadAuth {
             throw new IllegalArgumentException("cannot read Jeno credentials from " + file
                     + " — " + e.getMessage(), e);
         }
+        for (String key : root.keySet()) {
+            if (!key.equals("hosts")) {
+                throw new IllegalArgumentException(file + ": unknown section [" + key
+                        + "] — allowed: hosts");
+            }
+        }
         Object hosts = root.get("hosts");
         if (hosts == null) {
             return Map.of();
@@ -203,15 +209,20 @@ public final class ReadAuth {
             if (host.isBlank()) {
                 throw new IllegalArgumentException(file + ": credential host must not be blank");
             }
+            if (host.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))
+                    || host.contains("/") || host.contains("@")) {
+                throw new IllegalArgumentException(file + ": hosts." + host
+                        + " is not a host[:port] key");
+            }
             if (!(entry.getValue() instanceof Map<?, ?> fields)) {
                 throw new IllegalArgumentException(file + ": hosts." + host + " must be a table");
             }
-            String token = string(fields.get("token"));
-            String tokenEnv = string(fields.get("token-env"));
-            String username = string(fields.get("username"));
-            String usernameEnv = string(fields.get("username-env"));
-            String password = string(fields.get("password"));
-            String passwordEnv = string(fields.get("password-env"));
+            String token = string(fields.get("token"), file, host, "token");
+            String tokenEnv = string(fields.get("token-env"), file, host, "token-env");
+            String username = string(fields.get("username"), file, host, "username");
+            String usernameEnv = string(fields.get("username-env"), file, host, "username-env");
+            String password = string(fields.get("password"), file, host, "password");
+            String passwordEnv = string(fields.get("password-env"), file, host, "password-env");
             boolean bearer = nonBlank(token) || nonBlank(tokenEnv);
             boolean basic = nonBlank(username) || nonBlank(usernameEnv)
                     || nonBlank(password) || nonBlank(passwordEnv);
@@ -244,8 +255,15 @@ public final class ReadAuth {
         return Map.copyOf(result);
     }
 
-    private static String string(Object value) {
-        return value instanceof String text ? text : null;
+    private static String string(Object value, Path file, String host, String field) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof String text)) {
+            throw new IllegalArgumentException(file + ": hosts." + host + "." + field
+                    + " must be a string");
+        }
+        return text;
     }
 
     private static boolean nonBlank(String value) {

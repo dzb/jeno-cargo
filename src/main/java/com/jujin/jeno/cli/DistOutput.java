@@ -29,6 +29,11 @@ final class DistOutput {
 
     /** Deletes {@code target} recursively; a missing path is fine. */
     static void clear(Path target) throws IOException {
+        // A symlink is removed itself — never followed into its target tree.
+        if (Files.isSymbolicLink(target)) {
+            Files.deleteIfExists(target);
+            return;
+        }
         if (!Files.exists(target)) {
             return;
         }
@@ -36,11 +41,35 @@ final class DistOutput {
             Files.delete(target);
             return;
         }
-        try (Stream<Path> walk = Files.walk(target)) {
-            for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
+        Files.walkFileTree(target, new java.nio.file.SimpleFileVisitor<Path>() {
+            @Override
+            public java.nio.file.FileVisitResult visitFile(
+                    Path file, java.nio.file.attribute.BasicFileAttributes attrs)
+                    throws IOException {
+                Files.deleteIfExists(file);
+                return java.nio.file.FileVisitResult.CONTINUE;
             }
-        }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc)
+                    throws IOException {
+                if (Files.isSymbolicLink(file)) {
+                    Files.deleteIfExists(file);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+                throw exc;
+            }
+
+            @Override
+            public java.nio.file.FileVisitResult postVisitDirectory(Path dir, IOException exc)
+                    throws IOException {
+                if (exc != null) {
+                    throw exc;
+                }
+                Files.deleteIfExists(dir);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     /**
@@ -50,6 +79,10 @@ final class DistOutput {
      */
     static Path dist(Path projectDir) throws IOException {
         Path dist = projectDir.resolve("target/dist");
+        if (Files.isSymbolicLink(dist)) {
+            throw new IOException("target/dist must not be a symbolic link — remove the link"
+                    + " and run again");
+        }
         Files.createDirectories(dist);
         return dist;
     }

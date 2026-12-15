@@ -74,25 +74,18 @@ public final class LockCommand implements Command {
         if (json) {
             return lockJson(cleaned);
         }
+        String problem = optionProblem(cleaned);
+        if (problem != null) {
+            System.err.println(Ui.errPrefix() + problem);
+            return 2;
+        }
 
         Integer workspace = WorkspaceRun.orchestrate(projectDir, cleaned, "locked", false,
                 (dir, rest) -> new LockCommand(lockService, dir).execute(rest));
         if (workspace != null) {
             return workspace;
         }
-        boolean check = false;
-        for (String arg : cleaned) {
-            if (arg.equals("--check")) {
-                check = true;
-            } else if (arg.equals("--refresh")) {
-                System.err.println(Ui.errPrefix() + "--refresh was removed — jeno lock always re-resolves; "
-                        + "use --check to only compare");
-                return 2;
-            } else {
-                System.err.println(Ui.errPrefix() + "unknown lock option '" + arg + "' — use --check");
-                return 2;
-            }
-        }
+        boolean check = cleaned.contains("--check");
         // lock writes both files (or, with --check, reads the state it would
         // write), so it queues with add/remove/build/test/clean
         if (check) {
@@ -141,6 +134,19 @@ public final class LockCommand implements Command {
             if (!arg.equals("--check")) {
                 selectorArgs.add(arg);
             }
+        }
+        for (String arg : selectorArgs) {
+            if (arg.equals("--refresh")) {
+                JsonResult.error("lock", 2, "USAGE",
+                        "--refresh was removed — jeno lock always re-resolves; "
+                                + "use --check to only compare").emit(2);
+                return 2;
+            }
+        }
+        String problem = optionProblem(selectorArgs);
+        if (problem != null) {
+            JsonResult.error("lock", 2, "USAGE", problem).emit(2);
+            return 2;
         }
 
         WorkspaceRun.Run run;
@@ -197,7 +203,8 @@ public final class LockCommand implements Command {
         int upToDateModules = 0;
         int totalArtifacts = 0;
         for (Path moduleDir : modules) {
-            LockModule module = lockedModule(moduleDir, check);
+            LockModule module = WorkspaceRun.withProjectRoot(moduleDir,
+                    () -> lockedModule(moduleDir, check));
             String label = mode.equals("single") ? "." : Workspaces.display(root, moduleDir);
             JsonObject entry = JsonUtils.object();
             entry.put("module", label);
@@ -250,10 +257,16 @@ public final class LockCommand implements Command {
     private LockModule lockedModule(Path moduleDir, boolean check) {
         LockModule[] holder = new LockModule[1];
         try {
-            ProjectLock.with(moduleDir, () -> {
+            int lockExit = ProjectLock.with(moduleDir, () -> {
                 holder[0] = check ? inspectCheck(moduleDir) : refreshModule(moduleDir);
                 return holder[0].ok() ? 0 : 1;
             });
+            if (holder[0] == null) {
+                return LockModule.fatal(moduleDir, check, "PROJECT_LOCK_FAILED",
+                        lockExit == 1
+                                ? "cannot acquire the project lock for " + moduleDir
+                                : "project lock failed for " + moduleDir);
+            }
         } catch (RuntimeException e) {
             return LockModule.fatal(moduleDir, check,
                     "PROJECT_LOCK_FAILED", e.getMessage());
@@ -279,7 +292,7 @@ public final class LockCommand implements Command {
 
         LockService.Prepared prepared;
         try {
-            prepared = lockService.prepare(manifest);
+            prepared = lockService.prepare(dir, manifest);
         } catch (RuntimeException e) {
             return LockModule.fatal(dir, true, "LOCK_RESOLVE_FAILED", e.getMessage());
         }
@@ -322,6 +335,28 @@ public final class LockCommand implements Command {
             }
         }
         return lines;
+    }
+
+    /** Null when every option is valid; otherwise the user-facing usage sentence. */
+    private static String optionProblem(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.equals("--check") || arg.startsWith("--module=")) {
+                continue;
+            }
+            if (arg.equals("--module")) {
+                if (i + 1 < args.size()) {
+                    i++;
+                }
+                continue;
+            }
+            if (arg.equals("--refresh")) {
+                return "--refresh was removed — jeno lock always re-resolves; "
+                        + "use --check to only compare";
+            }
+            return "unknown lock option '" + arg + "' — use --check";
+        }
+        return null;
     }
 
     private static boolean hasModuleOption(List<String> args) {

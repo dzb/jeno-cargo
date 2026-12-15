@@ -132,7 +132,8 @@ class ReleaseCommandTest {
         assertEquals("install.ps1", json.getObject("installers").getString("windows"));
         assertEquals("app-1.0.0.tar.gz", json.getString("artifact"));
         String bootstrap = Files.readString(release.resolve("install.sh"));
-        assertTrue(bootstrap.contains("file://" + dir.resolve("target/dist/app-1.0.0.tar.gz")),
+        assertTrue(bootstrap.contains(
+                        dir.resolve("target/dist/app-1.0.0.tar.gz").toUri().toString()),
                 bootstrap);
         assertTrue(result.out().contains("upload these files together"), result.out());
         assertTrue(result.out().contains("bootstrap installer URL: "), result.out());
@@ -165,7 +166,7 @@ class ReleaseCommandTest {
                     [repos.release-repo]
                     type = "jeno"
                     url = "%s"
-                    """.formatted(repo));
+                    """.formatted(TestToml.escape(repo)));
 
         Result result = run("release-repo");
 
@@ -371,25 +372,57 @@ class ReleaseCommandTest {
 
     /** A fake minisign: records args, writes a dummy signature, verifies nothing. */
     private void fakeSigner() throws Exception {
-        Path bin = dir.resolve("fake-minisign.sh");
+        Path log = dir.resolve("fake-minisign.log");
         Path key = dir.resolve("secret.key");
         Path pub = dir.resolve("minisign.pub");
         Files.writeString(key, "fake-secret");
         Files.writeString(pub, FAKE_PUB);
-        Files.writeString(bin, """
-            #!/bin/sh
-            echo "$*" >> "%s"
-            case "$*" in
-              *"-S "*) for a in "$@"; do case "$prev" in -x) echo fake-signature > "$a";; esac; prev="$a"; done ;;
-              *"-R "*) for a in "$@"; do case "$prev" in -p) if [ -e "$a" ]; then echo "Key generation aborted: $a already exists." >&2; exit 1; fi; printf 'untrusted comment: fake key\\nRWTfakePUBLICkeyLINE\\n' > "$a";; esac; prev="$a"; done ;;
-              *"-V "*) exit 0 ;;
-            esac
-            exit 0
-            """.formatted(dir.resolve("fake-minisign.log")));
-        bin.toFile().setExecutable(true);
+        Path bin;
+        if (runningOnWindows()) {
+            bin = dir.resolve("fake-minisign.cmd");
+            String java = Path.of(System.getProperty("java.home"), "bin", "java.exe")
+                    .toString();
+            String classpath = System.getProperty("java.class.path");
+            Files.writeString(bin, "@echo off\r\n"
+                    + "\"" + java + "\" -cp \"" + classpath + "\" "
+                    + "\"-Djeno.fake.log=" + log + "\" "
+                    + "com.jujin.jeno.cli.FakeMinisign %*\r\n");
+        } else {
+            bin = dir.resolve("fake-minisign.sh");
+            Files.writeString(bin, """
+                #!/bin/sh
+                echo "$*" >> "%s"
+                case "$*" in
+                  *"-S "*) for a in "$@"; do case "$prev" in -x) echo fake-signature > "$a";; esac; prev="$a"; done ;;
+                  *"-R "*) for a in "$@"; do case "$prev" in -p) if [ -e "$a" ]; then echo "Key generation aborted: $a already exists." >&2; exit 1; fi; printf 'untrusted comment: fake key\\nRWTfakePUBLICkeyLINE\\n' > "$a";; esac; prev="$a"; done ;;
+                  *"-V "*) exit 0 ;;
+                esac
+                exit 0
+                """.formatted(log));
+            bin.toFile().setExecutable(true);
+        }
         System.setProperty("jeno.minisign.bin", bin.toString());
         System.setProperty("jeno.minisign.key", key.toString());
         System.setProperty("jeno.minisign.pubkey", pub.toString());
+    }
+
+    private static boolean runningOnWindows() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+                .contains("win");
+    }
+
+    @Test
+    void aPublicKeyFileWithShellMetacharactersIsRejected() throws Exception {
+        Path key = Files.writeString(dir.resolve("secret.key"), "fake-secret");
+        Path pub = Files.writeString(dir.resolve("bad-key.pub"),
+                "untrusted comment: fake key\nRWT\"; echo pwned; #\n");
+        System.setProperty("jeno.minisign.key", key.toString());
+        System.setProperty("jeno.minisign.pubkey", pub.toString());
+
+        ReleaseSigner.SigningException error = org.junit.jupiter.api.Assertions.assertThrows(
+                ReleaseSigner.SigningException.class, () -> ReleaseSigner.prepare(true));
+
+        assertTrue(error.getMessage().contains("base64"), error.getMessage());
     }
 
     @Test
@@ -475,12 +508,38 @@ class ReleaseCommandTest {
     }
 
     @Test
+    void aMalformedGhTargetIsRefusedInPlanning() throws Exception {
+        Result result = run("--dry-run", "gh:../repo");
+
+        assertEquals(1, result.exit(), result.out() + result.err());
+        assertTrue(result.err().contains("gh: target"), result.err());
+    }
+
+    @Test
+    void aLocalReleaseEscapesShellMetacharactersInTheEmbeddedUrl() throws Exception {
+        Path repo = dir.resolve("repo$home");
+        Result result = run("local:" + repo);
+
+        assertEquals(0, result.exit(), result.out() + result.err());
+        String bootstrap = Files.readString(dir.resolve("target/dist/release/install.sh"));
+        assertTrue(bootstrap.contains("repo\\$home"), bootstrap);
+        String windows = Files.readString(dir.resolve("target/dist/release/install.ps1"));
+        assertTrue(windows.contains("repo`$home"), windows);
+    }
+
+    @Test
     void aSigningFailureStopsBeforeAnyUpload() throws Exception {
         fakeSigner();
-        Path bin = dir.resolve("failing-minisign.sh");
-        Files.writeString(bin, "#!/bin/sh\nexit 1\n");
-        bin.toFile().setExecutable(true);
-        System.setProperty("jeno.minisign.bin", bin.toString());
+        if (runningOnWindows()) {
+            Path bin = dir.resolve("failing-minisign.cmd");
+            Files.writeString(bin, "@echo off\r\nexit /b 1\r\n");
+            System.setProperty("jeno.minisign.bin", bin.toString());
+        } else {
+            Path bin = dir.resolve("failing-minisign.sh");
+            Files.writeString(bin, "#!/bin/sh\nexit 1\n");
+            bin.toFile().setExecutable(true);
+            System.setProperty("jeno.minisign.bin", bin.toString());
+        }
         Path repo = dir.resolve("never");
 
         Result result = runRaw("--sign", "local:" + repo);

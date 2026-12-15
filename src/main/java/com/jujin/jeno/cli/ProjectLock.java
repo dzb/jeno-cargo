@@ -30,16 +30,22 @@ import java.util.function.IntSupplier;
  */
 final class ProjectLock {
 
-    /** One queue per project for callers inside this JVM. */
-    private static final ConcurrentHashMap<String, ReentrantLock> IN_PROCESS =
-            new ConcurrentHashMap<>();
+    /**
+     * One JVM-wide queue for project locks: a thread holding one project lock
+     * may nest another project's lock, so per-stripe queues in opposite orders
+     * could deadlock; serializing in-process acquisition makes nesting safe.
+     */
+    private static final ReentrantLock IN_PROCESS = new ReentrantLock();
+
+    /** Lock paths this thread already holds, so a nested same-project call is reentrant. */
+    private static final ThreadLocal<java.util.Set<Path>> HELD = new ThreadLocal<>();
 
     /**
      * Where lock files live. The default comes from {@link com.jujin.jeno.store.Paths};
      * tests point it at a scratch directory so a suite run does not litter the
      * real home with one file per fixture project.
      */
-    private static Path root = com.jujin.jeno.store.Paths.locks();
+    private static volatile Path root = com.jujin.jeno.store.Paths.locks();
 
     private ProjectLock() {}
 
@@ -86,28 +92,47 @@ final class ProjectLock {
                     + " — " + e.getMessage());
             return 1;
         }
-        ReentrantLock queue = IN_PROCESS.computeIfAbsent(
-                canonical(projectDir).toString(), key -> new ReentrantLock());
-        queue.lock();
-        try (FileChannel channel = FileChannel.open(lockPath,
-                StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             FileLock lock = channel.lock()) {
-            if (!lock.isValid()) {
-                throw new IOException("cannot acquire project lock " + lockPath);
+        java.util.Set<Path> held = HELD.get();
+        if (held == null) {
+            held = new java.util.HashSet<>();
+            HELD.set(held);
+        }
+        IN_PROCESS.lock();
+        boolean alreadyHeld = held.contains(lockPath);
+        if (alreadyHeld) {
+            try {
+                return body.getAsInt();
+            } finally {
+                IN_PROCESS.unlock();
             }
-            // a sidecar, written once: `jeno cache prune` can then tell a dead
-            // project's lock from a live one. Old empty files stay empty.
-            if (channel.size() == 0) {
-                String project = "project=" + canonical(projectDir) + "\n";
-                channel.write(java.nio.ByteBuffer.wrap(
-                        project.getBytes(StandardCharsets.UTF_8)));
+        }
+        held.add(lockPath);
+        try {
+            try (FileChannel channel = FileChannel.open(lockPath,
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock lock = channel.lock()) {
+                if (!lock.isValid()) {
+                    throw new IOException("cannot acquire project lock " + lockPath);
+                }
+                // a sidecar, written once: `jeno cache prune` can then tell a dead
+                // project's lock from a live one. Old empty files stay empty.
+                if (channel.size() == 0) {
+                    String project = "project=" + canonical(projectDir) + "\n";
+                    channel.write(java.nio.ByteBuffer.wrap(
+                            project.getBytes(StandardCharsets.UTF_8)));
+                }
+                return body.getAsInt();
+            } catch (IOException e) {
+                System.err.println(Ui.errPrefix() + "cannot lock " + lockPath + " — " + e.getMessage());
+                return 1;
+            } finally {
+                held.remove(lockPath);
+                if (held.isEmpty()) {
+                    HELD.remove();
+                }
             }
-            return body.getAsInt();
-        } catch (IOException e) {
-            System.err.println(Ui.errPrefix() + "cannot lock " + lockPath + " — " + e.getMessage());
-            return 1;
         } finally {
-            queue.unlock();
+            IN_PROCESS.unlock();
         }
     }
 }

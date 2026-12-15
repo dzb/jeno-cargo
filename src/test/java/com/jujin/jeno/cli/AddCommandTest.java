@@ -217,7 +217,52 @@ class AddCommandTest {
 
             [deps]
             "com.example:lib-a" = "vendor:1.0.0"
-            """.formatted(project.resolve("vendor").toAbsolutePath()));
+            """.formatted(TestToml.escape(project.resolve("vendor").toAbsolutePath())));
+    }
+
+    @Test
+    void jsonAddAtAWorkspaceRootSelectsTheModuleAndResolvesItsRelativeRepository() throws Exception {
+        Path workspace = Files.createDirectories(dir.resolve("ws"));
+        Path module = Files.createDirectories(workspace.resolve("m"));
+        Path vendor = workspace.resolve("vendor");
+        Path pom = vendor.resolve("com/example/lib-b/1.0.0/lib-b-1.0.0.pom");
+        Files.createDirectories(pom.getParent());
+        Files.writeString(pom, LIB_A_POM.replace("lib-a", "lib-b"));
+        Files.write(pom.resolveSibling("lib-b-1.0.0.jar"), "lib-b".getBytes());
+        Files.writeString(module.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.vendor]
+            type = "maven"
+            url = "../vendor"
+            """);
+        Files.writeString(workspace.resolve("jeno.ws.toml"), "[ws]\nmodules = [\"m\"]\n");
+
+        ArtifactLocations.useProjectRoot(workspace);
+        ArtifactStore store = new ArtifactStore(storeDir);
+        LockService lockService = new LockService(store, new StorePomSource(store),
+                new StoreDescriptorSource(store));
+        int exit;
+        try {
+            exit = new AddCommand(lockService, store, workspace)
+                    .execute(List.of("--json", "--module", "m",
+                            "com.example:lib-b", "vendor:1.0.0"));
+        } finally {
+            ArtifactLocations.useProjectRoot(Path.of("").toAbsolutePath());
+        }
+
+        assertEquals(0, exit);
+        assertTrue(Files.readString(module.resolve("jeno.toml"))
+                        .contains("\"com.example:lib-b\" = \"vendor:1.0.0\""),
+                Files.readString(module.resolve("jeno.toml")));
+        assertTrue(Files.exists(module.resolve("jeno.lock")));
+        assertFalse(Files.exists(workspace.resolve("jeno.toml")),
+                "the workspace root never becomes a project");
+        assertEquals(2, new AddCommand(lockService, store, workspace)
+                        .execute(List.of("--json", "--module=m")),
+                "a module selector with no key is a usage error, not a crash");
     }
 
     @Test
@@ -377,12 +422,16 @@ class AddCommandTest {
         ArtifactStore store = new ArtifactStore(projectStore);
         LockService lockService = new LockService(store, new StorePomSource(store),
                 new StoreDescriptorSource(store));
-        Set<PosixFilePermission> shared;
+        boolean posix = java.nio.file.FileSystems.getDefault().supportedFileAttributeViews()
+                .contains("posix");
+        Set<PosixFilePermission> shared = posix
+                ? PosixFilePermissions.fromString("rw-r--r--") : null;
         try {
             lockService.refresh(project);
-            shared = PosixFilePermissions.fromString("rw-r--r--");
-            Files.setPosixFilePermissions(project.resolve("jeno.toml"), shared);
-            Files.setPosixFilePermissions(project.resolve("jeno.lock"), shared);
+            if (posix) {
+                Files.setPosixFilePermissions(project.resolve("jeno.toml"), shared);
+                Files.setPosixFilePermissions(project.resolve("jeno.lock"), shared);
+            }
 
             assertEquals(0, new AddCommand(lockService, store, project)
                     .execute(List.of("com.example:lib-b", "vendor:1.0.0")));
@@ -390,12 +439,17 @@ class AddCommandTest {
             ArtifactLocations.useProjectRoot(Path.of("").toAbsolutePath());
         }
 
-        // createTempFile makes an owner-only file; the manifest must not lose
-        // the access a plain write would have kept
-        assertEquals(shared, Files.getPosixFilePermissions(project.resolve("jeno.toml")),
-                "the manifest keeps its permissions across an atomic rewrite");
-        assertEquals(shared, Files.getPosixFilePermissions(project.resolve("jeno.lock")),
-                "and so does the lockfile");
+        if (posix) {
+            // createTempFile makes an owner-only file; the manifest must not lose
+            // the access a plain write would have kept
+            assertEquals(shared, Files.getPosixFilePermissions(project.resolve("jeno.toml")),
+                    "the manifest keeps its permissions across an atomic rewrite");
+            assertEquals(shared, Files.getPosixFilePermissions(project.resolve("jeno.lock")),
+                    "and so does the lockfile");
+        } else {
+            assertTrue(Files.readString(project.resolve("jeno.toml")).contains("lib-b"),
+                    "the rewritten manifest is in place on filesystems without POSIX bits");
+        }
     }
 
     @Test
@@ -585,7 +639,7 @@ class AddCommandTest {
 
             [repos.mine]
             url = "%s"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
         ArtifactStore.goOffline();
 
         int exit = command.execute(List.of("widget", "--repo", "mine"));
@@ -648,7 +702,7 @@ class AddCommandTest {
 
             [repos.mine]
             url = "%s"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
         String before = Files.readString(dir.resolve("jeno.toml"));
         ArtifactStore store = new ArtifactStore(storeDir);
         AddCommand command = new AddCommand(
@@ -686,7 +740,7 @@ class AddCommandTest {
 
             [repos.mine]
             url = "%s"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
         ArtifactStore store = new ArtifactStore(storeDir);
         AddCommand command = new AddCommand(
                 new LockService(store, (g, a, v, base) -> null, text -> null), store, dir);
@@ -741,6 +795,32 @@ class AddCommandTest {
     }
 
     @Test
+    void appendsIntoACommentedDepsHeaderAndEscapesTheLine() {
+        String text = """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps] # production dependencies
+            "com.example:lib-a" = "1.0.0"
+
+            [deps-dev]
+            "com.example:test-kit" = "2.0.0"
+            """;
+        String updated = AddCommand.appendToDeps(text, "com.example:new", "9.9.9");
+
+        assertEquals(1, updated.lines().filter(line -> line.strip().startsWith("[deps]")).count(),
+                "the commented header is the [deps] section, not a second one:\n" + updated);
+        assertTrue(updated.indexOf("com.example:new") < updated.indexOf("[deps-dev]"), updated);
+        assertTrue(updated.contains("[deps] # production dependencies"), updated);
+
+        String escaped = AddCommand.appendToDeps(
+                "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+                "com.example:new", "a\\b\"c\nd");
+        assertTrue(escaped.contains("\"com.example:new\" = \"a\\\\b\\\"c\\nd\""), escaped);
+    }
+
+    @Test
     void aSuccessfulVersionListAnswersZeroAndWritesNothing() throws Exception {
         serveMetadata("""
             <metadata>
@@ -791,6 +871,31 @@ class AddCommandTest {
         serveSearch("{\"response\":{\"numFound\":0,\"docs\":[]}}");
 
         assertEquals(1, add().execute(List.of("nothing-here")));
+    }
+
+    @Test
+    void searchEncodesTheQueryInsteadOfLettingItInjectParameters() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> query =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        byte[] body = "{\"response\":{\"numFound\":0,\"docs\":[]}}".getBytes();
+        central = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        central.createContext("/", exchange -> {
+            query.set(exchange.getRequestURI().getRawQuery());
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        central.start();
+        System.setProperty("jeno.search.host",
+                "http://localhost:" + central.getAddress().getPort());
+
+        assertEquals(1, add().execute(List.of("jackson&rows=1")));
+        String raw = query.get();
+        assertTrue(raw != null && raw.contains("q=a:jackson%26rows%3D1"),
+                "query must be URL-encoded, got: " + raw);
+        assertEquals("q=a:jackson%26rows%3D1&rows=20&wt=json", raw,
+                "injected query parameters must stay inside the search term");
     }
 
     private void serveMetadata(String xml) throws IOException {

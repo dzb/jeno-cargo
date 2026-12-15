@@ -129,6 +129,49 @@ class LockCheckTest {
     }
 
     @Test
+    void jsonRefreshCarriesTheRemovedOptionHint() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = new LockCommand(null, dir).execute(List.of("--json", "--refresh"));
+        } finally {
+            System.setOut(original);
+        }
+        assertEquals(2, exit);
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                out.toString(StandardCharsets.UTF_8).strip());
+        var diagnostic = json.getArray("diagnostics").getObject(0);
+        assertEquals("USAGE", diagnostic.getString("code"));
+        assertTrue(diagnostic.getString("message").contains("--refresh was removed"),
+                diagnostic.getString("message"));
+        assertTrue(diagnostic.getString("message").contains("use --check"),
+                diagnostic.getString("message"));
+    }
+
+    @Test
+    void jsonLockReportsAProjectLockFailureInsteadOfCrashing() throws Exception {
+        Path blocked = Files.writeString(dir.resolve("blocked-lock-root"), "not a directory");
+        ProjectLock.useRoot(blocked);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int exit;
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = new LockCommand(null, dir).execute(List.of("--json"));
+        } finally {
+            System.setOut(originalOut);
+        }
+        assertEquals(1, exit);
+        var root = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                out.toString(StandardCharsets.UTF_8).strip());
+        assertEquals("failed", root.getString("status"));
+        assertEquals("PROJECT_LOCK_FAILED",
+                root.getArray("diagnostics").getObject(0).getString("code"));
+    }
+
+    @Test
     void refreshIsAnUnknownOptionNow() throws Exception {
         lockProject();
 

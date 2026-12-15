@@ -80,7 +80,7 @@ class TreeWhyTest {
 
             [overrides]
             "com.example:lib-c" = "2.0.0"
-            """.formatted(fixRepo));
+            """.formatted(TestToml.escape(fixRepo)));
 
         writeLock();
         PomSource pomSource = localPomSource();
@@ -198,7 +198,7 @@ class TreeWhyTest {
 
             [deps-api]
             "com.example:lib-a" = "fix:1.0.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
 
         writeLock();
         TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),
@@ -327,6 +327,52 @@ class TreeWhyTest {
     }
 
     @Test
+    void whyFollowsPathsDeeperThanThirtyTwoEdges() throws Exception {
+        Path repo = dir.resolve("deep-repo");
+        int depth = 40;
+        for (int i = 0; i < depth; i++) {
+            String next = i + 1 < depth ? """
+                <dependencies>
+                  <dependency>
+                    <groupId>com.example</groupId>
+                    <artifactId>lib-%d</artifactId>
+                    <version>1.0.0</version>
+                  </dependency>
+                </dependencies>
+                """.formatted(i + 1) : "";
+            pom(repo, "com/example/lib-" + i + "/1.0.0", "lib-" + i, "1.0.0", next);
+        }
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 50
+
+            [repos.fix]
+            type = "maven"
+            url = "%s"
+
+            [deps]
+            "com.example:lib-0" = "fix:1.0.0"
+            """.formatted(TestToml.escape(repo)));
+        writeLock();
+
+        ArtifactStore store = new ArtifactStore(dir.resolve("store"));
+        WhyCommand why = new WhyCommand(store, localPomSource(),
+                text -> { throw new IllegalStateException("no natives here"); }, dir);
+        assertEquals(0, why.execute(List.of("com.example:lib-" + (depth - 1))));
+
+        String out = readConsole();
+        assertTrue(out.contains("com.example:lib-" + (depth - 1) + "@1.0.0"),
+                "the target is named: " + out);
+        assertTrue(out.contains("-> com.example:lib-" + (depth - 1) + "@1.0.0"),
+                "the full path is printed past 32 edges: " + out);
+        assertFalse(out.contains("(declared: the root of its own path)"), out);
+    }
+
+    @Test
     void treeWithoutALockSaysWhatToRunAndDrawsNothing() throws Exception {
         Files.writeString(dir.resolve("jeno.toml"), """
             [project]
@@ -368,7 +414,7 @@ class TreeWhyTest {
 
             [deps]
             "com.example:lib-a" = "fix:1.0.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
         writeLock();
         // bump the declaration without re-locking: the lock still pins 1.0.0
         Files.writeString(dir.resolve("jeno.toml"), """
@@ -382,7 +428,7 @@ class TreeWhyTest {
 
             [deps]
             "com.example:lib-a" = "fix:1.1.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
 
         TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),
                 localPomSource(), text -> { throw new IllegalStateException("no natives here"); },
@@ -497,12 +543,19 @@ class TreeWhyTest {
             TreeCommand tree = new TreeCommand(store, pomSource,
                     text -> { throw new IllegalStateException("no natives here"); }, dir);
             assertEquals(0, tree.execute(List.of()));
+            String treeOut = readConsole();
+            assertTrue(treeOut.contains("com.example:proc@1.0.0  [depth 1, processor]"), treeOut);
+
+            buffer.reset();
+            WhyCommand why = new WhyCommand(store, pomSource,
+                    text -> { throw new IllegalStateException("no natives here"); }, dir);
+            assertEquals(0, why.execute(List.of("com.example:proc")));
+            String whyOut = readConsole();
+            assertTrue(whyOut.contains("via com.example:proc@1.0.0"), whyOut);
+            assertFalse(whyOut.contains("(declared: the root of its own path)"), whyOut);
         } finally {
             System.clearProperty("jeno.central.base");
         }
-
-        String out = readConsole();
-        assertTrue(out.contains("com.example:proc@1.0.0  [depth 1, processor]"), out);
     }
 
     // ------------------------------------------------------------------
@@ -514,7 +567,7 @@ class TreeWhyTest {
 
     private String readConsole() {
         System.out.flush();
-        return buffer.toString();
+        return buffer.toString().replace("\r\n", "\n");
     }
 
     {
@@ -593,7 +646,7 @@ class TreeWhyTest {
             "com.example:root-a" = "fix:1.0.0"
             "com.example:root-b" = "fix:1.0.0"
             "com.example:root-c" = "fix:1.0.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
 
         writeLock();
         TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),
@@ -659,7 +712,7 @@ class TreeWhyTest {
             [deps]
             "com.example:lib-a" = "fix:1.0.0"
             "com.example:lib-d" = "fix:1.0.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
 
         writeLock();
         TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),
@@ -719,7 +772,7 @@ class TreeWhyTest {
 
             [deps-dev]
             "com.example:lib-b" = "fix:1.1.0"
-            """.formatted(repo));
+            """.formatted(TestToml.escape(repo)));
 
         writeLock();
         TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),

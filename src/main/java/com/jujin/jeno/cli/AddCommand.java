@@ -114,12 +114,6 @@ public final class AddCommand implements Command {
         if (!json) {
             return executeHuman(cleaned, selectedRepo);
         }
-        if (cleaned.isEmpty() || cleaned.size() > 2) {
-            JsonResult.error("add", 2, "USAGE",
-                    "add needs a key and an optional value — jeno add \"group:artifact\" 1.2.3"
-                            + " | jeno add mylib gh:owner/repo@v1.0.0").emit(2);
-            return 2;
-        }
 
         Path moduleDir = projectDir;
         List<String> moduleArgs = cleaned;
@@ -147,6 +141,20 @@ public final class AddCommand implements Command {
                     "--module is only used at a workspace root").emit(2);
             return 2;
         }
+        for (String arg : moduleArgs) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                JsonResult.error("add", 2, "USAGE",
+                        "unknown add option '" + arg + "' — add takes a key and an optional value")
+                        .emit(2);
+                return 2;
+            }
+        }
+        if (moduleArgs.isEmpty() || moduleArgs.size() > 2) {
+            JsonResult.error("add", 2, "USAGE",
+                    "add needs a key and an optional value — jeno add \"group:artifact\" 1.2.3"
+                            + " | jeno add mylib gh:owner/repo@v1.0.0").emit(2);
+            return 2;
+        }
 
         String key = moduleArgs.getFirst();
         String value = moduleArgs.size() == 2 ? moduleArgs.get(1) : null;
@@ -157,8 +165,11 @@ public final class AddCommand implements Command {
             return 2;
         }
         boolean nativeShorthand = key.contains("/") && !key.contains(":");
+        Path targetDir = moduleDir;
+        List<String> targetArgs = moduleArgs;
         if (value == null && selectedRepo != null) {
-            return discoverNamedJson(moduleDir, key, selectedRepo);
+            return WorkspaceRun.withProjectRoot(targetDir,
+                    () -> discoverNamedJson(targetDir, key, selectedRepo));
         }
         if (value == null && !nativeShorthand) {
             JsonResult.error("add", 2, "JSON_DISCOVERY_UNSUPPORTED",
@@ -167,10 +178,10 @@ public final class AddCommand implements Command {
             return 2;
         }
 
-        Path targetDir = moduleDir;
-        List<String> targetArgs = moduleArgs;
-        JsonCapture.Result captured = JsonCapture.run(() ->
-                new AddCommand(lockService, store, targetDir).executeHuman(targetArgs, null));
+        JsonCapture.Result captured = WorkspaceRun.withProjectRoot(targetDir, () ->
+                JsonCapture.run(() ->
+                        new AddCommand(lockService, store, targetDir)
+                                .executeHuman(targetArgs, null)));
         if (captured.exitCode() != 0) {
             JsonResult.error("add", captured.exitCode(),
                     captured.exitCode() == 2 ? "USAGE" : "ADD_FAILED", captured.message())
@@ -212,6 +223,13 @@ public final class AddCommand implements Command {
                         .executeHuman(rest, selectedRepo));
         if (workspace != null) {
             return workspace;
+        }
+        for (String arg : args) {
+            if (arg.startsWith("-") && arg.length() > 1) {
+                System.err.println(Ui.errPrefix() + "unknown add option '" + arg
+                        + "' — add takes a key and an optional value");
+                return 2;
+            }
         }
         if (args.isEmpty() || args.size() > 2) {
             System.err.println(Ui.errPrefix() + "add needs a key and an optional value — "
@@ -290,6 +308,11 @@ public final class AddCommand implements Command {
 
     /** Human-readable version discovery for one named jeno repository. */
     private int discoverNamed(String name, String repoName) {
+        return WorkspaceRun.withProjectRoot(projectDir,
+                () -> discoverNamedInScope(name, repoName));
+    }
+
+    private int discoverNamedInScope(String name, String repoName) {
         if (ArtifactStore.isOffline()) {
             System.err.println(Ui.errPrefix() + "version discovery reads a repository index — "
                     + "pass an explicit version, or drop --offline");
@@ -426,7 +449,7 @@ public final class AddCommand implements Command {
             return 1;
         }
         try {
-            lockService.commit(projectDir, updated, prepared.graph());
+            lockService.commit(projectDir, prepared);
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -475,7 +498,8 @@ public final class AddCommand implements Command {
     /** Central's index search: bare name in, group:artifact + latest version out. */
     private int search(String name) {
         String host = System.getProperty("jeno.search.host", "https://search.maven.org");
-        String url = host + "/solrsearch/select?q=a:" + name + "&rows=20&wt=json";
+        String query = java.net.URLEncoder.encode(name, java.nio.charset.StandardCharsets.UTF_8);
+        String url = host + "/solrsearch/select?q=a:" + query + "&rows=20&wt=json";
         String body = MetadataVersions.text(url);
         Object response = JsonUtils.parseObject(body).toMap().get("response");
         if (!(response instanceof Map<?, ?> responseMap)
@@ -507,12 +531,12 @@ public final class AddCommand implements Command {
         List<String> lines = text.lines().collect(java.util.stream.Collectors.toList());
         int depsLine = -1;
         for (int i = 0; i < lines.size(); i++) {
-            if (lines.get(i).strip().equals("[deps]")) {
+            if ("[deps]".equals(TomlEdit.sectionHeader(lines.get(i)))) {
                 depsLine = i;
                 break;
             }
         }
-        String line = "\"" + key + "\" = \"" + value + "\"";
+        String line = "\"" + TomlEdit.escape(key) + "\" = \"" + TomlEdit.escape(value) + "\"";
         if (depsLine < 0) {
             lines.add("");
             lines.add("[deps]");

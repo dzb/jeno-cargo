@@ -95,7 +95,8 @@ class ClasspathCommandTest {
         assertEquals(2, entries.size(),
                 "target/classes plus the one direct dependency: " + entries);
         assertTrue(entries.get(1).endsWith(".jar"));
-        assertTrue(entries.get(1).contains("/store/"), "the store path, not a copy");
+        assertTrue(Path.of(entries.get(1)).startsWith(dir.resolve("store")),
+                "the store path, not a copy: " + entries.get(1));
     }
 
     @Test
@@ -178,6 +179,28 @@ class ClasspathCommandTest {
 
         assertTrue(errors.contains("is not in the store — run jeno lock"), errors);
         assertFalse(errors.contains("lib-b"), "the transitive jar is not blamed");
+    }
+
+    @Test
+    void aDriftedManifestVersionIsRefusedBeforeBuildingAClasspath() throws Exception {
+        String manifest = Files.readString(dir.resolve("jeno.toml"))
+                .replace("vendor:1.0.0", "vendor:1.1.0");
+        Files.writeString(dir.resolve("jeno.toml"), manifest);
+
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit;
+        try {
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            exit = new ClasspathCommand(store, dir).execute(List.of());
+        } finally {
+            System.setErr(originalErr);
+        }
+
+        String message = err.toString(StandardCharsets.UTF_8);
+        assertEquals(1, exit);
+        assertTrue(message.contains("jeno.lock is stale"), message);
+        assertTrue(message.contains("run jeno lock"), message);
     }
 
     private List<String> entries(String... args) throws Exception {

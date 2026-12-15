@@ -25,7 +25,9 @@ final class SourceResources {
             return;
         }
         try (Stream<Path> stream = Files.walk(source)) {
-            for (Path file : stream.filter(Files::isRegularFile).toList()) {
+            java.util.Iterator<Path> files = stream.filter(Files::isRegularFile).iterator();
+            while (files.hasNext()) {
+                Path file = files.next();
                 Path destination = target.resolve(source.relativize(file));
                 Files.createDirectories(destination.getParent());
                 Files.copy(file, destination, StandardCopyOption.REPLACE_EXISTING);

@@ -81,6 +81,16 @@ class VerifyCommandTest {
     }
 
     @Test
+    void aHigherLockedVersionInTheSameMajorStillMatchesTheDeclaration() throws Exception {
+        Fixture fixture = fixture("1.1.0", true);
+
+        Result result = verify(fixture);
+
+        assertEquals(0, result.exit(), result.out() + result.err());
+        assertTrue(result.out().contains("verify: ok"), result.out());
+    }
+
+    @Test
     void aCorruptStoreJarIsNamed() throws Exception {
         Fixture fixture = fixture("1.0.0", true);
         Path stored = fixture.storeRoot().resolve(fixture.jarSha + ".jar");
@@ -229,6 +239,48 @@ class VerifyCommandTest {
         }
         assertTrue(storeMissing, result.out());
         assertEquals("", result.err());
+    }
+
+    @Test
+    void anApiMarkerDriftIsNamed() throws Exception {
+        Fixture fixture = fixture("1.0.0", true);
+        Files.writeString(fixture.project.resolve("jeno.toml"), """
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps]
+                "com.example:lib" = "1.0.0"
+
+                [deps-api]
+                "com.example:lib" = "1.0.0"
+                """);
+
+        Result result = verify(fixture, "--json");
+
+        assertEquals(1, result.exit(), result.out());
+        assertTrue(result.out().contains("declaration.api-mismatch"), result.out());
+    }
+
+    @Test
+    void aDevDeclarationLockedAsProcessorIsNamed() throws Exception {
+        Fixture fixture = fixture("1.0.0", true);
+        Files.writeString(fixture.project.resolve("jeno.toml"), """
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [deps-dev]
+                "com.example:lib" = "1.0.0"
+                """);
+        Path lock = fixture.project.resolve("jeno.lock");
+        Files.writeString(lock, Files.readString(lock)
+                .replace("depth = 1", "depth = 1\nscope = \"processor\""));
+
+        Result result = verify(fixture, "--json");
+
+        assertEquals(1, result.exit(), result.out());
+        assertTrue(result.out().contains("declaration.dev-scope-mismatch"), result.out());
     }
 
     // ------------------------------------------------------------------
