@@ -294,11 +294,16 @@ final class WorkspaceRun {
     private static int withIndentedOutput(java.util.function.IntSupplier body) {
         PrintStream original = System.out;
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        PrintStream capture = new PrintStream(buffer, true, StandardCharsets.UTF_8);
         try {
-            System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+            System.setOut(capture);
             return body.getAsInt();
         } finally {
+            // Flush before restoring/reading: a child that omitted the final
+            // newline still has its last characters buffered in PrintStream.
+            capture.flush();
             System.setOut(original);
+            capture.close();
             // A child module prints through System.out, which uses the platform
             // line separator; normalize CRLF before splitting so Windows does
             // not get a stray carriage return doubled into every indented line.

@@ -221,11 +221,31 @@ final class GitHubReleases {
     /** Fetches bytes from a URL (redirects followed); used for read-back checks. */
     static byte[] download(String url) throws IOException, InterruptedException {
         IOException last = null;
-        for (String candidate : SourceMirrors.candidates(url)) {
+        List<String> candidates;
+        try {
+            candidates = SourceMirrors.candidates(url);
+        } catch (RuntimeException e) {
+            throw new IOException("cannot resolve a mirror for " + url + " — "
+                    + e.getMessage(), e);
+        }
+        for (String candidate : candidates) {
+            URI target;
             try {
-                HttpRequest.Builder builder = HttpRequest.newBuilder(uri(candidate))
+                target = uri(candidate);
+            } catch (IOException e) {
+                last = e;
+                continue;
+            }
+            String authorization;
+            try {
+                authorization = ReadAuth.authorizationFor(candidate);
+            } catch (IllegalArgumentException e) {
+                throw new IOException("cannot read credentials for " + candidate
+                        + " — " + e.getMessage(), e);
+            }
+            try {
+                HttpRequest.Builder builder = HttpRequest.newBuilder(target)
                         .timeout(MetadataVersions.requestTimeout()).GET();
-                String authorization = ReadAuth.authorizationFor(candidate);
                 if (authorization != null) {
                     builder.header("Authorization", authorization);
                 }

@@ -314,7 +314,12 @@ public final class BuildCommand implements Command {
             throw e;
         }
         if (hadOutput) {
-            DistOutput.clear(backup);
+            try {
+                DistOutput.clear(backup);
+            } catch (IOException ignored) {
+                // The new classes tree is already in place; a stale backup is
+                // cleanup noise, not a build failure.
+            }
         }
     }
 

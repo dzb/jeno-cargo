@@ -576,10 +576,19 @@ public final class InfoCommand implements Command {
         } catch (LegacyNames.LegacyException e) {
             throw e;
         } catch (RuntimeException e) {
-            System.err.println(Ui.errPrefix() + artifact.id() + "@" + artifact.version()
-                    + " published no sources jar");
-            System.err.println("  this publisher shipped binaries only — read the bytecode with "
-                    + "your IDE's decompiler, or ask the publisher for source access");
+            boolean absent = e instanceof com.jujin.jeno.store.StoreException storeError
+                    && (storeError.httpStatus() == 404
+                        || (storeError.getMessage() != null
+                            && storeError.getMessage().startsWith("cannot read file:")));
+            if (absent) {
+                System.err.println(Ui.errPrefix() + artifact.id() + "@" + artifact.version()
+                        + " published no sources jar");
+                System.err.println("  this publisher shipped binaries only — read the bytecode with "
+                        + "your IDE's decompiler, or ask the publisher for source access");
+            } else {
+                System.err.println(Ui.errPrefix() + "cannot fetch a sources jar for "
+                        + artifact.id() + "@" + artifact.version() + " — " + e.getMessage());
+            }
             return 1;
         }
         if (!unpackJar(jar, target)) {
@@ -594,57 +603,132 @@ public final class InfoCommand implements Command {
     // extraction
     // ------------------------------------------------------------------
 
-    private boolean unpack(Path tarGz, Path target) {
-        Process tar = null;
+    @FunctionalInterface
+    private interface Extractor {
+        boolean extract(Path staging) throws IOException;
+    }
+
+    /**
+     * Extracts into a sibling staging directory and swaps it into place only
+     * after the whole extraction succeeds. A failed extraction therefore never
+     * leaves a partial tree or destroys an already-complete one, and staging
+     * is always removed.
+     */
+    private static boolean extractToStaging(Path target, Extractor extractor) {
+        Path root = target.toAbsolutePath().normalize();
+        Path parent = root.getParent();
+        Path staging = null;
         try {
-            Files.createDirectories(target);
-            tar = new ProcessBuilder("tar", "-xzf", tarGz.toString(),
-                    "-C", target.toString(), "--strip-components=1")
-                    .inheritIO().start();
-            if (tar.waitFor() != 0) {
-                System.err.println(Ui.errPrefix() + "cannot unpack " + tarGz);
+            if (parent == null) {
+                throw new IOException("no parent directory for " + root);
+            }
+            Files.createDirectories(parent);
+            staging = Files.createTempDirectory(parent, ".source-");
+            if (!extractor.extract(staging)) {
                 return false;
+            }
+            Path backup = null;
+            boolean existed = Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (existed) {
+                backup = parent.resolve("." + root.getFileName() + ".old-"
+                        + System.nanoTime());
+                Files.move(root, backup);
+            }
+            try {
+                try {
+                    Files.move(staging, root,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                    Files.move(staging, root);
+                }
+                staging = null;
+            } catch (IOException e) {
+                if (backup != null && Files.exists(backup,
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        && !Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    try {
+                        Files.move(backup, root);
+                    } catch (IOException ignored) {
+                        // the original swap failure is the useful error
+                    }
+                }
+                throw e;
+            }
+            if (backup != null) {
+                try {
+                    DistOutput.clear(backup);
+                } catch (IOException ignored) {
+                    // the new tree is in place; stale extraction backup is noise
+                }
             }
             return true;
         } catch (IOException e) {
-            System.err.println(Ui.errPrefix() + "cannot run tar — is it on the PATH? " + e.getMessage());
+            System.err.println(Ui.errPrefix() + "cannot extract sources into " + root
+                    + " — " + e.getMessage());
             return false;
-        } catch (InterruptedException e) {
-            if (tar != null) {
-                tar.destroyForcibly();
+        } finally {
+            if (staging != null) {
+                try {
+                    DistOutput.clear(staging);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the failed staging tree
+                }
             }
-            Thread.currentThread().interrupt();
-            return false;
         }
     }
 
-    private boolean unpackJar(Path jar, Path target) {
-        try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
-            Path root = target.toAbsolutePath().normalize();
-            Files.createDirectories(root);
-            var entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                var entry = entries.nextElement();
-                Path destination = root.resolve(entry.getName()).normalize();
-                if (!destination.startsWith(root)) {
-                    System.err.println(Ui.errPrefix() + "the sources jar contains a path escape: "
-                            + entry.getName());
+    private boolean unpack(Path tarGz, Path target) {
+        return extractToStaging(target, staging -> {
+            Process tar = null;
+            try {
+                tar = new ProcessBuilder("tar", "-xzf", tarGz.toString(),
+                        "-C", staging.toString(), "--strip-components=1")
+                        .inheritIO().start();
+                if (tar.waitFor() != 0) {
+                    System.err.println(Ui.errPrefix() + "cannot unpack " + tarGz);
                     return false;
                 }
-                if (entry.isDirectory()) {
-                    Files.createDirectories(destination);
-                    continue;
+                return true;
+            } catch (IOException e) {
+                System.err.println(Ui.errPrefix() + "cannot run tar — is it on the PATH? " + e.getMessage());
+                return false;
+            } catch (InterruptedException e) {
+                if (tar != null) {
+                    tar.destroyForcibly();
                 }
-                Files.createDirectories(destination.getParent());
-                try (var in = zip.getInputStream(entry)) {
-                    Files.copy(in, destination, StandardCopyOption.REPLACE_EXISTING);
-                }
+                Thread.currentThread().interrupt();
+                return false;
             }
-            return true;
-        } catch (IOException e) {
-            System.err.println(Ui.errPrefix() + "cannot read " + jar + ": " + e.getMessage());
-            return false;
-        }
+        });
+    }
+
+    private boolean unpackJar(Path jar, Path target) {
+        return extractToStaging(target, root -> {
+            try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+                var entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    var entry = entries.nextElement();
+                    Path destination = root.resolve(entry.getName()).normalize();
+                    if (!destination.startsWith(root)) {
+                        System.err.println(Ui.errPrefix() + "the sources jar contains a path escape: "
+                                + entry.getName());
+                        return false;
+                    }
+                    if (entry.isDirectory()) {
+                        Files.createDirectories(destination);
+                        continue;
+                    }
+                    Files.createDirectories(destination.getParent());
+                    try (var in = zip.getInputStream(entry)) {
+                        Files.copy(in, destination, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+                return true;
+            } catch (IOException e) {
+                System.err.println(Ui.errPrefix() + "cannot read " + jar + ": " + e.getMessage());
+                return false;
+            }
+        });
     }
 
     /** The sources root ({@link com.jujin.jeno.store.Paths#sources()}) — extracted trees, not pinned bytes. */

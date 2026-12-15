@@ -42,12 +42,21 @@ final class JsonCapture {
         PrintStream originalErr = System.err;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream capturedOut = new PrintStream(out, true, StandardCharsets.UTF_8);
+        PrintStream capturedErr = captureErr
+                ? new PrintStream(err, true, StandardCharsets.UTF_8) : null;
         try {
-            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
-            if (captureErr) {
-                System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            System.setOut(capturedOut);
+            if (capturedErr != null) {
+                System.setErr(capturedErr);
             }
             int exit = action.getAsInt();
+            // PrintStream buffers characters; output without a trailing newline
+            // must be flushed before the captured bytes are read.
+            capturedOut.flush();
+            if (capturedErr != null) {
+                capturedErr.flush();
+            }
             return new Result(exit, out.toString(StandardCharsets.UTF_8),
                     err.toString(StandardCharsets.UTF_8));
         } catch (RuntimeException e) {
@@ -56,6 +65,10 @@ final class JsonCapture {
             if (e instanceof LegacyNames.LegacyException
                     || e instanceof ShutdownAfterBuildOutput) {
                 throw e;
+            }
+            capturedOut.flush();
+            if (capturedErr != null) {
+                capturedErr.flush();
             }
             String failure = e.getMessage() == null || e.getMessage().isBlank()
                     ? e.getClass().getSimpleName() : e.getMessage();
@@ -68,6 +81,10 @@ final class JsonCapture {
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);
+            capturedOut.close();
+            if (capturedErr != null) {
+                capturedErr.close();
+            }
         }
     }
 }

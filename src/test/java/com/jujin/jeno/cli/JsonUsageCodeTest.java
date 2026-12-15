@@ -16,6 +16,10 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A usage error keeps exit 2 and reports the stable USAGE code in JSON. */
 class JsonUsageCodeTest {
@@ -65,6 +69,67 @@ class JsonUsageCodeTest {
         });
         assertEquals(1, result.exitCode());
         assertEquals("boom", result.message());
+    }
+
+    @Test
+    void jsonCaptureFlushesPartialLinesAndRestoresStreams() {
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+
+        JsonCapture.Result result = JsonCapture.run(() -> {
+            System.out.print("partial-out");
+            System.err.print("partial-err");
+            return 0;
+        });
+
+        assertSame(originalOut, System.out);
+        assertSame(originalErr, System.err);
+        assertEquals("partial-out", result.out());
+        assertEquals("partial-err", result.err());
+
+        JsonCapture.Result failed = JsonCapture.run(() -> {
+            System.out.print("before-boom");
+            throw new IllegalStateException("boom");
+        });
+        assertEquals("before-boom", failed.out(),
+                "output without a trailing newline must survive an exception");
+        assertTrue(failed.err().contains("boom"), failed.err());
+    }
+
+    @Test
+    void malformedCredentialsAreReportedAsCredentialErrorsNotBadUrls() throws Exception {
+        Path credentials = dir.resolve("bad-credentials.toml");
+        Files.writeString(credentials, "[other]\nx = 1\n");
+        String previous = System.getProperty("jeno.credentials");
+        System.setProperty("jeno.credentials", credentials.toString());
+        com.jujin.jeno.store.ReadAuth.reloadForTesting();
+        try {
+            IllegalStateException metadata = assertThrows(IllegalStateException.class,
+                    () -> MetadataVersions.text(
+                            "https://repo.invalid/com/example/lib/maven-metadata.xml"));
+            assertTrue(metadata.getMessage().contains("credentials"),
+                    metadata.getMessage());
+            assertFalse(metadata.getMessage().contains("invalid URL"),
+                    metadata.getMessage());
+
+            java.io.IOException github = assertThrows(java.io.IOException.class,
+                    () -> GitHubReleases.download("https://example.com/asset"));
+            assertTrue(github.getMessage().contains("credentials"), github.getMessage());
+
+            JenoIndex.IndexException index = assertThrows(JenoIndex.IndexException.class,
+                    () -> JenoIndex.read(
+                            com.jujin.jeno.project.Repository.of(
+                                    "r", "jeno", "https://repo.invalid/"),
+                            "lib"));
+            assertTrue(index.getMessage().contains("credentials"), index.getMessage());
+        } finally {
+            if (previous == null) {
+                System.clearProperty("jeno.credentials");
+            } else {
+                System.setProperty("jeno.credentials", previous);
+            }
+            com.jujin.jeno.store.ReadAuth.reloadForTesting();
+        }
     }
 
     @Test

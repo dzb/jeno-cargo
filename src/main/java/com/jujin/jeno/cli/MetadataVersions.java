@@ -163,12 +163,33 @@ final class MetadataVersions {
             }
         }
         IllegalStateException last = null;
-        for (String candidate : SourceMirrors.candidates(url)) {
+        List<String> candidates;
+        try {
+            candidates = SourceMirrors.candidates(url);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("cannot resolve a mirror for " + url + " — "
+                    + e.getMessage(), e);
+        }
+        for (String candidate : candidates) {
+            URI target;
             try {
-                HttpRequest.Builder request = HttpRequest.newBuilder(uri(candidate))
+                target = uri(candidate);
+            } catch (IllegalArgumentException e) {
+                last = new IllegalStateException("invalid URL " + candidate
+                        + " — " + e.getMessage(), e);
+                continue;
+            }
+            String authorization;
+            try {
+                authorization = ReadAuth.authorizationFor(candidate);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException("cannot read credentials for " + candidate
+                        + " — " + e.getMessage(), e);
+            }
+            try {
+                HttpRequest.Builder request = HttpRequest.newBuilder(target)
                         .timeout(requestTimeout())
                         .GET();
-                String authorization = ReadAuth.authorizationFor(candidate);
                 if (authorization != null) {
                     request.header("Authorization", authorization);
                 }
@@ -182,7 +203,7 @@ final class MetadataVersions {
                 last = new IllegalStateException("cannot fetch " + candidate
                         + " — " + e.getMessage(), e);
             } catch (IllegalArgumentException e) {
-                last = new IllegalStateException("invalid URL " + candidate
+                last = new IllegalStateException("invalid HTTP request for " + candidate
                         + " — " + e.getMessage(), e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

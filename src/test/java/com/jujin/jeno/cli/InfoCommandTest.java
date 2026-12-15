@@ -311,6 +311,77 @@ class InfoCommandTest {
     }
 
     @Test
+    void failedExtractionKeepsThePreviousTreeAndRemovesStaging(
+            @TempDir Path storeDir) throws Exception {
+        Path badJar = dir.resolve("bad-sources.jar");
+        try (var out = new ZipOutputStream(Files.newOutputStream(badJar))) {
+            out.putNextEntry(new ZipEntry("com/example/Lib.java"));
+            out.write("package com.example; public final class Lib {}".getBytes(
+                    StandardCharsets.UTF_8));
+            out.closeEntry();
+            out.putNextEntry(new ZipEntry("../escape.txt"));
+            out.write("escape".getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        String base = "http://localhost:" + server.getAddress().getPort();
+        serve(server, "/com/example/lib/1.0.0/lib-1.0.0-sources.jar",
+                Files.readAllBytes(badJar));
+        server.start();
+
+        try {
+            Files.writeString(dir.resolve("jeno.lock"), """
+                [[artifacts]]
+                id = "com.example:lib"
+                version = "1.0.0"
+                source = "%s"
+                url = "%s/com/example/lib/1.0.0/lib-1.0.0.jar"
+                sha256 = "%s"
+                depth = 1
+                """.formatted(base, base, "b".repeat(64)));
+            Path root = dir.resolve("failed-sources");
+            Path target = root.resolve("com.example_lib@1.0.0");
+            Files.createDirectories(target);
+            Files.writeString(target.resolve("old.txt"), "keep");
+
+            PrintStream originalOut = System.out;
+            PrintStream originalErr = System.err;
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            int exit;
+            System.setProperty("jeno.sources.root", root.toString());
+            try {
+                System.setOut(new PrintStream(new ByteArrayOutputStream(), true,
+                        StandardCharsets.UTF_8));
+                System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+                exit = new InfoCommand(new ArtifactStore(storeDir), dir)
+                        .execute(List.of("com.example:lib", "--source"));
+            } finally {
+                System.setOut(originalOut);
+                System.setErr(originalErr);
+                System.clearProperty("jeno.sources.root");
+            }
+
+            assertEquals(1, exit);
+            assertTrue(err.toString(StandardCharsets.UTF_8).contains("path escape"),
+                    err.toString(StandardCharsets.UTF_8));
+            assertTrue(Files.exists(target.resolve("old.txt")),
+                    "a failed extraction must leave the previous source tree intact");
+            assertFalse(Files.exists(target.resolve("com/example/Lib.java")),
+                    "no partial extraction may be published");
+            assertFalse(Files.exists(root.resolve("escape.txt")),
+                    "no entry may escape the staging directory");
+            try (var entries = Files.list(root)) {
+                assertTrue(entries.noneMatch(path -> path.getFileName().toString()
+                                .startsWith(".source-") || path.getFileName().toString()
+                                .contains(".old-")),
+                        "temporary extraction directories are removed");
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void infoDisplaysTheV3LockSourceWithoutTheLegacyJenoPrefix(
             @TempDir Path storeDir) throws Exception {
         Files.writeString(dir.resolve("jeno.lock"), """

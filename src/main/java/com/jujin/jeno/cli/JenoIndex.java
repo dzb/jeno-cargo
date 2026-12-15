@@ -262,12 +262,32 @@ final class JenoIndex {
         String url = indexUrl(repository, artifactName);
         IndexException last = null;
         boolean missing = false;
-        for (String candidate : SourceMirrors.candidates(url)) {
+        List<String> candidates;
+        try {
+            candidates = SourceMirrors.candidates(url);
+        } catch (RuntimeException e) {
+            throw new IndexException("cannot resolve a mirror for " + url + " — "
+                    + e.getMessage(), e);
+        }
+        for (String candidate : candidates) {
+            URI target;
             try {
-                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(candidate))
+                target = URI.create(candidate);
+            } catch (IllegalArgumentException e) {
+                last = new IndexException("invalid URL " + candidate + " — " + e.getMessage(), e);
+                continue;
+            }
+            String authorization;
+            try {
+                authorization = ReadAuth.authorizationFor(candidate);
+            } catch (IllegalArgumentException e) {
+                throw new IndexException("cannot read credentials for " + candidate
+                        + " — " + e.getMessage(), e);
+            }
+            try {
+                HttpRequest.Builder request = HttpRequest.newBuilder(target)
                         .timeout(MetadataVersions.requestTimeout())
                         .GET();
-                String authorization = ReadAuth.authorizationFor(candidate);
                 if (authorization != null) {
                     request.header("Authorization", authorization);
                 }
@@ -284,7 +304,8 @@ final class JenoIndex {
             } catch (IOException e) {
                 last = new IndexException("cannot fetch " + candidate + " — " + e.getMessage(), e);
             } catch (IllegalArgumentException e) {
-                last = new IndexException("invalid URL " + candidate + " — " + e.getMessage(), e);
+                last = new IndexException("invalid HTTP request for " + candidate
+                        + " — " + e.getMessage(), e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IndexException("interrupted fetching " + candidate, e);
