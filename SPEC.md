@@ -91,11 +91,11 @@ key = 坐标,value 形态决定物种:
 
 | 值形态 | 物种 | 要求 |
 |---|---|---|
-| `"1.2.3"` | central | 版本字符串非空、无空白;**禁止 version ranges**(`[1.0,2.0)`)。带 classifier 的依赖沿 pom 传递时,classifier 是身份的一部分(`group:artifact:classifier`),URL 为 `artifact-version-classifier.jar` |
+| `"1.2.3"` | central | 版本字符串非空、无空白;**禁止 version ranges**(`[1.0,2.0)`)。key 为 `group:artifact` 或 `group:artifact:classifier`(classifier 形如 `tests`、`linux-x86_64`);classifier 是身份的一部分(`group:artifact:classifier`),URL 为 `artifact-version-classifier.jar`,metadata 仍用主 `artifact-version.pom`。Maven `<type>test-jar</type>` 映射为 jar + classifier `tests`;生产方 test scope 依赖不传递 |
 | `"corp:1.2.3"` | 命名仓库 | 只查 `corp` 这个仓库,**不回退**;`corp` 必须在 `[repos]` 里声明(否则报错并列出可用仓库名);版本规则与 central 相同(非空、无空白、禁 ranges/snapshot)。若 `corp` 是 Maven 布局 → 读 pom;若是 Jeno layout 仓库 → 读描述符(见下) |
 | `"gh:owner/repo@tag"` | Jeno 原生 | tag 为可选 `v` 前缀 + semver;展开规则见 §2.2 |
 | `"https://<jeno-repo-base>/@1.2.3"` | 绝对 Jeno 原生 source | key 是 native coordinate(`group/name`;未分组时是裸名),URL base 必须是网络 Jeno 仓库,末尾 `@version` 是 semver;不需要消费者声明同名 alias。私有网络 `http://<literal-ip>/…/@1.2.3` 同样允许 |
-| `"maven:https://<maven-repo-base>/@1.2.3"` | 绝对 Maven source | key 是 `group:artifact`,URL base 必须是网络 Maven 仓库,末尾 `@version` 是 semver;descriptor-safe,不需要 repository alias。网络私有 `http://<literal-ip>/…/@…` 同样允许;`maven:local:` 不允许写进 descriptor |
+| `"maven:https://<maven-repo-base>/@1.2.3"` | 绝对 Maven source | key 是 `group:artifact[:classifier]`,URL base 必须是网络 Maven 仓库,末尾 `@version` 是 semver;descriptor-safe,不需要 repository alias。网络私有 `http://<literal-ip>/…/@…` 同样允许;`maven:local:` 不允许写进 descriptor |
 | `"https://…/x.jar"` | 裸 URL(叶子) | 必须 https、以 `.jar` 结尾 |
 
 **Jeno-native 仓库**(推荐结构化):
@@ -922,7 +922,7 @@ Jeno 只把 pom 当作 Central 的**线路格式**读取,不追求 Maven 语义�
   的 group/artifact 属性不做插值/校验;import BOM 的版本必须立即具体
 - parent 与 import 形成菱形(两条分支共享同一个 parent)允许;同一路径上重复出现的 GAV 才是循环
 - `dependencies` 中 scope = compile / runtime 的条目;`dependencyManagement` 提供的 scope 同样参与决议(依赖自身省略 scope 时生效)
-- exclusions、classifiers(按需)、packaging: jar / pom / bundle(按 jar 处理)
+- exclusions、classifiers(按需);dependency type: jar / bundle(按 jar 处理)/ test-jar(映射为 jar + classifier `tests`)/ pom;packaging: jar / pom / bundle(按 jar 处理)
 
 **拒绝并报错**:
 

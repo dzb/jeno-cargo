@@ -257,19 +257,26 @@ public final class InfoCommand implements Command {
 
     /** A dependency-consumer view; context-only fields stay under context. */
     private void emitJson(LockedArtifact artifact, Substitutions substitutions) {
-        int colon = artifact.id().indexOf(':');
-        String group = colon > 0 ? artifact.id().substring(0, colon)
-                : NativeCoordinate.groupOf(artifact.id());
-        String name = colon > 0 ? artifact.id().substring(colon + 1)
-                : NativeCoordinate.nameOf(artifact.id());
+        String id = artifact.id();
+        int colon = id.indexOf(':');
+        String group = colon > 0 ? id.substring(0, colon)
+                : NativeCoordinate.groupOf(id);
+        String remainder = colon > 0 ? id.substring(colon + 1)
+                : NativeCoordinate.nameOf(id);
+        int classifierAt = colon > 0 ? remainder.indexOf(':') : -1;
+        String name = classifierAt >= 0 ? remainder.substring(0, classifierAt) : remainder;
+        String classifier = classifierAt >= 0 ? remainder.substring(classifierAt + 1) : null;
 
         JsonObject identity = JsonUtils.object();
-        identity.put("id", artifact.id());
-        identity.put("coordinate", artifact.id());
+        identity.put("id", id);
+        identity.put("coordinate", id);
         if (group != null) {
             identity.put("group", group);
         }
         identity.put("artifact", name);
+        if (classifier != null) {
+            identity.put("classifier", classifier);
+        }
         identity.put("version", artifact.version());
         identity.put("sha256", artifact.sha256());
         if (artifact.metaSha256() != null) {

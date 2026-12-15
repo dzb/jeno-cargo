@@ -194,10 +194,17 @@ jeno init --pom                # translate pom.xml; local/Central parents and BO
 
 The translation is a **reviewed migration, not an import**: properties are
 resolved into literal versions, `<scope>test</scope>` lands in `[deps-dev]`,
-`dependencyManagement` supplies missing versions, and anything Jeno cannot
-express — snapshots, classifiers, `system`/`import` scopes, unresolved
-properties — is **printed as a note instead of silently dropped**. The
-generated file is validated before it is written.
+`dependencyManagement` supplies missing versions, classified dependencies are
+kept as `"group:artifact:classifier" = "version"` (Maven's `test-jar` maps to
+`:tests`), and anything Jeno cannot express — snapshots, `system`/`import`
+scopes, unresolved properties — is **printed as a note instead of silently
+dropped**. The generated file is validated before it is written.
+
+Maven `<type>test-jar</type>` dependencies are supported as the `tests`
+classifier jar (`artifact-version-tests.jar`) with the producer's main POM as
+metadata. Just like Maven, the producer's test-scoped dependencies are not
+transitive: declare any test-runtime dependencies the shared test helpers need
+in the consumer's `[deps-dev]` as well.
 
 ### Sharing a library
 

@@ -8,10 +8,11 @@ import java.util.List;
  * ({@code compile} or {@code runtime}), and the exclusions the declaring pom
  * attached — wildcards ({@code *}) included, since Maven Central uses them.
  *
- * @param type       {@code jar} (bundles included) or {@code pom} — a
- *                   {@code pom}-typed dependency has no jar; it exists so the
- *                   resolver can walk its metadata
- * @param classifier nullable — e.g. {@code linux-x86_64}
+ * @param type       {@code jar} (bundles and Maven {@code test-jar} included)
+ *                   or {@code pom} — a {@code pom}-typed dependency has no jar;
+ *                   it exists so the resolver can walk its metadata
+ * @param classifier nullable — e.g. {@code linux-x86_64}; Maven's
+ *                   {@code test-jar} type decodes to {@code jar} + {@code tests}
  */
 public record PomDependency(
         String groupId,

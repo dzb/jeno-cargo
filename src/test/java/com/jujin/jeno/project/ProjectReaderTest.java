@@ -935,6 +935,66 @@ class ProjectReaderTest {
     }
 
     @Test
+    void classifierKeysCarryClassifierIntoCentralAndRepositoryRequirements() {
+        JenoProject project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.corp]
+            type = "maven"
+            url = "https://nexus.example/repository/"
+
+            [deps]
+            "com.example:lib:tests" = "1.2.3"
+            "com.corp:kit:linux-x86_64" = "corp:2.0.0"
+            "com.example:abs:tests" = "maven:https://nexus.example/repo/@3.0.0"
+
+            [deps-dev]
+            "com.example:test-tools:tests" = "4.0.0"
+            """);
+
+        Requirement central = project.requirements().get(0);
+        assertEquals("com.example:lib:tests", central.id());
+        assertEquals("com.example", central.group());
+        assertEquals("lib", central.artifactId());
+        assertEquals("tests", central.classifier());
+        assertEquals("1.2.3", central.version());
+
+        Requirement repository = project.requirements().get(1);
+        assertEquals("com.corp:kit:linux-x86_64", repository.id());
+        assertEquals("corp", repository.repository());
+        assertEquals("linux-x86_64", repository.classifier());
+
+        Requirement absolute = project.requirements().get(2);
+        assertEquals("com.example:abs:tests", absolute.id());
+        assertEquals("tests", absolute.classifier());
+        assertEquals("maven:https://nexus.example/repo/", absolute.repositoryUrl());
+
+        Requirement dev = project.devRequirements().getFirst();
+        assertEquals("com.example:test-tools:tests", dev.id());
+        assertEquals("tests", dev.classifier());
+    }
+
+    @Test
+    void malformedClassifierKeysAreRejected() {
+        for (String key : List.of("com.example:lib:", "com.example:lib:tests:extra",
+                "com.example:lib:tests/x", "com.example:")) {
+            ProjectException error = assertThrows(ProjectException.class,
+                    () -> ProjectReader.parse("""
+                        [project]
+                        name = "demo"
+                        version = "0.1.0"
+
+                        [deps]
+                        "%s" = "1.0.0"
+                        """.formatted(key)), key);
+            assertTrue(error.getMessage().contains("group:artifact"),
+                    key + " -> " + error.getMessage());
+        }
+    }
+
+    @Test
     void rejectsMalformedNativeShorthands() {
         assertRejects("""
             [project]

@@ -358,8 +358,18 @@ public final class PomMigration {
                             pomSource, bomChain, depth);
                     continue;
                 }
+                String managedId = id;
+                String managedType = interpolate(dependency.text("type"), properties);
+                String managedClassifier = interpolate(dependency.text("classifier"), properties);
+                if ("test-jar".equals(managedType)
+                        && (managedClassifier == null || managedClassifier.isBlank())) {
+                    managedClassifier = "tests";
+                }
+                if (managedClassifier != null && !managedClassifier.isBlank()) {
+                    managedId = id + ":" + managedClassifier;
+                }
                 if (version != null && !version.isBlank()) {
-                    managed.put(id, version);
+                    managed.put(managedId, version);
                 }
             }
         }
@@ -429,10 +439,22 @@ public final class PomMigration {
             String scope = interpolate(dependency.text("scope"), properties);
             String type = interpolate(dependency.text("type"), properties);
             String classifier = interpolate(dependency.text("classifier"), properties);
-
-            String id = depGroup + ":" + depArtifact;
+            if (type != null && type.isBlank()) {
+                type = null;
+            }
+            if (classifier != null && classifier.isBlank()) {
+                classifier = null;
+            }
+            if ("test-jar".equals(type)) {
+                if (classifier == null) {
+                    classifier = "tests";
+                }
+                type = "jar";
+            }
+            String baseId = depGroup + ":" + depArtifact;
+            String id = classifier == null ? baseId : baseId + ":" + classifier;
             boolean keptProvidedProcessor = false;
-            if (processorIds.contains(id)) {
+            if (processorIds.contains(baseId)) {
                 if ("provided".equals(scope)) {
                     keptProvidedProcessor = true;
                     addNote(notes, id + " is both a provided dependency and an annotation"
@@ -446,6 +468,9 @@ public final class PomMigration {
             }
             if (depVersion == null || depVersion.isBlank()) {
                 String fromManagement = managed.get(id);
+                if (fromManagement == null) {
+                    fromManagement = managed.get(baseId);
+                }
                 if (fromManagement != null) {
                     depVersion = fromManagement;
                 } else {
@@ -483,9 +508,9 @@ public final class PomMigration {
                         + " remove the unwanted transitive dependency by not depending on"
                         + " this artifact, or accept it and check the depth budget");
             }
-            if ((type != null && !type.equals("jar")) || classifier != null) {
+            if (type != null && !type.equals("jar")) {
                 addNote(notes, id + " uses type=" + type + " classifier=" + classifier
-                        + " — Jeno resolves plain jars only; that artifact is skipped");
+                        + " — Jeno resolves jar dependencies only; that artifact is skipped");
                 continue;
             }
             if ("provided".equals(scope) && !keptProvidedProcessor) {

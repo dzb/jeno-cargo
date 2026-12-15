@@ -318,6 +318,7 @@ public final class Poms {
                 }
             }
             String type = normalizeType(rawType, groupId, artifactId, self);
+            String effectiveClassifier = effectiveClassifier(rawType, classifier);
             List<PomDependency.Exclusion> exclusions = exclusions(raw, resolved, self);
             if (byManagement != null) {
                 // managed exclusions apply whenever the entry matches, not only
@@ -342,7 +343,7 @@ public final class Poms {
                 requireConcrete(groupId, artifactId, version, "the dependency");
             }
             result.add(new PomDependency(groupId, artifactId, version, scope, type,
-                    classifier, exclusions));
+                    effectiveClassifier, exclusions));
         }
         return List.copyOf(result);
     }
@@ -452,11 +453,24 @@ public final class Poms {
 
     private static String normalizeType(String type, String groupId, String artifactId, String self) {
         return switch (blank(type) ? "jar" : type) {
-            case "jar", "bundle" -> "jar";
+            case "jar", "bundle", "test-jar" -> "jar";
             case "pom" -> "pom";
             default -> throw new PomException("dependency " + key(groupId, artifactId) + " of "
-                    + self + " has unsupported type '" + type + "' (supported: jar, bundle, pom)");
+                    + self + " has unsupported type '" + type
+                    + "' (supported: jar, bundle, test-jar, pom)");
         };
+    }
+
+    /**
+     * Maven's {@code test-jar} type is the main jar's {@code tests} classifier
+     * (the published test-classes jar). An explicit classifier wins if present.
+     */
+    private static String effectiveClassifier(String rawType, String classifier) {
+        String type = blank(rawType) ? "jar" : rawType;
+        if ("test-jar".equals(type) && blank(classifier)) {
+            return "tests";
+        }
+        return blank(classifier) ? null : classifier;
     }
 
     /**
@@ -549,8 +563,10 @@ public final class Poms {
      */
     private static String managedKey(String groupId, String artifactId, String type,
                                      String classifier) {
-        String pack = blank(type) ? "jar" : ("bundle".equals(type) ? "jar" : type);
-        String suffix = blank(classifier) ? "" : ":" + classifier;
+        String raw = blank(type) ? "jar" : type;
+        String pack = "bundle".equals(raw) || "test-jar".equals(raw) ? "jar" : raw;
+        String effective = effectiveClassifier(raw, classifier);
+        String suffix = blank(effective) ? "" : ":" + effective;
         return groupId + ":" + artifactId + ":" + pack + suffix;
     }
 

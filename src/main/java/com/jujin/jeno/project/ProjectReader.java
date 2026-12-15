@@ -29,8 +29,7 @@ import java.util.regex.Pattern;
 public final class ProjectReader {
 
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
-    private static final Pattern COORDINATE =
-            Pattern.compile("[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+");
+    private static final Pattern COORDINATE_PART = Pattern.compile("[A-Za-z0-9_.-]+");
     private static final Pattern NATIVE_VALUE = Pattern.compile("gh:([^/\\s]+)/([^@\\s]+)@(.+)");
     private static final Pattern TAG = Pattern.compile("[vV]?(\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.]+)?)");
     private static final Pattern OWNER = Pattern.compile("[A-Za-z0-9_.-]+");
@@ -674,41 +673,49 @@ public final class ProjectReader {
                     throw new ProjectException("[" + where + "] '" + key
                             + "' — a version must not contain whitespace");
                 }
-                if (!COORDINATE.matcher(key).matches() || key.indexOf(':') != key.lastIndexOf(':')) {
-                    throw new ProjectException("[" + where + "] '" + key
-                            + "' — a repository dependency's key must be 'group:artifact'");
-                }
+                MavenKey coordinate = mavenKey(key, where, "a repository dependency's");
                 requireConcreteVersion(key, version, where);
-                int keyColon = key.indexOf(':');
-                return new Requirement(key, Species.CENTRAL, key.substring(0, keyColon),
-                        key.substring(keyColon + 1), version, name, null, null, null, null);
+                return new Requirement(key, Species.CENTRAL, coordinate.group(),
+                        coordinate.artifact(), version, name, null, null, null, null, null,
+                        coordinate.classifier());
             }
         }
 
-        // A bare value is a Central version; the key must be group:artifact.
-        if (!COORDINATE.matcher(key).matches() || key.indexOf(':') != key.lastIndexOf(':')) {
-            throw new ProjectException("[" + where + "] '" + key
-                    + "' — a Central dependency's key must be 'group:artifact'");
-        }
+        // A bare value is a Central version; the key is group:artifact or
+        // group:artifact:classifier (for example tests / linux-x86_64).
+        MavenKey coordinate = mavenKey(key, where, "a Central dependency's");
         requireConcreteVersion(key, raw, where);
-        int colon = key.indexOf(':');
-        return new Requirement(key, Species.CENTRAL, key.substring(0, colon),
-                key.substring(colon + 1), raw, null, null, null, null, null);
+        return new Requirement(key, Species.CENTRAL, coordinate.group(),
+                coordinate.artifact(), raw, null, null, null, null, null, null,
+                coordinate.classifier());
+    }
+
+    private record MavenKey(String group, String artifact, String classifier) {}
+
+    /** Parses {@code group:artifact[:classifier]} for a Maven dependency key. */
+    private static MavenKey mavenKey(String key, String where, String kind) {
+        String[] parts = key.split(":", -1);
+        if (parts.length < 2 || parts.length > 3
+                || !COORDINATE_PART.matcher(parts[0]).matches()
+                || !COORDINATE_PART.matcher(parts[1]).matches()
+                || (parts.length == 3 && !COORDINATE_PART.matcher(parts[2]).matches())) {
+            throw new ProjectException("[" + where + "] '" + key
+                    + "' — " + kind + " key must be 'group:artifact' or "
+                    + "'group:artifact:classifier'");
+        }
+        return new MavenKey(parts[0], parts[1], parts.length == 3 ? parts[2] : null);
     }
 
     /**
      * Parse the descriptor-safe absolute Maven form:
      * {@code maven:https://nexus.example/repository/@1.2.3}. The key remains
-     * the Maven coordinate ({@code group:artifact}), while the repository URL
+     * the Maven coordinate ({@code group:artifact[:classifier]}), while the repository URL
      * is a portable fact rather than a local alias. Local Maven sources are
      * rejected in this form for the same replayability reason as local native
      * sources; consumers with a local path must declare a repository alias.
      */
     private static Requirement absoluteMaven(String key, String raw, String where) {
-        if (!COORDINATE.matcher(key).matches() || key.indexOf(':') != key.lastIndexOf(':')) {
-            throw new ProjectException("[" + where + "] '" + key
-                    + "' — an absolute Maven dependency's key must be group:artifact");
-        }
+        MavenKey coordinate = mavenKey(key, where, "an absolute Maven dependency's");
         String location = raw.substring("maven:".length());
         int at = location.lastIndexOf('@');
         if (at <= location.indexOf("://") + 2) {
@@ -736,10 +743,9 @@ public final class ProjectReader {
                     + "\"' — absolute Maven source must be a network Maven repository "
                     + "(maven:https://…/@version or private maven:http://…/@version)");
         }
-        int colon = key.indexOf(':');
-        return new Requirement(key, Species.CENTRAL, key.substring(0, colon),
-                key.substring(colon + 1), tag.group(1), null,
-                repository.declaration(), null, null, null, null, null);
+        return new Requirement(key, Species.CENTRAL, coordinate.group(),
+                coordinate.artifact(), tag.group(1), null,
+                repository.declaration(), null, null, null, null, coordinate.classifier());
     }
 
     /**

@@ -1350,4 +1350,91 @@ class PomsTest {
         assertEquals("compile", dep(pom, "api").scope(),
                 "the jar entry answers, not the test-jar one");
     }
+
+    @Test
+    void testJarTypeDecodesAsJarWithTestsClassifier() {
+        Pom pom = Poms.decode("com.example", "lib", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:lib:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>lib</artifactId>
+                          <version>1.0.0</version>
+                          <dependencies>
+                            <dependency>
+                              <groupId>org.example</groupId>
+                              <artifactId>core</artifactId>
+                              <version>2.0.0</version>
+                              <type>test-jar</type>
+                            </dependency>
+                          </dependencies>
+                        </project>
+                        """));
+
+        PomDependency core = dep(pom, "core");
+        assertEquals("jar", core.type());
+        assertEquals("tests", core.classifier(),
+                "test-jar is Maven's tests classifier");
+        assertEquals("compile", core.scope());
+    }
+
+    @Test
+    void managedTestJarAndJarTestsClassifierShareAManagedKey() {
+        Pom pom = Poms.decode("com.example", "child", "1.0.0",
+                "https://repo.maven.apache.org/maven2/", source(
+                        "com.example:parent:1.0.0", """
+                        <project>
+                          <groupId>com.example</groupId>
+                          <artifactId>parent</artifactId>
+                          <version>1.0.0</version>
+                          <packaging>pom</packaging>
+                          <dependencyManagement>
+                            <dependencies>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>api</artifactId>
+                                <version>3.1.0</version>
+                                <type>test-jar</type>
+                              </dependency>
+                              <dependency>
+                                <groupId>org.example</groupId>
+                                <artifactId>kit</artifactId>
+                                <version>4.2.0</version>
+                                <type>jar</type>
+                                <classifier>tests</classifier>
+                              </dependency>
+                            </dependencies>
+                          </dependencyManagement>
+                        </project>
+                        """,
+                        "com.example:child:1.0.0", """
+                        <project>
+                          <parent>
+                            <groupId>com.example</groupId>
+                            <artifactId>parent</artifactId>
+                            <version>1.0.0</version>
+                          </parent>
+                          <artifactId>child</artifactId>
+                          <dependencies>
+                            <dependency>
+                              <groupId>org.example</groupId>
+                              <artifactId>api</artifactId>
+                              <type>test-jar</type>
+                            </dependency>
+                            <dependency>
+                              <groupId>org.example</groupId>
+                              <artifactId>kit</artifactId>
+                              <type>test-jar</type>
+                            </dependency>
+                          </dependencies>
+                        </project>
+                        """));
+
+        PomDependency api = dep(pom, "api");
+        assertEquals("3.1.0", api.version());
+        assertEquals("tests", api.classifier());
+        PomDependency kit = dep(pom, "kit");
+        assertEquals("4.2.0", kit.version());
+        assertEquals("tests", kit.classifier());
+    }
 }

@@ -59,6 +59,27 @@ class DescriptorReaderTest {
     }
 
     @Test
+    void descriptorDependenciesCanCarryAClassifier() {
+        Descriptor descriptor = DescriptorReader.parse("""
+            [project]
+            name = "mylib"
+            version = "1.2.0"
+
+            [deps]
+            "com.example:core:tests" = "2.0.0"
+
+            [deps-api]
+            "com.example:core:tests" = "2.0.0"
+            """, "mylib", "1.2.0");
+
+        Requirement requirement = descriptor.requirements().getFirst();
+        assertEquals("com.example:core:tests", requirement.id());
+        assertEquals("tests", requirement.classifier());
+        assertEquals(java.util.Set.of("com.example:core:tests"),
+                descriptor.apiRequirements());
+    }
+
+    @Test
     void nameAndVersionMustMatchWhatWasFetched() {
         ProjectException name = assertThrows(ProjectException.class,
             () -> DescriptorReader.parse(DESCRIPTOR, "other", "1.2.0"));

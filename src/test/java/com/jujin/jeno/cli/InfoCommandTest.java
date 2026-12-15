@@ -513,6 +513,28 @@ class InfoCommandTest {
                     """, "w", "1.0.0"), "homepage must be https");
     }
 
+    @Test
+    void jsonIdentitySeparatesAClassifierFromTheArtifactName(@TempDir Path storeDir)
+            throws Exception {
+        Files.writeString(dir.resolve("jeno.lock"), """
+            [[artifacts]]
+            id = "com.example:core:tests"
+            version = "2.0.0"
+            source = "central"
+            url = "https://repo.maven.apache.org/maven2/com/example/core/2.0.0/core-2.0.0-tests.jar"
+            sha256 = "%s"
+            depth = 1
+            """.formatted("a".repeat(64)));
+
+        String output = run(storeDir, List.of("com.example:core:tests", "--json"));
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(output);
+        var artifact = json.getObject("artifact");
+        assertEquals("com.example:core:tests", artifact.getString("id"));
+        assertEquals("com.example", artifact.getString("group"));
+        assertEquals("core", artifact.getString("artifact"));
+        assertEquals("tests", artifact.getString("classifier"));
+    }
+
     // ------------------------------------------------------------------
     // fixtures
     // ------------------------------------------------------------------

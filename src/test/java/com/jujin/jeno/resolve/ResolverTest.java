@@ -140,6 +140,59 @@ class ResolverTest {
                         .map(ResolvedGraph.ResolvedArtifact::id).toList());
     }
 
+    @Test
+    void manifestClassifierDependencyResolvesTestsJarAndBasePom() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps-dev]
+            "com.example:core:tests" = "2.0.0"
+            """), pomSource(
+                "com.example:core:2.0.0", pom("com.example", "core", "2.0.0", "")),
+            descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact tests = artifact(graph, "com.example:core:tests");
+        assertEquals(Scope.DEV, tests.scope());
+        assertTrue(tests.jarUrl().endsWith("/core/2.0.0/core-2.0.0-tests.jar"),
+                tests.jarUrl());
+        assertTrue(tests.metadataUrl().endsWith("/core/2.0.0/core-2.0.0.pom"),
+                "test-jar metadata is the producer's main POM: " + tests.metadataUrl());
+        assertTrue(graph.compileArtifacts().isEmpty(),
+                "a [deps-dev] classifier dependency stays off the compile classpath");
+    }
+
+    @Test
+    void pomTestJarDependencyResolvesTestsJar() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:app" = "1.0.0"
+            """), pomSource(
+                "com.example:app:1.0.0", pom("com.example", "app", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>core</artifactId>
+                        <version>2.0.0</version>
+                        <type>test-jar</type>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:core:2.0.0", pom("com.example", "core", "2.0.0", "")),
+            descriptorSource());
+
+        ResolvedGraph.ResolvedArtifact tests = artifact(graph, "com.example:core:tests");
+        assertTrue(tests.jarUrl().endsWith("/core/2.0.0/core-2.0.0-tests.jar"),
+                tests.jarUrl());
+        assertTrue(graph.artifacts().stream()
+                        .noneMatch(a -> a.id().equals("com.example:core")),
+                "the test-jar dependency is the tests classifier, not the base jar");
+    }
     // ------------------------------------------------------------------
     // [deps-dev] — scope semantics
     // ------------------------------------------------------------------

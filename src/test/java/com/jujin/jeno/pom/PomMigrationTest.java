@@ -181,12 +181,39 @@ class PomMigrationTest {
         String notes = String.join("\n", result.notes());
         assertTrue(notes.contains("snapshot"), notes);
         assertTrue(notes.contains("no-version"), notes);
-        assertTrue(notes.contains("classifier"), notes);
         assertTrue(notes.contains("BOM"), notes);
         assertFalse(result.mjToml().contains("com.example:snap"),
                 "a snapshot never reaches the generated file");
-        assertFalse(result.mjToml().contains("com.example:native"),
-                "an artifact with a classifier is reported, not mis-declared");
+        assertTrue(result.mjToml().contains(
+                        "\"com.example:native:linux-x86_64\" = \"1.0.0\""),
+                "a classifier dependency migrates with its classifier in the key: "
+                        + result.mjToml());
+    }
+
+    @Test
+    void testJarDependenciesMigrateAsTestsClassifier() {
+        PomMigration.Result result = PomMigration.translate("""
+            <project>
+              <groupId>com.example</groupId>
+              <artifactId>ops</artifactId>
+              <version>1.0.0</version>
+              <dependencies>
+                <dependency>
+                  <groupId>com.example</groupId>
+                  <artifactId>cloud-core</artifactId>
+                  <version>2.3.4</version>
+                  <type>test-jar</type>
+                  <scope>test</scope>
+                </dependency>
+              </dependencies>
+            </project>
+            """);
+
+        String toml = result.mjToml();
+        assertTrue(toml.contains("[deps-dev]"), toml);
+        assertTrue(toml.contains("\"com.example:cloud-core:tests\" = \"2.3.4\""), toml);
+        var project = com.jujin.jeno.project.ProjectReader.parse(toml);
+        assertEquals("tests", project.devRequirements().getFirst().classifier());
     }
 
     @Test
