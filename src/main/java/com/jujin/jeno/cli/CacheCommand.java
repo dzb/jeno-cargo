@@ -212,7 +212,7 @@ public final class CacheCommand implements Command {
                 try (Stream<Path> locks = Files.list(Paths.locks())) {
                     for (Path lock : locks.filter(path -> path.toString().endsWith(".lock"))
                             .toList()) {
-                        if (projectGone(lock)) {
+                        if (!fileLockHeld(lock) && projectGone(lock)) {
                             reclaimed += sizeOf(lock);
                             if (Files.deleteIfExists(lock)) {
                                 removedFiles++;
@@ -237,6 +237,15 @@ public final class CacheCommand implements Command {
                 }
                 Path index = store.resolve("index");
                 if (Files.isDirectory(index)) {
+                    // Snapshot index entries BEFORE the store file listing: a
+                    // download records its index entry only after its target
+                    // exists, so any entry present in this snapshot has its
+                    // target visible to the subsequent store snapshot.
+                    List<Path> indexEntries;
+                    try (Stream<Path> entries = Files.list(index)) {
+                        indexEntries = entries
+                                .filter(path -> path.toString().endsWith(".url")).toList();
+                    }
                     java.util.Set<String> storedDigests = new java.util.HashSet<>();
                     try (Stream<Path> files = Files.list(store)) {
                         files.forEach(path -> {
@@ -246,14 +255,11 @@ public final class CacheCommand implements Command {
                             }
                         });
                     }
-                    try (Stream<Path> entries = Files.list(index)) {
-                        for (Path entry : entries
-                                .filter(path -> path.toString().endsWith(".url")).toList()) {
-                            if (danglingIndexEntry(entry, storedDigests)) {
-                                reclaimed += sizeOf(entry);
-                                if (Files.deleteIfExists(entry)) {
-                                    removedFiles++;
-                                }
+                    for (Path entry : indexEntries) {
+                        if (danglingIndexEntry(entry, storedDigests)) {
+                            reclaimed += sizeOf(entry);
+                            if (Files.deleteIfExists(entry)) {
+                                removedFiles++;
                             }
                         }
                     }
@@ -304,6 +310,11 @@ public final class CacheCommand implements Command {
         if (!Files.isRegularFile(lockFile)) {
             return false;
         }
+        return fileLockHeld(lockFile);
+    }
+
+    /** True when another process or thread currently holds an OS lock on this file. */
+    private static boolean fileLockHeld(Path lockFile) {
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
                 lockFile, java.nio.file.StandardOpenOption.WRITE)) {
             try (java.nio.channels.FileLock lock = channel.tryLock()) {
@@ -312,7 +323,7 @@ public final class CacheCommand implements Command {
         } catch (java.nio.channels.OverlappingFileLockException e) {
             return true;  // held by this JVM
         } catch (IOException e) {
-            return true;  // lock state unknown: keep rather than delete an active download
+            return true;  // lock state unknown: keep rather than delete an active file
         }
     }
 

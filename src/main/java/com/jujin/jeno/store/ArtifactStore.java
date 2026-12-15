@@ -202,10 +202,10 @@ public final class ArtifactStore {
             }
             byte[] bytes = fetch(url);
             String sha = sha256(bytes);
-            digestByUrl.put(key, sha);
-            index.record(url, sha);
             Path target = root.resolve(sha + "." + kind.extension());
             if (Files.isRegularFile(target)) {
+                digestByUrl.put(key, sha);
+                index.record(url, sha);
                 return target;  // content-addressed: same digest, same bytes, already stored
             }
             try {
@@ -253,6 +253,11 @@ public final class ArtifactStore {
                         }
                     }
                 }
+                // Record the URL mapping only after the content-addressed target
+                // exists, so cache prune can never see an index entry without its
+                // artifact and delete it mid-download.
+                index.record(url, sha);
+                digestByUrl.put(key, sha);
                 return target;
             } catch (IOException e) {
                 throw new StoreException("cannot store " + url, e);

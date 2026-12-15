@@ -200,6 +200,23 @@ class CacheCommandTest {
     }
 
     @Test
+    void pruneKeepsAProjectLockWhoseOsLockIsStillHeld() throws Exception {
+        Files.createDirectories(locks);
+        Path gone = dir.resolve("gone-project");
+        Path lockFile = locks.resolve("held.lock");
+        Files.writeString(lockFile, "project=" + gone + "\n");
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                lockFile, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = channel.lock()) {
+            Result result = execute("prune", "--json");
+
+            assertEquals(0, result.exit(), result.out() + result.err());
+            assertTrue(Files.exists(lockFile),
+                    "a lock file still held by a live command must not be pruned");
+        }
+    }
+
+    @Test
     void purgeRemovesStoreAndSourcesAndLeavesTheProjectAlone() throws Exception {
         Files.createDirectories(store);
         Files.write(store.resolve("a.jar"), new byte[4096]);
