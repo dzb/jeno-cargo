@@ -130,7 +130,16 @@ final class GitHubReleases {
                 .build();
         HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() == 201 || response.statusCode() == 200) {
-            return String.valueOf(JsonUtils.parseObject(response.body()).toMap().get("id"));
+            Object id;
+            try {
+                id = JsonUtils.parseObject(response.body()).toMap().get("id");
+            } catch (RuntimeException e) {
+                throw new IOException("unreadable GitHub release response", e);
+            }
+            if (id == null || String.valueOf(id).isBlank() || "null".equals(String.valueOf(id))) {
+                throw new IOException("GitHub release response did not contain a release id");
+            }
+            return String.valueOf(id);
         }
         if (response.statusCode() == 422 || response.statusCode() == 409) {
             String existing = find(owner, repo, tag, token);

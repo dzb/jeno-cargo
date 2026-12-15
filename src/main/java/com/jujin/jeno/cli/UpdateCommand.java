@@ -720,8 +720,12 @@ public final class UpdateCommand implements Command {
             String installerSig = null;
             for (Object asset : assets) {
                 if (asset instanceof Map<?, ?> assetMap) {
-                    String name = String.valueOf(assetMap.get("name"));
-                    String url = String.valueOf(assetMap.get("browser_download_url"));
+                    Object rawName = assetMap.get("name");
+                    Object rawUrl = assetMap.get("browser_download_url");
+                    if (!(rawName instanceof String name) || name.isBlank()
+                            || !(rawUrl instanceof String url) || url.isBlank()) {
+                        continue;
+                    }
                     if (name.equals(tarName)) {
                         tar = url;
                     } else if (name.equals(shaName)) {

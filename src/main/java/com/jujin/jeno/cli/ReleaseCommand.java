@@ -636,7 +636,7 @@ public final class ReleaseCommand implements Command {
         List<String> urls = List.of(versioned + "release/install.sh", tar + ".sha256",
                 versioned + "release/release.json", versioned + "install.sh", stable,
                 versioned + "minisign.pub", root + name + "/minisign.pub",
-                versioned + "release/install.ps1", windows);
+                versioned + "release/install.ps1", windows, versioned + "install.ps1");
         return new Plan(repository, target, name, version, tar, stable, windows, urls);
     }
 
@@ -709,6 +709,10 @@ public final class ReleaseCommand implements Command {
                         plan.repository.insecure());
                 JenoUploads.put(plan.windowsUrl, Files.readAllBytes(installFile),
                         plan.repository.insecure());
+                JenoUploads.put(plan.auxiliaryUrls.get(3), Files.readAllBytes(setupFile),
+                        plan.repository.insecure());
+                JenoUploads.put(plan.auxiliaryUrls.get(9), Files.readAllBytes(installFile),
+                        plan.repository.insecure());
                 if (signing.signed()) {
                     Path pub = files.stream().filter(path -> path.getFileName().toString()
                             .equals("minisign.pub")).findFirst().orElseThrow();
@@ -752,7 +756,9 @@ public final class ReleaseCommand implements Command {
             if (!plan.repository.isLocal()) {
                 JenoUploads.get(plan.auxiliaryUrls.get(0), plan.repository.insecure());
                 JenoUploads.get(plan.auxiliaryUrls.get(2), plan.repository.insecure());
+                JenoUploads.get(plan.auxiliaryUrls.get(3), plan.repository.insecure());
                 JenoUploads.get(plan.auxiliaryUrls.get(7), plan.repository.insecure());
+                JenoUploads.get(plan.auxiliaryUrls.get(9), plan.repository.insecure());
                 JenoUploads.get(plan.windowsUrl, plan.repository.insecure());
             }
         } catch (IOException | InterruptedException e) {

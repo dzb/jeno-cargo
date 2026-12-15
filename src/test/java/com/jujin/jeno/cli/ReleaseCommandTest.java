@@ -291,7 +291,12 @@ class ReleaseCommandTest {
         assertEquals(0, result.exit(), result.out() + result.err());
         assertTrue(files.containsKey("/repo/app/1.0.0/release/app-1.0.0.tar.gz"));
         assertTrue(files.containsKey("/repo/app/1.0.0/release/install.sh"));
+        assertTrue(files.containsKey("/repo/app/1.0.0/install.sh"),
+                "the versioned POSIX installer is uploaded");
+        assertTrue(files.containsKey("/repo/app/1.0.0/install.ps1"),
+                "the versioned Windows installer is uploaded");
         assertTrue(files.containsKey("/repo/app/install.sh"), "the stable entry is uploaded");
+        assertTrue(files.containsKey("/repo/app/install.ps1"), "the stable Windows entry is uploaded");
         assertTrue(files.containsKey("/repo/app/1.0.0/release/app-1.0.0.tar.gz.minisig"),
                 "the installer signature is uploaded");
         assertTrue(files.containsKey("/repo/app/1.0.0/release/minisign.pub"),
