@@ -170,6 +170,9 @@ public final class UpdateCommand implements Command {
             }
             return fail(json, 1, "NETWORK_FAILED",
                     "cannot reach GitHub — check your network connection");
+        } catch (IllegalArgumentException e) {
+            return fail(json, 1, "UPDATE_CHECK_FAILED",
+                    "invalid update API URL — " + e.getMessage());
         }
 
         if (latest == null || latest.isBlank() || "null".equals(latest)) {
@@ -410,8 +413,14 @@ public final class UpdateCommand implements Command {
         boolean propagationLikely = false;
         for (int attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt++) {
             try {
+                URI uri;
+                try {
+                    uri = URI.create(url);
+                } catch (IllegalArgumentException e) {
+                    return new Fetch(null, "invalid URL " + url + ": " + e.getMessage(), false);
+                }
                 HttpResponse<byte[]> response = http.send(
-                        HttpRequest.newBuilder(URI.create(url))
+                        HttpRequest.newBuilder(uri)
                                 .timeout(requestTimeout()).GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 int status = response.statusCode();
@@ -465,11 +474,19 @@ public final class UpdateCommand implements Command {
     static long[] backoffMillis() {
         String override = System.getProperty("jeno.update.backoff.ms");
         if (override != null && !override.isBlank()) {
-            return java.util.Arrays.stream(override.split(","))
-                    .map(String::strip)
-                    .filter(part -> !part.isEmpty())
-                    .mapToLong(Long::parseLong)
-                    .toArray();
+            try {
+                long[] values = java.util.Arrays.stream(override.split(","))
+                        .map(String::strip)
+                        .filter(part -> !part.isEmpty())
+                        .mapToLong(Long::parseLong)
+                        .filter(value -> value >= 0)
+                        .toArray();
+                if (values.length > 0) {
+                    return values;
+                }
+            } catch (NumberFormatException ignored) {
+                // malformed test/tuning property: use the shipped bounds
+            }
         }
         return BACKOFF_MS;
     }

@@ -609,6 +609,13 @@ public final class VerifyCommand implements Command {
             checks.add(CheckResult.failed("artifacts.bundle-sums",
                     "cannot read bundle SHA256SUMS: " + e.getMessage()));
             return checks;
+        } catch (RuntimeException e) {
+            String detail = e.getMessage();
+            checks.add(CheckResult.failed("artifacts.bundle-sums",
+                    "cannot verify bundle SHA256SUMS: "
+                            + (detail == null || detail.isBlank()
+                            ? e.getClass().getSimpleName() : detail)));
+            return checks;
         }
         if (checks.isEmpty()) {
             JsonObject details = JsonUtils.object();

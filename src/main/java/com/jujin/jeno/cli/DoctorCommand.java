@@ -180,6 +180,9 @@ public final class DoctorCommand implements Command {
                         + project.version() + ")"));
             } catch (IOException | RuntimeException e) {
                 String message = e.getMessage();
+                if (message == null || message.isBlank()) {
+                    message = e.getClass().getSimpleName();
+                }
                 if (!message.contains("jeno.toml")) {
                     message = "jeno.toml: " + message;
                 }
@@ -195,7 +198,11 @@ public final class DoctorCommand implements Command {
                 int count = LockFileReader.read(Files.readString(lock)).size();
                 checks.add(CheckResult.ok("lock", "jeno.lock (" + count + " artifact(s))"));
             } catch (IOException | RuntimeException e) {
-                checks.add(CheckResult.failed("lock-invalid", "jeno.lock: " + e.getMessage()));
+                String message = e.getMessage();
+                if (message == null || message.isBlank()) {
+                    message = e.getClass().getSimpleName();
+                }
+                checks.add(CheckResult.failed("lock-invalid", "jeno.lock: " + message));
             }
         }
         checks.add(CheckResult.skipped("declarations",

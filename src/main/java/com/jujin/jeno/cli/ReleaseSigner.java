@@ -51,7 +51,7 @@ final class ReleaseSigner {
             throw new SigningException("--sign requires JENO_MINISIGN_KEY (and a working"
                     + " minisign binary); omit --sign for an unsigned release");
         }
-        Path keyFile = Path.of(key);
+        Path keyFile = keyPath(key);
         if (!Files.isRegularFile(keyFile)) {
             throw new SigningException("JENO_MINISIGN_KEY points at " + key + ", which is not a file");
         }
@@ -64,11 +64,18 @@ final class ReleaseSigner {
             return List.of();
         }
         String key = setting("JENO_MINISIGN_KEY", "jeno.minisign.key");
+        if (key == null || key.isBlank()) {
+            throw new SigningException("--sign requires JENO_MINISIGN_KEY (and a working"
+                    + " minisign binary); omit --sign for an unsigned release");
+        }
         String binary = setting("JENO_MINISIGN", "jeno.minisign.bin");
         if (binary == null) {
             binary = "minisign";
         }
-        Path keyFile = Path.of(key);
+        Path keyFile = keyPath(key);
+        if (!Files.isRegularFile(keyFile)) {
+            throw new SigningException("JENO_MINISIGN_KEY points at " + key + ", which is not a file");
+        }
         List<Path> signatures = new ArrayList<>();
         for (Path file : files) {
             Path signature = releaseDir.resolve(file.getFileName() + ".minisig");
@@ -76,6 +83,15 @@ final class ReleaseSigner {
             signatures.add(signature);
         }
         return List.copyOf(signatures);
+    }
+
+    private static Path keyPath(String value) {
+        try {
+            return Path.of(value);
+        } catch (RuntimeException e) {
+            throw new SigningException("JENO_MINISIGN_KEY is not a valid path — "
+                    + e.getMessage());
+        }
     }
 
     /** Verifies one file against its signature with the given public key. */
@@ -94,7 +110,14 @@ final class ReleaseSigner {
         String declared = setting("JENO_MINISIGN_PUBKEY", "jeno.minisign.pubkey");
         try {
             if (declared != null && !declared.isBlank()) {
-                return publicKeyLine(Path.of(declared));
+                Path declaredPath;
+                try {
+                    declaredPath = Path.of(declared);
+                } catch (RuntimeException e) {
+                    throw new SigningException("JENO_MINISIGN_PUBKEY is not a valid path — "
+                            + e.getMessage());
+                }
+                return publicKeyLine(declaredPath);
             }
             // minisign -R refuses to overwrite its output path, so create a
             // directory and give it a path that does not exist yet.
