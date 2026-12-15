@@ -34,6 +34,16 @@ final class AtomicFiles {
     }
 
     static void write(Path target, byte[] bytes) throws IOException {
+        write(target, bytes, null);
+    }
+
+    /**
+     * Writes atomically, optionally validating the staged temp file before it
+     * replaces the target. A validator failure leaves the target untouched and
+     * removes the temp file.
+     */
+    static void write(Path target, byte[] bytes,
+                      java.util.function.Consumer<Path> validate) throws IOException {
         Path destination = target.toAbsolutePath();
         Path parent = destination.getParent();
         if (parent == null) {
@@ -53,6 +63,9 @@ final class AtomicFiles {
         try {
             PosixPermissions.trySet(temp, existing != null ? existing : READABLE);
             Files.write(temp, bytes);
+            if (validate != null) {
+                validate.accept(temp);
+            }
             try {
                 Files.move(temp, destination, StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);

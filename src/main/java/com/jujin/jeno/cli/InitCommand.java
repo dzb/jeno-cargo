@@ -328,33 +328,19 @@ public final class InitCommand implements Command {
         out.append("]\n");
 
         // Validate the generated text before replacing an existing workspace;
-        // an invalid replacement must never destroy a working file.
-        Path temp = null;
+        // an invalid replacement must never destroy a working file. AtomicFiles
+        // also preserves the existing file's permissions and replaces symlinks
+        // instead of writing through them.
         try {
-            temp = Files.createTempFile(projectDir, ".jeno-ws-", ".tmp");
-            Files.writeString(temp, out.toString());
-            Workspaces.parse(projectDir, temp);
-            try {
-                Files.move(temp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            temp = null;
+            AtomicFiles.write(file,
+                    out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    temp -> Workspaces.parse(projectDir, temp));
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot write " + file + " — " + e.getMessage());
             return 1;
         } catch (Workspaces.WorkspaceException e) {
             System.err.println(Ui.errPrefix() + "the generated workspace would not parse — " + e.getMessage());
             return 1;
-        } finally {
-            if (temp != null) {
-                try {
-                    Files.deleteIfExists(temp);
-                } catch (IOException ignored) {
-                    // best-effort cleanup of the temporary workspace file
-                }
-            }
         }
 
         System.out.println(Ui.ok("created " + file));

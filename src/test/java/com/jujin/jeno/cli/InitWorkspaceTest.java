@@ -187,6 +187,26 @@ class InitWorkspaceTest {
     }
 
     @Test
+    void forceWorkspaceInitKeepsTheWorkspaceFilesPermissions() throws Exception {
+        boolean posix = java.nio.file.FileSystems.getDefault()
+                .supportedFileAttributeViews().contains("posix");
+        if (!posix) {
+            return;  // no POSIX mode bits on this filesystem
+        }
+        module("libs/core");
+        Files.writeString(dir.resolve("jeno.ws.toml"),
+                "[ws]\nmodules = [\"libs/core\"]\n");
+        Path workspaceFile = dir.resolve("jeno.ws.toml");
+        var shared = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--");
+        Files.setPosixFilePermissions(workspaceFile, shared);
+
+        assertEquals(0, run(dir, "--ws", "--force"), errors());
+
+        assertEquals(shared, Files.getPosixFilePermissions(workspaceFile),
+                "an atomic workspace rewrite must preserve the file's permissions");
+    }
+
+    @Test
     void anEmptyWorkspaceModuleListIsRejected() throws Exception {
         Path root = Files.createDirectories(dir.resolve("empty-ws"));
         Files.writeString(root.resolve("jeno.ws.toml"), "[ws]\nmodules = []\n");

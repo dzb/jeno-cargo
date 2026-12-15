@@ -365,6 +365,10 @@ class DistLayoutTest {
         assertTrue(setup.contains("SHA256SUMS verification failed"), setup);
         assertTrue(setup.contains(".staging."), "lib/bin are swapped via staging");
         assertTrue(setup.contains("uninstall.sh"), "the uninstaller is installed, not left in the download");
+        assertTrue(setup.contains("$BACKUP/SHA256SUMS"),
+                "an interrupted swap restores the previous checksum manifest: " + setup);
+        assertTrue(setup.contains("$BACKUP/uninstall.sh"),
+                "an interrupted swap restores the previous uninstaller: " + setup);
 
         Path uninstall = dir.resolve("target/dist/demo-2.0.0/uninstall.sh");
         assertTrue(Files.exists(uninstall), "an uninstaller ships with the dist");
