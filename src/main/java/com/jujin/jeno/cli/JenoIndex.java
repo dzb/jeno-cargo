@@ -125,11 +125,6 @@ final class JenoIndex {
                 UPDATE_LOCKS[Math.floorMod(key.hashCode(), UPDATE_LOCKS.length)];
         queue.lock();
         try {
-            if (!repository.isLocal()) {
-                Index updated = readOrEmpty(repository, artifactName).withVersion(version);
-                write(repository, artifactName, updated);
-                return updated;
-            }
             Path lockFile = indexLockFile(key);
             try {
                 Files.createDirectories(lockFile.getParent());

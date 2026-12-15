@@ -186,8 +186,8 @@ public final class ArtifactStore {
             throw new StoreException(url + " is not in the store and --offline forbids "
                     + "fetching it — run jeno lock without --offline once to fill the store");
         }
-        Path lockFile = locks.resolve(sha256(url.getBytes(
-                java.nio.charset.StandardCharsets.UTF_8)) + ".lock");
+        String urlHash = sha256(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Path lockFile = locks.resolve(urlHash + ".lock");
         java.util.concurrent.locks.ReentrantLock queue = inProcessLock(lockFile);
         queue.lock();
         try {
@@ -199,14 +199,11 @@ public final class ArtifactStore {
                         return cached;  // another thread in this JVM finished the fetch
                     }
                 }
-            }
-            byte[] bytes = fetch(url);
-            String sha = sha256(bytes);
-            Path target = root.resolve(sha + "." + kind.extension());
-            if (Files.isRegularFile(target)) {
-                digestByUrl.put(key, sha);
-                index.record(url, sha);
-                return target;  // content-addressed: same digest, same bytes, already stored
+                String indexed = index.lookup(url, kind.extension(), root);
+                if (indexed != null) {
+                    digestByUrl.put(key, indexed);
+                    return root.resolve(indexed + "." + kind.extension());
+                }
             }
             try {
                 Files.createDirectories(locks);
@@ -217,9 +214,19 @@ public final class ArtifactStore {
                     if (!lock.isValid()) {
                         throw new IOException("cannot acquire store lock " + lockFile);
                     }
+                    // Another process may have completed this URL while we waited
+                    // for the cross-process lock.
+                    if (!localFile) {
+                        String indexed = index.lookup(url, kind.extension(), root);
+                        if (indexed != null) {
+                            digestByUrl.put(key, indexed);
+                            return root.resolve(indexed + "." + kind.extension());
+                        }
+                    }
+                    byte[] bytes = fetch(url);
+                    String sha = sha256(bytes);
+                    Path target = root.resolve(sha + "." + kind.extension());
                     if (!Files.isRegularFile(target)) {
-                        String urlHash = sha256(url.getBytes(
-                                java.nio.charset.StandardCharsets.UTF_8));
                         Path temp = Files.createTempFile(root,
                                 "part-" + urlHash + "-", ".tmp");
                         boolean placed = false;
@@ -252,13 +259,13 @@ public final class ArtifactStore {
                             }
                         }
                     }
+                    // Record the URL mapping only after the content-addressed target
+                    // exists, so cache prune can never see an index entry without its
+                    // artifact and delete it mid-download.
+                    index.record(url, sha);
+                    digestByUrl.put(key, sha);
+                    return target;
                 }
-                // Record the URL mapping only after the content-addressed target
-                // exists, so cache prune can never see an index entry without its
-                // artifact and delete it mid-download.
-                index.record(url, sha);
-                digestByUrl.put(key, sha);
-                return target;
             } catch (IOException e) {
                 throw new StoreException("cannot store " + url, e);
             }
