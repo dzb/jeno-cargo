@@ -84,6 +84,82 @@ public final class Versions {
         return 0;
     }
 
+    /**
+     * SemVer 2.0 precedence for jeno-native versions. Numeric prerelease
+     * identifiers compare numerically and lower than alphanumeric ones, and any
+     * prerelease is below its release — unlike Maven's absent-token padding,
+     * which ranks {@code 1.2.3-1} above {@code 1.2.3}. Falls back to the Maven
+     * comparison if either value is not native semver.
+     */
+    public static int compareNative(String left, String right) {
+        if (!isNativeSemver(left) || !isNativeSemver(right)) {
+            return compare(left, right);
+        }
+        String[] leftParts = splitNative(left);
+        String[] rightParts = splitNative(right);
+        for (int i = 0; i < 3; i++) {
+            int compared = new BigInteger(leftParts[i]).compareTo(new BigInteger(rightParts[i]));
+            if (compared != 0) {
+                return compared;
+            }
+        }
+        String leftPre = leftParts[3];
+        String rightPre = rightParts[3];
+        if (leftPre == null && rightPre == null) {
+            return 0;
+        }
+        if (leftPre == null) {
+            return 1;
+        }
+        if (rightPre == null) {
+            return -1;
+        }
+        String[] leftIds = leftPre.split("\\.", -1);
+        String[] rightIds = rightPre.split("\\.", -1);
+        int width = Math.min(leftIds.length, rightIds.length);
+        for (int i = 0; i < width; i++) {
+            String a = leftIds[i];
+            String b = rightIds[i];
+            boolean aNumeric = isNumericIdentifier(a);
+            boolean bNumeric = isNumericIdentifier(b);
+            if (aNumeric && bNumeric) {
+                int compared = new BigInteger(a).compareTo(new BigInteger(b));
+                if (compared != 0) {
+                    return compared;
+                }
+            } else if (aNumeric != bNumeric) {
+                return aNumeric ? -1 : 1;
+            } else {
+                int compared = a.compareTo(b);
+                if (compared != 0) {
+                    return compared;
+                }
+            }
+        }
+        return Integer.compare(leftIds.length, rightIds.length);
+    }
+
+    private static String[] splitNative(String version) {
+        int dash = version.indexOf('-');
+        String core = dash < 0 ? version : version.substring(0, dash);
+        String prerelease = dash < 0 ? null : version.substring(dash + 1);
+        String[] numbers = core.split("\\.", -1);
+        return new String[]{numbers[0], numbers[1], numbers[2], prerelease};
+    }
+
+    private static boolean isNumericIdentifier(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------------
     // the item model — number / qualifier / text, with absent padding
     // ------------------------------------------------------------------

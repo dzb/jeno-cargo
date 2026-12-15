@@ -182,6 +182,7 @@ public final class OutdatedCommand implements Command {
                 continue;
             }
             List<String> available;
+            boolean nativeVersions = reason.equals("jeno-repository");
             if (reason.equals("jeno-repository")) {
                 Repository repository;
                 try {
@@ -234,8 +235,13 @@ public final class OutdatedCommand implements Command {
             // A pre-release is not an "update" for someone on a stable version:
             // jeno pins exactly, so picking an alpha is a decision, not a patch.
             // Someone already on a pre-release does see newer ones.
-            String newest = newest(available, allowsPrerelease(pinned));
-            if (newest == null || Versions.compare(newest, pinned) <= 0) {
+            boolean includePrerelease = nativeVersions
+                    ? pinned.contains("-") : allowsPrerelease(pinned);
+            String newest = newest(available, includePrerelease, nativeVersions);
+            int newestCompared = newest == null ? 0 : nativeVersions
+                    ? Versions.compareNative(newest, pinned)
+                    : Versions.compare(newest, pinned);
+            if (newest == null || newestCompared <= 0) {
                 continue;
             }
             Integer pinnedMajor = Versions.majorOf(pinned);
@@ -388,15 +394,25 @@ public final class OutdatedCommand implements Command {
      * candidates when the caller is already on one.
      */
     static String newest(List<String> versions, boolean includePrerelease) {
+        return newest(versions, includePrerelease, false);
+    }
+
+    static String newest(List<String> versions, boolean includePrerelease,
+                         boolean nativeSemver) {
         String best = null;
         for (String candidate : versions) {
             if (candidate.toLowerCase(java.util.Locale.ROOT).endsWith("-snapshot")) {
                 continue;  // jeno does not resolve snapshots
             }
-            if (!includePrerelease && isPrerelease(candidate)) {
+            boolean prerelease = nativeSemver
+                    ? candidate.contains("-") : isPrerelease(candidate);
+            if (!includePrerelease && prerelease) {
                 continue;  // an alpha is not a routine update
             }
-            if (best == null || Versions.compare(candidate, best) > 0) {
+            int compared = best == null ? 1 : nativeSemver
+                    ? Versions.compareNative(candidate, best)
+                    : Versions.compare(candidate, best);
+            if (compared > 0) {
                 best = candidate;
             }
         }

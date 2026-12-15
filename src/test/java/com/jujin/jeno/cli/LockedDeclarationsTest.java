@@ -105,6 +105,25 @@ class LockedDeclarationsTest {
     }
 
     @Test
+    void aNativePrereleaseDoesNotSatisfyItsStableRequirement() {
+        JenoProject project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            widget = "gh:acme/widget@v1.2.3"
+            """);
+        LockedArtifact prerelease = row("widget", "1.2.3-1", "gh:acme/widget",
+                Scope.MAIN, false, false);
+
+        List<String> differences = LockedDeclarations.differences(
+                project, List.of(prerelease));
+        assertTrue(differences.stream().anyMatch(line -> line.contains("jeno.lock 1.2.3-1")),
+                "semver prerelease 1.2.3-1 is below stable 1.2.3: " + differences);
+    }
+
+    @Test
     void aChangedUrlLeafIsNamedEvenThoughItHasNoVersion() {
         JenoProject project = ProjectReader.parse("""
             [project]

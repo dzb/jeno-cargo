@@ -67,4 +67,20 @@ class VersionsTest {
         assertTrue(!Versions.isNativeSemver("1.2.3.4"));
         assertTrue(!Versions.isNativeSemver("v1.2.3"));
     }
+
+    @Test
+    void nativeSemverUsesSemverPrecedence() {
+        assertTrue(Versions.compareNative("1.2.3-1", "1.2.3") < 0,
+                "numeric prerelease is below its release");
+        assertTrue(Versions.compareNative("1.2.3-1", "1.2.3-alpha") < 0,
+                "numeric identifiers have lower precedence than alphanumeric identifiers");
+        assertTrue(Versions.compareNative("1.2.3-alpha", "1.2.3-alpha.1") < 0,
+                "a shorter prerelease identifier list has lower precedence");
+        assertTrue(Versions.compareNative("1.2.3-alpha.1", "1.2.3-beta") < 0);
+        assertTrue(Versions.compareNative("1.2.3-rc.1", "1.2.3-rc.2") < 0);
+        assertTrue(Versions.compareNative("1.2.3-rc.2", "1.2.3-rc.10") < 0);
+        assertTrue(Versions.compareNative("1.2.3-2", "1.2.3-10") < 0);
+        assertTrue(Versions.compareNative("1.10.0", "1.9.0") > 0);
+        assertEquals(0, Versions.compareNative("1.2.3", "1.2.3"));
+    }
 }

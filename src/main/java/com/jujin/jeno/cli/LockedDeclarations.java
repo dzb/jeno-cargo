@@ -171,7 +171,12 @@ final class LockedDeclarations {
         if (pinned != null) {
             return pinned.equals(requirement.version()) && row.version().equals(pinned);
         }
-        if (Versions.compare(row.version(), requirement.version()) < 0) {
+        boolean nativeVersion = requirement.species() == Species.GH
+                || requirement.species() == Species.NAMED;
+        int compared = nativeVersion
+                ? Versions.compareNative(row.version(), requirement.version())
+                : Versions.compare(row.version(), requirement.version());
+        if (compared < 0) {
             return false;
         }
         Integer requiredMajor = Versions.majorOf(requirement.version());

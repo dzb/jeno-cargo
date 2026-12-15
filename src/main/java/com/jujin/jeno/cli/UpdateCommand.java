@@ -184,7 +184,7 @@ public final class UpdateCommand implements Command {
                     "GitHub returned a release tag that is not semver: '" + latest + "'");
         }
         boolean updateAvailable =
-                com.jujin.jeno.resolve.Versions.compare(latestVersion, Jeno.VERSION) > 0;
+                com.jujin.jeno.resolve.Versions.compareNative(latestVersion, Jeno.VERSION) > 0;
 
         if (checkOnly) {
             if (json) {

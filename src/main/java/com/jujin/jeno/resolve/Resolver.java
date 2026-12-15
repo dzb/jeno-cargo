@@ -594,8 +594,13 @@ public final class Resolver {
                 }
             }
             String best = candidates.getFirst();
+            Species species = speciesById.get(id);
+            boolean nativeOrder = species == Species.GH || species == Species.NAMED;
             for (String candidate : candidates) {
-                if (Versions.compare(candidate, best) > 0) {
+                int compared = nativeOrder
+                        ? Versions.compareNative(candidate, best)
+                        : Versions.compare(candidate, best);
+                if (compared > 0) {
                     best = candidate;
                 }
             }
