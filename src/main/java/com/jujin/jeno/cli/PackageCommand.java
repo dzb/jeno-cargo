@@ -168,6 +168,10 @@ public final class PackageCommand implements Command {
             if (arg.equals("--uber")) {
                 uber = true;
             } else if (arg.equals("--main")) {
+                if (mainClass != null) {
+                    System.err.println(Ui.errPrefix() + "--main may be given only once");
+                    return 2;
+                }
                 if (i + 1 >= args.size() || args.get(i + 1).isBlank()
                         || args.get(i + 1).startsWith("-")) {
                     System.err.println(Ui.errPrefix() + "--main needs the main class name");

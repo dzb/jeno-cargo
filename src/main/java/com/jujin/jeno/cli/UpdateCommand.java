@@ -127,11 +127,11 @@ public final class UpdateCommand implements Command {
     @Override
     public int execute(List<String> args) {
         boolean checkOnly = false;
-        boolean json = false;
+        boolean json = args.contains("--json");
         for (String arg : args) {
             switch (arg) {
                 case "--check" -> checkOnly = true;
-                case "--json" -> json = true;
+                case "--json" -> { }
                 default -> {
                     String message = "upgrade takes --check only — got '" + arg + "'";
                     if (json) {

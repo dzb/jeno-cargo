@@ -112,6 +112,22 @@ class StrictArgumentsTest {
                 .execute(List.of("--main", "--uber")));
         assertEquals(2, new PackageCommand(store, project)
                 .execute(List.of("--main", "not a class")));
+        Result duplicate = run(new CommandRunner(List.of(new PackageCommand(store, project))),
+                "package", "--main", "app.Main", "--main", "app.Main");
+        assertEquals(2, duplicate.exit());
+        assertTrue(duplicate.err().contains("--main may be given only once"),
+                duplicate.err());
+    }
+
+    @Test
+    void upgradeUnknownOptionBeforeJsonStillEmitsJsonUsage() {
+        Result result = run(new CommandRunner(List.of(new UpdateCommand())),
+                "upgrade", "--bogus", "--json");
+
+        assertEquals(2, result.exit(), result.out() + result.err());
+        assertEquals("", result.err(), "JSON mode must not fall back to human stderr");
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(result.out().strip());
+        assertEquals("USAGE", json.getArray("diagnostics").getObject(0).getString("code"));
     }
 
     private void assertUnknown(int exit, String message, Command command,
