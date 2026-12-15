@@ -119,7 +119,7 @@ final class JenoIndex {
     static Index update(Repository repository, String artifactName, String version) {
         validateCoordinate(artifactName);
         String key = repository.isLocal()
-                ? indexPath(repository, artifactName).toAbsolutePath().normalize().toString()
+                ? canonicalIndexKey(indexPath(repository, artifactName))
                 : indexUrl(repository, artifactName);
         java.util.concurrent.locks.ReentrantLock queue =
                 UPDATE_LOCKS[Math.floorMod(key.hashCode(), UPDATE_LOCKS.length)];
@@ -149,6 +149,24 @@ final class JenoIndex {
             }
         } finally {
             queue.unlock();
+        }
+    }
+
+    /** Canonical key for a local index path, so symlinked routes share one lock. */
+    private static String canonicalIndexKey(Path path) {
+        Path absolute = path.toAbsolutePath().normalize();
+        Path probe = absolute;
+        while (probe != null && !Files.exists(probe)) {
+            probe = probe.getParent();
+        }
+        if (probe == null) {
+            return absolute.toString();
+        }
+        try {
+            Path real = probe.toRealPath();
+            return real.resolve(probe.relativize(absolute)).toString();
+        } catch (IOException e) {
+            return absolute.toString();
         }
     }
 

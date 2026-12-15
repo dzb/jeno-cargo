@@ -222,19 +222,28 @@ public final class ArtifactStore {
                                 java.nio.charset.StandardCharsets.UTF_8));
                         Path temp = Files.createTempFile(root,
                                 "part-" + urlHash + "-", ".tmp");
-                        boolean moved = false;
+                        boolean placed = false;
                         try {
                             Files.write(temp, bytes);
                             PosixPermissions.trySet(temp, READ_PERMISSIONS);
                             try {
-                                Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE,
-                                        StandardCopyOption.REPLACE_EXISTING);
-                            } catch (AtomicMoveNotSupportedException e) {
-                                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                                try {
+                                    Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE,
+                                            StandardCopyOption.REPLACE_EXISTING);
+                                } catch (AtomicMoveNotSupportedException e) {
+                                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                                }
+                                placed = true;
+                            } catch (IOException e) {
+                                // Another URL serving the same bytes may have placed the
+                                // content-addressed target concurrently. Same digest means
+                                // same immutable content, so that is success, not a failure.
+                                if (!Files.isRegularFile(target)) {
+                                    throw e;
+                                }
                             }
-                            moved = true;
                         } finally {
-                            if (!moved) {
+                            if (!placed) {
                                 try {
                                     Files.deleteIfExists(temp);
                                 } catch (IOException ignored) {

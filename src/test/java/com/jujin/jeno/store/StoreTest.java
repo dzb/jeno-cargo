@@ -116,6 +116,56 @@ class StoreTest {
     }
 
     @Test
+    void concurrentDifferentUrlsWithTheSameBytesShareOneStoredTarget() throws Exception {
+        byte[] jar = "shared-identical-bytes".getBytes();
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/one.jar", exchange -> {
+            exchange.sendResponseHeaders(200, jar.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(jar);
+            }
+        });
+        server.createContext("/two.jar", exchange -> {
+            exchange.sendResponseHeaders(200, jar.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(jar);
+            }
+        });
+        server.start();
+        try {
+            ArtifactStore store = new ArtifactStore(temp.resolve("same-bytes-store"));
+            String base = "http://localhost:" + server.getAddress().getPort();
+            String first = base + "/one.jar";
+            String second = base + "/two.jar";
+            var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            Thread[] workers = new Thread[6];
+            for (int i = 0; i < workers.length; i++) {
+                String url = i % 2 == 0 ? first : second;
+                workers[i] = new Thread(() -> {
+                    try {
+                        store.ensure(url, ArtifactStore.Kind.JAR);
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                });
+                workers[i].start();
+            }
+            for (Thread worker : workers) {
+                worker.join(10_000);
+                assertTrue(!worker.isAlive());
+            }
+            assertEquals(null, failure.get(),
+                    failure.get() == null ? "" : failure.get().toString());
+            Path target = temp.resolve("same-bytes-store")
+                    .resolve(ArtifactStore.sha256(jar) + ".jar");
+            assertTrue(Files.isRegularFile(target));
+            assertEquals("shared-identical-bytes", Files.readString(target));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void changingALocalFileIsNotMaskedByTheTextCache() throws Exception {
         Path local = temp.resolve("local.meta");
         Files.writeString(local, "first");
