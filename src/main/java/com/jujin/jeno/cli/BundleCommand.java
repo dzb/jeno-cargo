@@ -64,7 +64,6 @@ public final class BundleCommand implements Command {
             if [ -n "$link" ]; then
                 case "$link" in /*) PRG="$link" ;; *) PRG="$(dirname "$PRG")/$link" ;; esac
             fi
-            PRG=$(dirname "$PRG")
         done
         JENO_HOME=$(cd "$(dirname "$PRG")/.." && pwd)
 
@@ -105,7 +104,12 @@ public final class BundleCommand implements Command {
         if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
             JAVA_BIN="$JAVA_HOME/bin/java"
         fi
-        JAVA_MAJOR=$("$JAVA_BIN" -version 2>&1 | head -1 | sed 's/.*"\\([0-9]*\\)\\..*/\\1/')
+        JAVA_VERSION_LINE=$("$JAVA_BIN" -version 2>&1 | head -1)
+        JAVA_MAJOR=$(printf '%s\\n' "$JAVA_VERSION_LINE" \\
+            | sed -n 's/.*version "\\([0-9][0-9]*\\).*/\\1/p')
+        case "$JAVA_MAJOR" in
+            ''|*[!0-9]*) JAVA_MAJOR= ;;
+        esac
         if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt %4$d ]; then
             echo "%1$s requires JDK %4$d+ (found: ${JAVA_MAJOR:-none})"
             echo "  install a JDK %4$d+ and put it on PATH, or set JAVA_HOME"
@@ -594,7 +598,11 @@ public final class BundleCommand implements Command {
                 Thread.currentThread().interrupt();
                 return 1;
             } finally {
-                Files.deleteIfExists(manifestFile);
+                try {
+                    Files.deleteIfExists(manifestFile);
+                } catch (IOException ignored) {
+                    // best-effort cleanup; the jar result is the primary fact
+                }
             }
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot run jar — is a JDK on the PATH?");

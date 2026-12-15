@@ -264,7 +264,14 @@ public final class PackageCommand implements Command {
 
         Path temp = null;
         try {
-            DistOutput.clear(output);
+            // Keep an existing regular jar until the replacement is complete:
+            // a failed packaging run must not destroy the last good artifact.
+            // Symlinks and non-file entries are removed themselves first, never
+            // written through.
+            if (Files.isSymbolicLink(output)
+                    || (Files.exists(output) && !Files.isRegularFile(output))) {
+                DistOutput.clear(output);
+            }
             Files.createDirectories(output.getParent());
             temp = Files.createTempFile(output.getParent(), ".plain-", ".tmp");
             com.jujin.jeno.store.PosixPermissions.trySet(temp,
@@ -373,7 +380,10 @@ public final class PackageCommand implements Command {
             }
         }
         try {
-            DistOutput.clear(output);
+            if (Files.isSymbolicLink(output)
+                    || (Files.exists(output) && !Files.isRegularFile(output))) {
+                DistOutput.clear(output);
+            }
             UberJar.write(output,
                     new UberJar.Input(classes, mergeJars, mergeDirs, UberJar.labels(locked)),
                     new UberJar.Header(name, version, mainClass));

@@ -206,6 +206,8 @@ class DistLayoutTest {
                 .findFirst().orElseThrow();
         assertFalse(execLine.contains("toolchain"),
                 "the running program never needs the test toolchain: " + execLine);
+        assertFalse(launcher.contains("PRG=$(dirname \"$PRG\")"),
+                "symlink resolution must keep the target file path: " + launcher);
     }
 
     @Test
