@@ -166,6 +166,59 @@ class StoreTest {
     }
 
     @Test
+    void symlinkedStoreAliasesShareTheSameInProcessUrlLock() throws Exception {
+        byte[] jar = "aliased-store-bytes".getBytes();
+        int threads = 4;
+        var hits = new AtomicInteger();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.setExecutor(pool);
+        server.createContext("/alias.jar", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(200, jar.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(jar);
+            }
+        });
+        server.start();
+        try {
+            Path real = Files.createDirectories(temp.resolve("alias-real-store"));
+            Path alias = temp.resolve("alias-link-store");
+            try {
+                Files.createSymbolicLink(alias, real);
+            } catch (UnsupportedOperationException | IOException noLinks) {
+                return;  // symlinks unavailable on this filesystem
+            }
+            ArtifactStore first = new ArtifactStore(real);
+            ArtifactStore second = new ArtifactStore(alias);
+            String url = "http://localhost:" + server.getAddress().getPort() + "/alias.jar";
+            var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            Thread[] workers = new Thread[threads];
+            for (int i = 0; i < threads; i++) {
+                ArtifactStore store = i % 2 == 0 ? first : second;
+                workers[i] = new Thread(() -> {
+                    try {
+                        store.ensure(url, ArtifactStore.Kind.JAR);
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                });
+                workers[i].start();
+            }
+            for (Thread worker : workers) {
+                worker.join(10_000);
+                assertTrue(!worker.isAlive());
+            }
+            assertEquals(null, failure.get(),
+                    failure.get() == null ? "" : failure.get().toString());
+            assertEquals(1, hits.get(), "aliases of one store share a single download");
+        } finally {
+            server.stop(0);
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void changingALocalFileIsNotMaskedByTheTextCache() throws Exception {
         Path local = temp.resolve("local.meta");
         Files.writeString(local, "first");

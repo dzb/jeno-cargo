@@ -187,7 +187,16 @@ public final class ArtifactStore {
                     + "fetching it — run jeno lock without --offline once to fill the store");
         }
         String urlHash = sha256(url.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        Path lockFile = locks.resolve(urlHash + ".lock");
+        Path lockDir;
+        try {
+            Files.createDirectories(locks);
+            // Canonicalize the lock directory so two store handles reached
+            // through different symlink spellings share one in-process queue.
+            lockDir = locks.toRealPath();
+        } catch (IOException e) {
+            throw new StoreException("cannot create store lock directory " + locks, e);
+        }
+        Path lockFile = lockDir.resolve(urlHash + ".lock");
         java.util.concurrent.locks.ReentrantLock queue = inProcessLock(lockFile);
         queue.lock();
         try {
@@ -206,7 +215,6 @@ public final class ArtifactStore {
                 }
             }
             try {
-                Files.createDirectories(locks);
                 try (FileChannel channel = FileChannel.open(lockFile,
                         StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                         StandardOpenOption.READ);
