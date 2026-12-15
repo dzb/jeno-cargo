@@ -79,6 +79,21 @@ public final class CacheCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        String subcommand = "cache";
+        for (String value : args) {
+            if (!value.startsWith("-")) {
+                subcommand = "cache " + value;
+                break;
+            }
+        }
+        String options = subcommand.equals("cache purge") || subcommand.equals("cache clean")
+                ? " takes --dry-run, --yes and --json only"
+                : " takes no arguments";
+        return subcommand + options + " — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         boolean json = args.contains("--json");
         List<String> cleaned = args.stream().filter(arg -> !arg.equals("--json")).toList();

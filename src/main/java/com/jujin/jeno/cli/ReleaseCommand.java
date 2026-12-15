@@ -98,6 +98,11 @@ public final class ReleaseCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "release takes [target|repo-name], --dry-run, --sign and --notes-file — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");
@@ -371,7 +376,11 @@ public final class ReleaseCommand implements Command {
             } else if (arg.equals("--sign")) {
                 sign = true;
             } else if (arg.equals("--notes-file")) {
-                if (++i >= args.size() || args.get(i).isBlank()) {
+                if (notesFile != null) {
+                    throw new IllegalArgumentException("--notes-file may be given only once");
+                }
+                if (++i >= args.size() || args.get(i).isBlank()
+                        || args.get(i).startsWith("-")) {
                     throw new IllegalArgumentException("--notes-file needs a path");
                 }
                 notesFile = Path.of(args.get(i));

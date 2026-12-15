@@ -82,6 +82,11 @@ public final class InitCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown init option '" + arg + "' — use --pom, --ws or --force";
+    }
+
+    @Override
     public int execute(List<String> args) {
         boolean json = args.contains("--json");
         List<String> cleaned = args.stream().filter(arg -> !arg.equals("--json")).toList();

@@ -240,11 +240,7 @@ public final class ProjectReader {
                             + " — a URL dependency has no version to override");
                 }
                 String pinned = requireString(overridesSection, "overrides", entry.getKey());
-                if (unsafeText(pinned) || pinned.contains("/") || pinned.contains("\\")) {
-                    throw new ProjectException("[overrides]." + entry.getKey()
-                            + " — a version must not contain whitespace, control characters"
-                            + " or path separators");
-                }
+                requireConcreteVersion(entry.getKey(), pinned, "overrides");
                 overrides.put(entry.getKey(), pinned);
             }
         }
@@ -301,7 +297,8 @@ public final class ProjectReader {
         for (String coordinate : processors) {
             int first = coordinate.indexOf(':');
             int second = first < 0 ? -1 : coordinate.indexOf(':', first + 1);
-            if (second < 0) {
+            if (second < 0 || second == coordinate.length() - 1
+                    || coordinate.indexOf(':', second + 1) >= 0) {
                 throw new ProjectException("[build].processors entry '" + coordinate
                         + "' must be group:artifact:version");
             }

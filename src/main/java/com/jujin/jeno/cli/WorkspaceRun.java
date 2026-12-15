@@ -55,7 +55,8 @@ final class WorkspaceRun {
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
             if (arg.equals("--module")) {
-                if (i + 1 >= args.size() || args.get(i + 1).isBlank()) {
+                if (i + 1 >= args.size() || args.get(i + 1).isBlank()
+                        || args.get(i + 1).startsWith("-")) {
                     throw new Workspaces.UsageException("--module needs a module path");
                 }
                 if (requested != null) {

@@ -79,6 +79,11 @@ public final class ClasspathCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown classpath option '" + arg + "' — use --test or --file <path>";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");
@@ -102,16 +107,22 @@ public final class ClasspathCommand implements Command {
                 case "--json" -> { }
                 case "--test" -> test = true;
                 case "--file" -> {
-                    if (i + 1 >= args.size()) {
-                        String message = "--file needs a path";
-                        if (json) {
-                            JsonResult.error("classpath", 2, "USAGE", message).emit(2);
-                        } else {
-                            System.err.println(Ui.errPrefix() + message);
-                        }
-                        return 2;
+                    String message;
+                    if (file != null) {
+                        message = "--file may be given only once";
+                    } else if (i + 1 >= args.size() || args.get(i + 1).isBlank()
+                            || args.get(i + 1).startsWith("-")) {
+                        message = "--file needs a path";
+                    } else {
+                        file = projectDir.resolve(args.get(++i));
+                        continue;
                     }
-                    file = projectDir.resolve(args.get(++i));
+                    if (json) {
+                        JsonResult.error("classpath", 2, "USAGE", message).emit(2);
+                    } else {
+                        System.err.println(Ui.errPrefix() + message);
+                    }
+                    return 2;
                 }
                 default -> {
                     String message = "unknown classpath option '" + args.get(i)

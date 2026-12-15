@@ -94,6 +94,11 @@ public final class TreeCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "tree takes no arguments except --json";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");

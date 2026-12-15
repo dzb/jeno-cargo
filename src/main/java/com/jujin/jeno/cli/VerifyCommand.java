@@ -87,6 +87,11 @@ public final class VerifyCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "verify takes no arguments — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");

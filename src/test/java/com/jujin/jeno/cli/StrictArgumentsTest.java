@@ -120,6 +120,43 @@ class StrictArgumentsTest {
     }
 
     @Test
+    void destructiveSwitchesAfterTerminatorAreRejected() throws IOException {
+        String manifest = Files.readString(project.resolve("jeno.toml"));
+        Result init = run(new CommandRunner(List.of(new InitCommand(project))),
+                "init", "--", "--force");
+        assertEquals(2, init.exit());
+        assertTrue(init.err().contains("unknown init option '--force'"), init.err());
+        assertEquals(manifest, Files.readString(project.resolve("jeno.toml")),
+                "--force after -- must not overwrite the manifest");
+
+        Path store = dir.resolve(".cache/store");
+        Files.createDirectories(store);
+        Path artifact = Files.writeString(store.resolve("kept.jar"), "keep");
+        Result purge = run(new CommandRunner(List.of(new CacheCommand())),
+                "cache", "purge", "--", "--yes");
+        assertEquals(2, purge.exit());
+        assertTrue(purge.err().contains("cache purge takes --dry-run"), purge.err());
+        assertTrue(Files.exists(artifact), "--yes after -- must not purge the store");
+    }
+
+    @Test
+    void repeatedOptionValuesAreRejected() throws IOException {
+        Result notes = run(new CommandRunner(List.of(new ReleaseCommand(project))),
+                "release", "--notes-file", dir.resolve("a.md").toString(),
+                "--notes-file", dir.resolve("b.md").toString());
+        assertEquals(2, notes.exit());
+        assertTrue(notes.err().contains("--notes-file may be given only once"),
+                notes.err());
+
+        Result file = run(new CommandRunner(List.of(new ClasspathCommand(store, project))),
+                "classpath", "--file", dir.resolve("a.txt").toString(),
+                "--file", dir.resolve("b.txt").toString());
+        assertEquals(2, file.exit());
+        assertTrue(file.err().contains("--file may be given only once"), file.err());
+        assertFalse(Files.exists(dir.resolve("a.txt")));
+    }
+
+    @Test
     void upgradeUnknownOptionBeforeJsonStillEmitsJsonUsage() {
         Result result = run(new CommandRunner(List.of(new UpdateCommand())),
                 "upgrade", "--bogus", "--json");

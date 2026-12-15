@@ -337,6 +337,18 @@ public record Repository(String name, Layout layout, Transport transport,
         return (first & 0xffc0) == 0xfe80;  // fe80::/10
     }
 
+    /** Whether a URL's scheme is http (cleartext), regardless of scheme casing. */
+    public static boolean isCleartextHttp(String url) {
+        if (url == null) {
+            return false;
+        }
+        try {
+            return "http".equalsIgnoreCase(java.net.URI.create(url).getScheme());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /** Whether a plain-http URL is loopback (no encryption warning needed). */
     public static boolean isLoopbackHttp(String url) {
         Host host = parseHttpHost(url);
@@ -364,7 +376,7 @@ public record Repository(String name, Layout layout, Transport transport,
      * resolved.
      */
     private static Host parseHttpHost(String url) {
-        if (url == null || !url.startsWith("http://")) {
+        if (url == null || !url.regionMatches(true, 0, "http://", 0, 7)) {
             return null;
         }
         String authority;

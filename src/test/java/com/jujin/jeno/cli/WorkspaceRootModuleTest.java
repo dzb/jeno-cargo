@@ -141,6 +141,20 @@ class WorkspaceRootModuleTest {
                 result.err());
     }
 
+    @Test
+    void moduleFlagDoesNotConsumeTheInjectedJsonFlag() {
+        Result result = runRunner(new CommandRunner(List.of(new AuditCommand(root))),
+                "--json", "audit", "--module");
+
+        assertEquals(2, result.exit());
+        assertEquals("", result.err());
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(result.out());
+        var diagnostic = json.getArray("diagnostics").getObject(0);
+        assertEquals("USAGE", diagnostic.getString("code"));
+        assertTrue(diagnostic.getString("message").contains("--module needs a module path"),
+                result.out());
+    }
+
     // ------------------------------------------------------------------
 
     private static Result run(Command command, String... args) {
@@ -153,6 +167,24 @@ class WorkspaceRootModuleTest {
             System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
             System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
             exit = command.execute(List.of(args));
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+        }
+        return new Result(exit, out.toString(StandardCharsets.UTF_8),
+                err.toString(StandardCharsets.UTF_8));
+    }
+
+    private static Result runRunner(CommandRunner runner, String... args) {
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            exit = runner.run(args);
         } finally {
             System.setOut(originalOut);
             System.setErr(originalErr);

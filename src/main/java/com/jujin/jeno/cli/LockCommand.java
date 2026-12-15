@@ -62,6 +62,13 @@ public final class LockCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return arg.equals("--refresh")
+                ? "--refresh was removed — jeno lock always re-resolves; use --check to only compare"
+                : "unknown lock option '" + arg + "' — use --check";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");

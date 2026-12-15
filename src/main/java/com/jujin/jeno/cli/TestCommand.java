@@ -99,6 +99,11 @@ public final class TestCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "test takes no arguments — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         resetCaches();

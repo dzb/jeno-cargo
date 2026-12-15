@@ -119,6 +119,11 @@ public final class PublishCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown publish option '" + arg + "' — publish takes [target|repo-name] [--dry-run]";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");

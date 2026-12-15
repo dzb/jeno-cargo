@@ -76,6 +76,11 @@ public final class RemoveCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown remove option '" + arg + "' — remove takes exactly one dependency id";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");

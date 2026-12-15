@@ -94,6 +94,11 @@ public final class AddCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown add option '" + arg + "' — add takes a key and an optional value";
+    }
+
+    @Override
     public int execute(List<String> args) {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");
@@ -284,7 +289,8 @@ public final class AddCommand implements Command {
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
             if (arg.equals("--repo")) {
-                if (i + 1 >= args.size() || args.get(i + 1).isBlank()) {
+                if (i + 1 >= args.size() || args.get(i + 1).isBlank()
+                        || args.get(i + 1).startsWith("-")) {
                     throw new IllegalArgumentException("--repo needs a repository name");
                 }
                 if (repository != null) {
@@ -296,7 +302,7 @@ public final class AddCommand implements Command {
                     throw new IllegalArgumentException("--repo may be given only once");
                 }
                 repository = arg.substring("--repo=".length());
-                if (repository.isBlank()) {
+                if (repository.isBlank() || repository.startsWith("-")) {
                     throw new IllegalArgumentException("--repo needs a repository name");
                 }
             } else {

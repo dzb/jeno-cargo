@@ -105,8 +105,7 @@ final class JenoUploads {
 
     /** Whether a URL would put the bearer token on an unencrypted LAN. */
     static boolean isCleartextNonLoopback(String url) {
-        return url != null && url.startsWith("http://")
-                && !Repository.isLoopbackHttp(url);
+        return Repository.isCleartextHttp(url) && !Repository.isLoopbackHttp(url);
     }
 
     /**

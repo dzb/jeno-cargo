@@ -66,13 +66,28 @@ public final class Paths {
     }
 
     private static Path cacheHome(Map<String, String> env, Path home) {
-        String xdg = env.get("XDG_CACHE_HOME");
-        return xdg == null || xdg.isBlank() ? home.resolve(".cache") : Path.of(xdg);
+        return xdgOr(env.get("XDG_CACHE_HOME"), home.resolve(".cache"));
     }
 
     private static Path stateHome(Map<String, String> env, Path home) {
-        String xdg = env.get("XDG_STATE_HOME");
-        return xdg == null || xdg.isBlank() ? home.resolve(".local/state") : Path.of(xdg);
+        return xdgOr(env.get("XDG_STATE_HOME"), home.resolve(".local/state"));
+    }
+
+    /**
+     * An XDG base-directory value, or {@code fallback}. The XDG spec says
+     * relative and malformed values must be ignored, not resolved against the
+     * current working directory (which would make cache paths move with cwd).
+     */
+    static Path xdgOr(String value, Path fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            Path path = Path.of(value);
+            return path.isAbsolute() ? path : fallback;
+        } catch (java.nio.file.InvalidPathException e) {
+            return fallback;
+        }
     }
 
     public static Path store() {

@@ -50,6 +50,12 @@ class ReadAuthTest {
                 "a port-specific credential must not leak to another port");
         assertNull(ReadAuth.bearerFor("http://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"),
                 "a read token must not cross public cleartext without explicit opt-in");
+        assertNull(ReadAuth.bearerFor(
+                        "HTTP://nexus.example/repository/lib/1.0.0/lib-1.0.0.jar"),
+                "scheme casing must not bypass the cleartext guard");
+        assertEquals("loopback-token", ReadAuth.bearerFor(
+                        "HTTP://127.0.0.1:1234/repository/lib/1.0.0/lib-1.0.0.jar"),
+                "uppercase loopback HTTP is still loopback");
         assertNull(ReadAuth.bearerFor("https://other.example/lib/1.0.0/lib-1.0.0.jar"),
                 "credentials are bound to the configured host");
         assertEquals("Basic YWxpY2U6c2VjcmV0",
@@ -84,5 +90,26 @@ class ReadAuthTest {
         IllegalArgumentException host = assertThrows(IllegalArgumentException.class,
                 () -> ReadAuth.tokenFor("https://nexus.example/lib.jar"));
         assertTrue(host.getMessage().contains("host[:port]"), host.getMessage());
+
+        Files.writeString(credentials, """
+            [hosts."nexus.example"]
+            typo = "secret"
+            """);
+        ReadAuth.reloadForTesting();
+        IllegalArgumentException key = assertThrows(IllegalArgumentException.class,
+                () -> ReadAuth.tokenFor("https://nexus.example/lib.jar"));
+        assertTrue(key.getMessage().contains("is not a key"), key.getMessage());
+
+        Files.writeString(credentials, """
+            [hosts."Example.example"]
+            token = "one"
+            [hosts."example.example"]
+            token = "two"
+            """);
+        ReadAuth.reloadForTesting();
+        IllegalArgumentException duplicate = assertThrows(IllegalArgumentException.class,
+                () -> ReadAuth.tokenFor("https://example.example/lib.jar"));
+        assertTrue(duplicate.getMessage().contains("declared more than once"),
+                duplicate.getMessage());
     }
 }

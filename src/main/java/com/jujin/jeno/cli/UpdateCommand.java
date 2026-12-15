@@ -125,6 +125,11 @@ public final class UpdateCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "upgrade takes --check only — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         boolean checkOnly = false;
         boolean json = args.contains("--json");

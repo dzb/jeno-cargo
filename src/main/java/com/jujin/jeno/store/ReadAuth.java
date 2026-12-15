@@ -84,7 +84,7 @@ public final class ReadAuth {
         // Do not leak credentials to a cleartext non-loopback host unless the
         // operator explicitly opts in. Read URLs can come from a descriptor and
         // have no manifest repository entry to bind the policy to.
-        if (url.startsWith("http://") && !Repository.isLoopbackHttp(url)
+        if (Repository.isCleartextHttp(url) && !Repository.isLoopbackHttp(url)
                 && !allowInsecureToken
                 && !"1".equals(System.getenv("JENO_ALLOW_INSECURE_READ_TOKEN"))) {
             return null;
@@ -172,10 +172,8 @@ public final class ReadAuth {
         if (environment != null && !environment.isBlank()) {
             return Path.of(environment);
         }
-        String xdg = System.getenv("XDG_CONFIG_HOME");
-        Path config = xdg == null || xdg.isBlank()
-                ? Path.of(System.getProperty("user.home"), ".config")
-                : Path.of(xdg);
+        Path config = Paths.xdgOr(System.getenv("XDG_CONFIG_HOME"),
+                Path.of(System.getProperty("user.home"), ".config"));
         return config.resolve("jeno").resolve("credentials.toml");
     }
 
@@ -217,6 +215,19 @@ public final class ReadAuth {
             if (!(entry.getValue() instanceof Map<?, ?> fields)) {
                 throw new IllegalArgumentException(file + ": hosts." + host + " must be a table");
             }
+            for (Object key : fields.keySet()) {
+                if (!key.equals("token") && !key.equals("token-env")
+                        && !key.equals("username") && !key.equals("username-env")
+                        && !key.equals("password") && !key.equals("password-env")) {
+                    throw new IllegalArgumentException(file + ": hosts." + host + "." + key
+                            + " is not a key — allowed: token, token-env, username, "
+                            + "username-env, password, password-env");
+                }
+            }
+            if (result.containsKey(host)) {
+                throw new IllegalArgumentException(file + ": hosts." + host
+                        + " is declared more than once");
+            }
             String token = string(fields.get("token"), file, host, "token");
             String tokenEnv = string(fields.get("token-env"), file, host, "token-env");
             String username = string(fields.get("username"), file, host, "username");
@@ -239,15 +250,6 @@ public final class ReadAuth {
                     || basic && !(nonBlank(password) || nonBlank(passwordEnv))) {
                 throw new IllegalArgumentException(file + ": hosts." + host
                         + " basic credentials need username and password");
-            }
-            for (Object key : fields.keySet()) {
-                if (!key.equals("token") && !key.equals("token-env")
-                        && !key.equals("username") && !key.equals("username-env")
-                        && !key.equals("password") && !key.equals("password-env")) {
-                    throw new IllegalArgumentException(file + ": hosts." + host + "." + key
-                            + " is not a key — allowed: token, token-env, username, "
-                            + "username-env, password, password-env");
-                }
             }
             result.put(host, new Credential(token, tokenEnv, username, usernameEnv,
                     password, passwordEnv));

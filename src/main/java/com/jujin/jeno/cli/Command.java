@@ -137,4 +137,13 @@ public interface Command {
         combined.addAll(passthrough);
         return execute(combined);
     }
+
+    /**
+     * The usage message when an option-looking token appears after {@code --}.
+     * The runner never lets such a token become a command flag; commands that
+     * do not pass their tail through own the rejection wording.
+     */
+    default String terminatedOptionMessage(List<String> args, String arg) {
+        return name() + " does not accept option '" + arg + "' after --";
+    }
 }

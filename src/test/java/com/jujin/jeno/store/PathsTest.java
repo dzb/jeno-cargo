@@ -57,4 +57,17 @@ class PathsTest {
                 "a directory that does not exist yet moves to XDG");
         assertEquals(home.resolve(".jeno/locks"), layout.locks(), "the old locks win");
     }
+
+    @Test
+    void relativeOrMalformedXdgEntriesAreIgnored() {
+        var layout = Paths.resolve(
+                Map.of("XDG_CACHE_HOME", "relative/cache",
+                        "XDG_STATE_HOME", "relative/state"),
+                home);
+
+        assertEquals(home.resolve(".cache/jeno/store"), layout.store(),
+                "a relative XDG path must not resolve against the current directory");
+        assertEquals(home.resolve(".cache/jeno/sources"), layout.sources());
+        assertEquals(home.resolve(".local/state/jeno/locks"), layout.locks());
+    }
 }

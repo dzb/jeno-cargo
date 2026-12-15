@@ -70,6 +70,11 @@ public final class DoctorCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "doctor takes no arguments — got '" + arg + "'";
+    }
+
+    @Override
     public int execute(List<String> args) {
         boolean json = args.contains("--json");
         for (String arg : args) {

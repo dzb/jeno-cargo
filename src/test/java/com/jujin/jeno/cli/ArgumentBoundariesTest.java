@@ -99,6 +99,31 @@ class ArgumentBoundariesTest {
     }
 
     @Test
+    void theTerminatorDoesNotTurnAnOptionIntoACommandSwitch() {
+        CommandRunner runner = new CommandRunner(List.of(new BuildCommand(store, project)));
+
+        Result result = run(runner, "build", "--", "--json");
+
+        assertEquals(2, result.exit(), "the tail is a positional argument to build");
+        assertEquals("", result.out(), "--json after -- must not enable JSON output");
+        assertTrue(result.err().contains("build takes no arguments"), result.err());
+    }
+
+    @Test
+    void helpBeforeTheTerminatorStillWins() {
+        CommandRunner runner = new CommandRunner(List.of(
+                new BuildCommand(store, project), new RunCommand(store, project)));
+
+        Result build = run(runner, "build", "--help", "--", "ignored");
+        assertEquals(0, build.exit(), build.err());
+        assertTrue(build.out().contains("usage: jeno build"), build.out());
+
+        Result run = run(runner, "run", "--help", "--", "ignored");
+        assertEquals(0, run.exit(), run.err());
+        assertTrue(run.out().contains("usage: jeno run"), run.out());
+    }
+
+    @Test
     void topLevelHelpIsNotAnErrorButRunOwnsItsHelp() {
         Result help = run(new CommandRunner(List.of()), "--help");
 

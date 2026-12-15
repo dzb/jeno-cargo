@@ -34,6 +34,9 @@ class OfflineFlagTest {
         if (System.getenv("JENO_ALLOW_INSECURE_TOKEN") == null) {
             assertFalse(JenoUploads.tokenMayCrossCleartext(
                     "http://192.168.1.39:8080/", false));
+            assertFalse(JenoUploads.tokenMayCrossCleartext(
+                    "HTTP://192.168.1.39:8080/", false),
+                    "scheme casing must not bypass the cleartext guard");
         }
         assertTrue(JenoUploads.tokenMayCrossCleartext(
                 "http://192.168.1.39:8080/", true));
@@ -41,6 +44,8 @@ class OfflineFlagTest {
                 "https://repo.example/", false));
         assertTrue(JenoUploads.tokenMayCrossCleartext(
                 "http://127.0.0.1:8080/", false));
+        assertTrue(JenoUploads.tokenMayCrossCleartext(
+                "HTTP://127.0.0.1:8080/", false));
     }
 
     @Test

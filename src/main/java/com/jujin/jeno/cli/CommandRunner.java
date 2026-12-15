@@ -126,7 +126,7 @@ public final class CommandRunner {
             json = false;  // text wins regardless of output-flag position
         }
 
-        if (help || localHelp(rest, passthrough)) {
+        if (help || localHelp(rest)) {
             if (json) {
                 CommandCatalog.printCommand(command);
             } else {
@@ -185,6 +185,25 @@ public final class CommandRunner {
             }
         }
 
+        // After --, option-looking tokens are ordinary positional arguments: a
+        // strict command must reject them, never reinterpret them as its own
+        // switches (--json, --yes, --force, --check, ...).
+        if (!command.passThroughArguments() && !passthrough.isEmpty()) {
+            for (String arg : passthrough) {
+                if (arg.startsWith("-") && arg.length() > 1) {
+                    String message = command.terminatedOptionMessage(
+                            List.copyOf(rest), arg);
+                    if (json) {
+                        CommandCatalog.printError(command.name(), 2, "USAGE", message,
+                                List.of(args), offline);
+                    } else {
+                        System.err.println(Ui.errPrefix() + message);
+                    }
+                    return 2;
+                }
+            }
+        }
+
         JsonResult.begin();
         int exit;
         try {
@@ -222,11 +241,12 @@ public final class CommandRunner {
         return exit;
     }
 
-    /** True when {@code --help} is the only non-JSON option before the terminator. */
-    private static boolean localHelp(List<String> rest, List<String> passthrough) {
-        if (!passthrough.isEmpty()) {
-            return false;  // after --, --help belongs to the command/program
-        }
+    /**
+     * True when {@code --help} is the only non-JSON option before the
+     * terminator. {@code rest} already excludes everything after {@code --}, so
+     * a tail after the terminator cannot suppress help requested before it.
+     */
+    private static boolean localHelp(List<String> rest) {
         boolean seen = false;
         for (String arg : rest) {
             if (arg.equals("--help") || arg.equals("-h")) {

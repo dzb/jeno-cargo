@@ -93,10 +93,8 @@ public final class SourceMirrors {
         if (environment != null && !environment.isBlank()) {
             return Path.of(environment);
         }
-        String xdg = System.getenv("XDG_CONFIG_HOME");
-        Path config = xdg == null || xdg.isBlank()
-                ? Path.of(System.getProperty("user.home"), ".config")
-                : Path.of(xdg);
+        Path config = Paths.xdgOr(System.getenv("XDG_CONFIG_HOME"),
+                Path.of(System.getProperty("user.home"), ".config"));
         return config.resolve("jeno").resolve("mirrors.toml");
     }
 
@@ -148,6 +146,14 @@ public final class SourceMirrors {
                 throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
                         + " must be an http:// or https:// URL");
             }
+            if (prefixUri.getRawQuery() != null || prefixUri.getRawFragment() != null) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " must not contain a query or fragment — it is concatenated as a path prefix");
+            }
+            if (byPrefix.containsKey(prefix)) {
+                throw new IllegalArgumentException(file + ": mirrors." + rawPrefix
+                        + " duplicates the mirror prefix " + prefix);
+            }
             List<String> replacements = replacements(entry.getValue(), file, rawPrefix);
             byPrefix.put(prefix, new Rule(prefix, replacements));
         }
@@ -197,6 +203,10 @@ public final class SourceMirrors {
             if (uri.getRawUserInfo() != null) {
                 throw new IllegalArgumentException(file + ": mirrors." + key
                         + " must not embed credentials — use credentials.toml");
+            }
+            if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                throw new IllegalArgumentException(file + ": mirrors." + key
+                        + " must not contain a query or fragment — it is concatenated as a path prefix");
             }
             result.add(mirror);
         }

@@ -84,6 +84,11 @@ public final class CleanCommand implements Command {
     }
 
     @Override
+    public String terminatedOptionMessage(List<String> args, String arg) {
+        return "unknown clean option '" + arg + "' — use --target or --dist";
+    }
+
+    @Override
     public int execute(List<String> args) {
         boolean json = args.contains("--json");
         List<String> cleaned = args.stream().filter(arg -> !arg.equals("--json")).toList();

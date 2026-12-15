@@ -996,6 +996,57 @@ class ProjectReaderTest {
     }
 
     @Test
+    void overridesMustBeConcreteLiteralVersions() {
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [overrides]
+            "com.example:lib" = "[1.0,2.0)"
+            """, "version ranges are not supported");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [overrides]
+            "com.example:lib" = "${lib.version}"
+            """, "versions are literal");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [overrides]
+            "com.example:lib" = "1.0.0-SNAPSHOT"
+            """, "snapshot versions are not supported");
+    }
+
+    @Test
+    void processorCoordinatesMustHaveExactlyThreeSegments() {
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build]
+            processors = ["com.example:proc:1.0.0:extra"]
+            """, "must be group:artifact:version");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build]
+            processors = ["com.example:proc:"]
+            """, "must be group:artifact:version");
+    }
+
+    @Test
     void theDepthBudgetIsBoundedOneTo255() {
         assertRejects("""
             [project]
