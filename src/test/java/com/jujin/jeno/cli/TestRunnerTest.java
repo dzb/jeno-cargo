@@ -389,6 +389,112 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     }
 
     @Test
+    void projectOwnedJunitWithoutLauncherExplainsTheMissingRuntime(@TempDir Path storeDir)
+            throws Exception {
+        project();
+        Files.writeString(dir.resolve("src/test/java/demo/JupiterTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            public class JupiterTests {
+                @Test
+                void ok() {}
+            }
+            """);
+        lockWithoutLauncher(storeDir);
+
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            exit = new TestCommand(new ArtifactStore(storeDir), dir)
+                    .execute(List.of("--json"));
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+        }
+
+        String message = err.toString(StandardCharsets.UTF_8);
+        assertEquals(1, exit, out.toString(StandardCharsets.UTF_8) + message);
+        assertTrue(message.contains("JUnit Jupiter tests need a complete JUnit runtime"),
+                message);
+        assertTrue(message.contains("junit-platform-launcher"), message);
+        assertTrue(message.contains("junit-jupiter-engine"), message);
+        assertTrue(message.contains("[deps-dev]"), message);
+        assertTrue(message.contains("jeno lock"), message);
+        assertFalse(message.contains("NoClassDefFoundError"), message);
+    }
+
+    @Test
+    void jenoTestOnlySuiteStillRunsWithoutJunitLauncher(@TempDir Path storeDir)
+            throws Exception {
+        project();
+        Files.writeString(dir.resolve("src/test/java/demo/Tests.java"), """
+            package demo;
+
+            import com.jujin.jeno.test.JenoTest;
+
+            public class Tests {
+                @JenoTest
+                void ok() {}
+            }
+            """);
+        lockWithoutLauncher(storeDir);
+
+        assertEquals(0, new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of()),
+                "a project that only uses @JenoTest does not need the JUnit Platform launcher");
+    }
+
+    /**
+     * Pins the JUnit compile/engine jars from vendor but deliberately omits
+     * junit-platform-launcher, matching a project that only declared the
+     * junit-jupiter aggregator in [deps-dev].
+     */
+    private void lockWithoutLauncher(Path storeDir) throws IOException {
+        String[][] jars = {
+                {"org.apiguardian:apiguardian-api", "1.1.2",
+                        "org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar"},
+                {"org.opentest4j:opentest4j", "1.3.0",
+                        "org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"},
+                {"org.junit.jupiter:junit-jupiter-api", "6.1.3",
+                        "org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar"},
+                {"org.junit.jupiter:junit-jupiter-engine", "6.1.3",
+                        "org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar"},
+                {"org.junit.platform:junit-platform-commons", "6.1.3",
+                        "org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar"},
+                {"org.junit.platform:junit-platform-engine", "6.1.3",
+                        "org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"}
+        };
+        Files.createDirectories(storeDir);
+        StringBuilder lock = new StringBuilder();
+        for (String[] entry : jars) {
+            Path jar = Path.of("vendor").resolve(entry[2]);
+            String sha = ArtifactStore.sha256(jar);
+            Path stored = storeDir.resolve(sha + ".jar");
+            if (!Files.exists(stored)) {
+                Files.copy(jar, stored);
+            }
+            lock.append("""
+                [[artifacts]]
+                id = "%s"
+                version = "%s"
+                source = "central"
+                url = "https://repo.maven.apache.org/maven2/%s"
+                sha256 = "%s"
+                depth = 1
+                scope = "dev"
+
+                """.formatted(entry[0], entry[1], entry[2], sha));
+        }
+        Files.writeString(dir.resolve("jeno.lock"), lock.toString());
+    }
+
+    @Test
     void shippedToolchainIsSkippedWhenTheClosureDeclaresJUnit(@TempDir Path storeDir)
             throws Exception {
         Path runtime = dir.resolve("dist/lib/jeno.jar");

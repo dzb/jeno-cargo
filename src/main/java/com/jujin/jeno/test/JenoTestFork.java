@@ -56,7 +56,7 @@ public final class JenoTestFork {
         Path resultsDir = args.length > 1 ? Path.of(args[1]) : null;
 
         List<Class<?>> mjTests = new ArrayList<>();
-        List<DiscoverySelector> jupiterTests = new ArrayList<>();
+        List<Class<?>> jupiterTests = new ArrayList<>();
 
         try (Stream<Path> stream = Files.walk(testClasses)) {
             for (Path classFile : stream.filter(Files::isRegularFile)
@@ -72,7 +72,7 @@ public final class JenoTestFork {
                         mjTests.add(loaded);
                     }
                     if (!Modifier.isAbstract(loaded.getModifiers()) && isJupiterCandidate(loaded)) {
-                        jupiterTests.add(DiscoverySelectors.selectClass(loaded));
+                        jupiterTests.add(loaded);
                     }
                 } catch (ClassNotFoundException | NoClassDefFoundError ignored) {
                     // companion class or unresolvable — skip
@@ -112,19 +112,28 @@ public final class JenoTestFork {
 
         // ---- JUnit Platform runner ----
         if (!jupiterTests.isEmpty()) {
-            LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
-                    .selectors(jupiterTests)
-                    .build();
-            SummaryGeneratingListener listener = new SummaryGeneratingListener();
-            XmlListener reporter = new XmlListener(cases);
-            LauncherFactory.create().execute(request, listener, reporter);
+            try {
+                List<DiscoverySelector> selectors = new ArrayList<>();
+                for (Class<?> type : jupiterTests) {
+                    selectors.add(DiscoverySelectors.selectClass(type));
+                }
+                LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
+                        .selectors(selectors)
+                        .build();
+                SummaryGeneratingListener listener = new SummaryGeneratingListener();
+                XmlListener reporter = new XmlListener(cases);
+                LauncherFactory.create().execute(request, listener, reporter);
 
-            var summary = listener.getSummary();
-            summary.getFailures().forEach(failure ->
-                    System.out.println("  FAIL " + failure.getTestIdentifier().getDisplayName()
-                            + ": " + failure.getException()));
-            passed += (int) summary.getTestsSucceededCount();
-            failed += (int) summary.getTotalFailureCount();
+                var summary = listener.getSummary();
+                summary.getFailures().forEach(failure ->
+                        System.out.println("  FAIL " + failure.getTestIdentifier().getDisplayName()
+                                + ": " + failure.getException()));
+                passed += (int) summary.getTestsSucceededCount();
+                failed += (int) summary.getTotalFailureCount();
+            } catch (NoClassDefFoundError missing) {
+                reportMissingJunitRuntime(missing);
+                System.exit(1);
+            }
         }
         long skipped = cases.stream().filter(TestReports.Case::skipped).count();
 
@@ -149,6 +158,22 @@ public final class JenoTestFork {
                         HierarchyTraversalMode.TOP_DOWN).isEmpty()
                 || !ReflectionSupport.findNestedClasses(type, nested ->
                         AnnotationSupport.isAnnotated(nested, org.junit.jupiter.api.Nested.class)).isEmpty();
+    }
+
+    /**
+     * A project that declares junit-jupiter-api in jeno.lock owns its JUnit
+     * version, so jeno does not inject the built-in toolchain. The Jupiter
+     * aggregator omits the platform launcher; explain the missing runtime
+     * instead of leaking a raw NoClassDefFoundError.
+     */
+    private static void reportMissingJunitRuntime(NoClassDefFoundError missing) {
+        System.err.println("Jeno: JUnit Jupiter tests need a complete JUnit runtime on the test classpath");
+        System.err.println("Jeno:   missing class: " + missing.getMessage());
+        System.err.println("Jeno:   when jeno.lock declares org.junit.jupiter:junit-jupiter-api, "
+                + "the project owns the JUnit version and jeno skips its built-in toolchain");
+        System.err.println("Jeno:   add \"org.junit.platform:junit-platform-launcher\" and "
+                + "\"org.junit.jupiter:junit-jupiter-engine\" to [deps-dev] at matching versions, "
+                + "then run jeno lock");
     }
 
     private static Throwable unwrapInvocation(Throwable failure) {

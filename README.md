@@ -163,6 +163,16 @@ metadata in `[toolchain]` marks those same artifacts as test machinery, so
 `jeno bundle --toolchain` ships them under `lib/toolchain/` instead of merging
 them into the launcher jar.
 
+`jeno test` injects its built-in JUnit toolchain only when the lock closure does
+not already contain `org.junit.jupiter:junit-jupiter-api`. Declaring that API
+(including through the `org.junit.jupiter:junit-jupiter` aggregator) means the
+project owns the JUnit version, so `[deps-dev]` must also include
+`org.junit.platform:junit-platform-launcher` and
+`org.junit.jupiter:junit-jupiter-engine` at matching versions — the aggregator
+does not bring in the launcher. If the project-owned runtime is incomplete,
+`jeno test` reports the missing class and the artifacts to add instead of only
+exposing a raw linkage error.
+
 ## Quick start
 
 ```bash
