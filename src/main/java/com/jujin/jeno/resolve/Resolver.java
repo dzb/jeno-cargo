@@ -432,7 +432,9 @@ public final class Resolver {
             } catch (PomException | ProjectException e) {
                 throw new ResolveException(e.getMessage(), e);
             } catch (RuntimeException e) {
-                throw new ResolveException("unable to read the metadata of " + id + "@" + version, e);
+                String detail = e.getMessage();
+                throw new ResolveException("unable to read the metadata of " + id + "@" + version
+                        + (detail == null || detail.isBlank() ? "" : " — " + detail), e);
             }
         }
 

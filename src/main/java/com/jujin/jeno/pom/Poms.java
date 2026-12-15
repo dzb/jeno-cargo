@@ -105,7 +105,8 @@ public final class Poms {
         try {
             xml = source.pomXml(groupId, artifactId, version, repositoryBase);
         } catch (RuntimeException e) {
-            throw new PomException("unable to fetch the pom for " + self, e);
+            throw new PomException("unable to fetch the pom for " + self
+                    + messageSuffix(e), e);
         }
         if (xml == null) {
             throw new PomException("no pom for " + self + " was found on the source");
@@ -119,7 +120,8 @@ public final class Poms {
         } catch (PomException e) {
             throw new PomException("cannot decode the pom for " + self + ": " + e.getMessage(), e);
         } catch (RuntimeException e) {
-            throw new PomException("unable to read the pom for " + self, e);
+            throw new PomException("unable to read the pom for " + self
+                    + messageSuffix(e), e);
         }
 
         Effective parent = null;
@@ -567,6 +569,11 @@ public final class Poms {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String messageSuffix(Throwable failure) {
+        String message = failure == null ? null : failure.getMessage();
+        return message == null || message.isBlank() ? "" : " — " + message;
     }
 
     /**

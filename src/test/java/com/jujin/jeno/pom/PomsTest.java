@@ -999,6 +999,17 @@ class PomsTest {
     }
 
     @Test
+    void aFetchFailureKeepsTheUnderlyingReason() {
+        PomException ex = assertThrows(PomException.class, () -> Poms.decode(
+                "com.example", "lib", "1.0.0", "https://repo.maven.apache.org/maven2/",
+                (group, artifact, version, base) -> {
+                    throw new IllegalStateException("upstream answered 503");
+                }));
+        assertTrue(ex.getMessage().contains("com.example:lib:1.0.0"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("upstream answered 503"), ex.getMessage());
+    }
+
+    @Test
     void malformedXmlFailsWithTheArtifactNamed() {
         PomException ex = assertThrows(PomException.class, () ->
                 Poms.decode("org.example", "broken", "1.0.0", "https://repo.maven.apache.org/maven2/", source(

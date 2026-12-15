@@ -352,7 +352,7 @@ public final class ArtifactStore {
             return null;
         }
         Path target = root.resolve(indexed + "." + kind.extension());
-        if (!Files.exists(target)) {
+        if (!Files.isRegularFile(target)) {
             return null;
         }
         try {
@@ -379,7 +379,13 @@ public final class ArtifactStore {
     }
 
     private byte[] fetch(String url) {
-        List<String> candidates = SourceMirrors.candidates(url);
+        List<String> candidates;
+        try {
+            candidates = SourceMirrors.candidates(url);
+        } catch (RuntimeException e) {
+            throw new StoreException("cannot resolve a mirror for " + url + " — "
+                    + e.getMessage(), e);
+        }
         StoreException last = null;
         for (String candidate : candidates) {
             try {
@@ -418,10 +424,16 @@ public final class ArtifactStore {
             throw new StoreException("only https, file: and private-network http URLs are "
                     + "fetched, got " + url);
         }
+        String authorization;
+        try {
+            authorization = ReadAuth.authorizationFor(url);
+        } catch (IllegalArgumentException e) {
+            throw new StoreException("cannot read credentials for " + url + " — "
+                    + e.getMessage(), e);
+        }
         try {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri)
                     .timeout(requestTimeout()).GET();
-            String authorization = ReadAuth.authorizationFor(url);
             if (authorization != null) {
                 request.header("Authorization", authorization);
             }
@@ -435,7 +447,8 @@ public final class ArtifactStore {
         } catch (IOException e) {
             throw new StoreException("download failed: " + url, e);
         } catch (IllegalArgumentException e) {
-            throw new StoreException("invalid URL " + url + ": " + e.getMessage(), e);
+            throw new StoreException("invalid HTTP request for " + url + ": "
+                    + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new StoreException("download interrupted: " + url, e);
