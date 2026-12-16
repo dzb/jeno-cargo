@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +18,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -1030,6 +1032,72 @@ class UpdateTest {
         assertTrue(viaAlias.contains("usage: jeno upgrade"), viaAlias);
         assertTrue(viaName.contains("usage: jeno upgrade"), viaName);
         assertTrue(viaName.contains("(also: update)"), viaName);
+    }
+
+    @Test
+    void aRateLimitedCheckExplainsTheLimitAndHowToRaiseIt(@TempDir Path home) throws Exception {
+        // GitHub answers 403 once the shared exit IP spends its 60 anonymous
+        // requests for the hour. The message must say that, not just "403".
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        long reset = System.currentTimeMillis() / 1000 + 15 * 60;
+        String[] userAgent = new String[1];
+        server.createContext("/repos/dzb/jeno-cargo/releases/latest", exchange -> {
+            userAgent[0] = exchange.getRequestHeaders().getFirst("User-Agent");
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.getResponseHeaders().add("X-RateLimit-Remaining", "0");
+            exchange.getResponseHeaders().add("X-RateLimit-Reset", String.valueOf(reset));
+            byte[] body = "{\"message\":\"API rate limit exceeded\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(403, body.length);
+            try (var out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        System.setProperty("jeno.update.api",
+                "http://localhost:" + server.getAddress().getPort()
+                        + "/repos/dzb/jeno-cargo/releases/latest");
+        System.setProperty("jeno.update.home", home.toString());
+        PrintStream original = System.err;
+        var errors = new ByteArrayOutputStream();
+        int exit;
+        try {
+            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+            exit = new UpdateCommand().execute(List.of("--check"));
+        } finally {
+            System.setErr(original);
+            server.stop(0);
+            System.clearProperty("jeno.update.api");
+            System.clearProperty("jeno.update.home");
+        }
+
+        String message = errors.toString(StandardCharsets.UTF_8);
+        assertEquals(1, exit, "a rate-limited check still fails");
+        assertTrue(message.contains("rate limit"),
+                "names the real cause: " + message);
+        assertTrue(message.contains("resets at"),
+                "says when the quota comes back: " + message);
+        assertTrue(message.contains("JENO_GITHUB_TOKEN"),
+                "names the way to raise the ceiling: " + message);
+        assertTrue(userAgent[0] != null && !userAgent[0].isBlank(),
+                "the request carries a User-Agent, as GitHub asks");
+    }
+
+    @Test
+    void theGitHubTokenIsOnlySentToGitHubHosts() throws Exception {
+        System.setProperty("jeno.github.token", "test-token");
+        try {
+            assertEquals("Bearer test-token",
+                    UpdateCommand.authorizationFor(URI.create(
+                            "https://api.github.com/repos/dzb/jeno-cargo/releases/latest")),
+                    "GitHub's API gets the token when one is configured");
+            assertNull(
+                    UpdateCommand.authorizationFor(URI.create(
+                            "https://gh-proxy.com/https://api.github.com/repos/dzb/jeno-cargo/releases/latest")),
+                    "a mirror must never receive the GitHub token");
+        } finally {
+            System.clearProperty("jeno.github.token");
+        }
     }
 
     private static String help(CommandRunner runner, String command) {
