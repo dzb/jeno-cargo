@@ -3,6 +3,7 @@ package com.jujin.jeno.cli;
 import com.jujin.freeway.commons.json.JsonUtils;
 import com.jujin.freeway.ioc.annotation.Inject;
 import com.jujin.jeno.store.ArtifactStore;
+import com.jujin.jeno.store.ReadAuth;
 
 import java.io.IOException;
 import java.net.URI;
@@ -12,7 +13,11 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -76,6 +81,79 @@ public final class UpdateCommand implements Command {
      */
     private static String releasesApi() {
         return System.getProperty("jeno.update.api", RELEASES_API_DEFAULT);
+    }
+
+    /**
+     * The release-check request. Sends a User-Agent (GitHub asks for a
+     * descriptive one) and attaches a token when one is configured for this
+     * host — without one, GitHub answers 403 as soon as the shared exit IP has
+     * spent its 60 anonymous requests for the hour.
+     */
+    private static HttpRequest releaseCheckRequest() {
+        URI uri = URI.create(releasesApi());
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+                .timeout(requestTimeout())
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "jeno/" + Jeno.VERSION)
+                .GET();
+        String authorization = authorizationFor(uri);
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        return builder.build();
+    }
+
+    /**
+     * Credentials for the release-check URL. An explicit per-host entry in
+     * credentials.toml wins; GitHub's own API falls back to
+     * JENO_GITHUB_TOKEN (or -Djeno.github.token). Mirrors never receive the
+     * GitHub token: only github.com and api.github.com are trusted with it.
+     */
+    static String authorizationFor(URI uri) {
+        String configured = ReadAuth.authorizationFor(uri.toString());
+        if (configured != null) {
+            return configured;
+        }
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        if (!"api.github.com".equals(host) && !"github.com".equals(host)) {
+            return null;
+        }
+        String token = GitHubReleases.token();
+        return token == null || token.isBlank() ? null : "Bearer " + token;
+    }
+
+    /**
+     * A 403 from GitHub's API is nearly always the anonymous rate limit, not a
+     * permission problem: say so, say when it resets, and name the fix.
+     * Secondary (abuse) limits come with Retry-After; those get their own line.
+     */
+    static String checkFailureMessage(HttpResponse<?> response) {
+        int status = response.statusCode();
+        if (status == 403 || status == 429) {
+            String remaining = response.headers().firstValue("x-ratelimit-remaining").orElse(null);
+            String reset = response.headers().firstValue("x-ratelimit-reset").orElse(null);
+            if ("0".equals(remaining) && reset != null) {
+                try {
+                    long resetEpoch = Long.parseLong(reset.trim());
+                    long waitMinutes = Math.max(0,
+                            (resetEpoch - System.currentTimeMillis() / 1000 + 59) / 60);
+                    String clock = DateTimeFormatter.ofPattern("HH:mm")
+                            .format(Instant.ofEpochSecond(resetEpoch).atZone(ZoneId.systemDefault()));
+                    return "cannot check for updates — GitHub API rate limit exceeded "
+                            + "(unauthenticated requests: 60/hour); resets at " + clock
+                            + " (in " + waitMinutes + " min). "
+                            + "Set JENO_GITHUB_TOKEN to raise the limit to 5000/hour";
+                } catch (NumberFormatException ignored) {
+                    // fall through to the generic 403 message
+                }
+            }
+            String retryAfter = response.headers().firstValue("retry-after").orElse(null);
+            if (retryAfter != null) {
+                return "cannot check for updates — GitHub asked to slow down; retry after "
+                        + retryAfter + "s";
+            }
+        }
+        return "cannot check for updates (GitHub answered " + status + ")";
     }
 
     @Override
@@ -144,12 +222,9 @@ public final class UpdateCommand implements Command {
         boolean legacyLayout = false;
         try {
             HttpResponse<String> response = http.send(
-                    HttpRequest.newBuilder(URI.create(releasesApi()))
-                            .timeout(requestTimeout()).GET().build(),
-                    HttpResponse.BodyHandlers.ofString());
+                    releaseCheckRequest(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
-                return fail(json, 1, "UPDATE_CHECK_FAILED",
-                        "cannot check for updates (GitHub answered " + response.statusCode() + ")");
+                return fail(json, 1, "UPDATE_CHECK_FAILED", checkFailureMessage(response));
             }
             var map = JsonUtils.parseObject(response.body()).toMap();
             releaseMap = map;
