@@ -93,6 +93,32 @@ class WorkspaceOrchestrationTest {
     }
 
     @Test
+    void workspaceTasksRunFromTheRootWithEnvAndArguments() throws Exception {
+        Files.writeString(root.resolve("jeno.ws.toml"), """
+            [ws]
+            modules = ["libs/core", "apps/web"]
+
+            [ws.tasks]
+            verify = "echo $1 > task-arg.txt && printenv JENO_WS_ROOT > task-root.txt && printenv JENO_WS_FILE > task-file.txt"
+            """);
+        RunCommand runCommand = new RunCommand(store, root);
+
+        Result result = run(root, runCommand, List.of("verify", "arg-one"));
+
+        assertEquals(0, result.exit(), result.err());
+        assertEquals("arg-one", Files.readString(root.resolve("task-arg.txt")).strip());
+        assertEquals(root.toRealPath().toString(),
+                Path.of(Files.readString(root.resolve("task-root.txt")).strip()).toRealPath()
+                        .toString());
+        assertEquals(root.resolve("jeno.ws.toml").toRealPath(),
+                Path.of(Files.readString(root.resolve("task-file.txt")).strip()).toRealPath());
+
+        Result unknown = run(root, new RunCommand(store, root), List.of("no-such-task"));
+        assertEquals(2, unknown.exit());
+        assertTrue(unknown.err().contains("verify"), unknown.err());
+    }
+
+    @Test
     void theRootBuildsDependenciesFirstDespiteTheFileOrder() {
         Result result = run(root, new BuildCommand(store, root), List.of());
 

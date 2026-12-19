@@ -131,6 +131,16 @@ public final class RunCommand implements Command {
 
     @Override
     public int execute(List<String> args, List<String> passthrough) {
+        Workspaces.Workspace workspaceRoot;
+        try {
+            workspaceRoot = Workspaces.rootAt(projectDir).orElse(null);
+        } catch (Workspaces.WorkspaceException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
+            return 1;
+        }
+        if (workspaceRoot != null && !hasModuleOption(args)) {
+            return runWorkspaceTask(workspaceRoot, args, passthrough);
+        }
         Integer workspace = WorkspaceRun.requireModule(projectDir, args, true,
                 (dir, rest) -> new RunCommand(store, dir).execute(rest, passthrough));
         if (workspace != null) {
@@ -194,6 +204,70 @@ public final class RunCommand implements Command {
         command.add(target);
         command.addAll(rest);
         return exec(command, null, "jeno run");
+    }
+
+    // ------------------------------------------------------------------
+    // [ws.tasks] — workspace-root shell tasks
+    // ------------------------------------------------------------------
+
+    private int runWorkspaceTask(Workspaces.Workspace workspace, List<String> args,
+                                 List<String> passthrough) {
+        String target;
+        List<String> rest = new ArrayList<>();
+        if (!args.isEmpty()) {
+            if (args.getFirst().startsWith("-") && !args.getFirst().equals("-")) {
+                System.err.println(Ui.errPrefix() + "unknown run option '" + args.getFirst()
+                        + "' — put jeno flags before the target, and task arguments after it"
+                        + " or after --");
+                return 2;
+            }
+            target = args.getFirst();
+            rest.addAll(args.subList(1, args.size()));
+            rest.addAll(passthrough);
+        } else if (!passthrough.isEmpty()) {
+            target = passthrough.getFirst();
+            rest.addAll(passthrough.subList(1, passthrough.size()));
+        } else {
+            target = null;
+        }
+        List<String> available = new ArrayList<>(workspace.tasks().keySet());
+        if (target == null || !workspace.tasks().containsKey(target)) {
+            String known = available.isEmpty() ? "(none)" : String.join(", ", available);
+            String message = "this directory is a workspace root — say which module:"
+                    + " --module <path>";
+            if (target != null && !target.isEmpty()) {
+                message += ", or run a workspace task from [ws.tasks] (available: " + known
+                        + ") — got '" + target + "'";
+            } else {
+                message += "; workspace tasks from [ws.tasks]: " + known;
+            }
+            System.err.println(Ui.errPrefix() + message);
+            return 2;
+        }
+        String script = workspace.tasks().get(target);
+        Map<String, String> environment = new LinkedHashMap<>();
+        environment.put("JENO_WS_ROOT", workspace.root().toString());
+        environment.put("JENO_WS_FILE", workspace.file().toAbsolutePath().normalize().toString());
+        List<String> command = new ArrayList<>();
+        command.add("sh");
+        command.add("-c");
+        command.add(script);
+        command.add(target);
+        command.addAll(rest);
+        return exec(command, environment, "jeno run workspace task '" + target + "'");
+    }
+
+    private static boolean hasModuleOption(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.equals("--module") || arg.startsWith("--module=")) {
+                return true;
+            }
+            if (!arg.startsWith("-") || arg.equals("-")) {
+                return false;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------

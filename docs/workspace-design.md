@@ -95,19 +95,26 @@ note: libs/core (1.2.1) is a local checkout — this artifact contains unpublish
 # jeno.ws.toml —— 工作区根目录
 [ws]
 modules = ["libs/core", "libs/util", "apps/web", "tools/cli"]
+
+[ws.tasks]
+verify = "jeno lock --check && jeno test && jeno package"
 ```
 
 - 路径相对工作区根;必须是目录且含 `jeno.toml`。
-- 查法:从当前目录向上找,取最近的一层;没有就是单模块(今天的行为)。
+- 查法:从当前目录向上找,取最近的一层;也可由 `JENO_WS_FILE` / `-Djeno.ws.file`
+  显式指定一个 workspace 文件(根为该文件父目录,优先于向上查找)。没有就是单模块(今天的行为)。
 - 工作区根目录不能同时是模块(既有 `jeno.toml` 又有 `jeno.ws.toml` → 报错)。
-- **只有 `modules`,没有任何策略字段。** 需要"放宽"的东西一律不该存在(§6.2)。
-- **本地文件,不提交。** git 归用户管,Jeno 不写 `.gitignore`、不检查它是否被跟踪。
+- **`modules` 之外只增加 `[ws.tasks]`**,没有任何策略/放宽字段(§6.2)。
+- **可提交、可由 CI 生成或指定。** git 归用户管,Jeno 不写 `.gitignore`、不检查它是否被跟踪;
+  提交进仓库即可被 CI 直接读取,也可在 CI 里用 `jeno init --ws` 生成,或用 `JENO_WS_FILE` 指向其他路径。
 - **生成方式**:`jeno init --ws [--force]`
   - 无参数时,从当前目录向下扫(深度上限 3,跳过 `target`/`.git`/`node_modules`),
     凡是含 `jeno.toml` 的目录都列进去;
   - 也可以显式给路径:`jeno init --ws libs/core apps/web`;
   - 已存在时需 `--force` 才覆盖;
   - 生成的顺序按路径字典序,不尝试推断拓扑序(那是运行期的事)。
+- **任务**:workspace 根目录下 `jeno run <task> [args...]` 经 `sh -c` 执行 `[ws.tasks]` 条目,
+  cwd = workspace 根,注入 `JENO_WS_ROOT` 与 `JENO_WS_FILE`;参数按 `$1`… 传入,退出码透传。
 
 ## 6. 语义
 

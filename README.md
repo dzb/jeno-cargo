@@ -888,15 +888,20 @@ Migration errors name the `mv` command to run, then `jeno lock`.
 
 ### Local workspaces
 
-`jeno.ws.toml` is a local file — do not commit it. `jeno init --ws` writes it from
-the module directories it finds (or from explicit paths); `[ws] modules = [...]`
-lists them. Inside a workspace, a lock row whose id is one of those modules
-resolves to that module's `target/classes` instead of the store jar, and a root
-directory runs `lock` / `build` / `test` / `package` / `bundle` / `clean` once
-per module in dependency order (`--module <path>` narrows it to one). A root
-refuses `jeno init` / `init --pom` (it must not become a project), and commands
-that act on one project — `add`, `remove`, `run`, `info`, `tree`, `why`,
-`classpath`, `publish`, `audit`, `outdated` — require `--module` there.
+`jeno.ws.toml` lists the modules (`[ws] modules = [...]`) and optional workspace
+root tasks (`[ws.tasks]`). It can be committed for CI, generated with
+`jeno init --ws` (scanning module directories or taking explicit paths), or
+supplied explicitly through `JENO_WS_FILE` / `-Djeno.ws.file` (the workspace root
+is the file's parent directory). At the root, `jeno run <task> [args...]` runs a
+`[ws.tasks]` shell command with `JENO_WS_ROOT` and `JENO_WS_FILE` set — a single
+entry point for whole-repository gates. Inside a workspace, a lock row whose id
+is one of those modules resolves to that module's `target/classes` instead of
+the store jar, and a root directory runs `lock` / `build` / `test` / `package` /
+`bundle` / `clean` once per module in dependency order (`--module <path>` narrows
+it to one). A root refuses `jeno init` / `init --pom` (it must not become a
+project), and commands that act on one project — `add`, `remove`, `run` (without
+a matching workspace task), `info`, `tree`, `why`, `classpath`, `publish`,
+`audit`, `outdated` — require `--module` there.
 
 The substitution happens where the classpath is assembled, so it is visible to
 `jeno build`, `jeno test`, `jeno run` and `jeno classpath`; the lockfile itself is
