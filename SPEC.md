@@ -290,8 +290,29 @@ Maven 必须显式写 `type = "maven"`。
 | `excludeTags` | 字符串数组 | 跳过带其中任一 JUnit `@Tag` 的 Jupiter 测试;排除优先于包含 |
 
 `include`/`exclude` 匹配对象是文件名或相对路径(surefire 的 `*Slow*` 写法可用)。
+
+`jvmArgs` 按声明顺序原样放在 fork 测试 JVM 的 `java` 命令行中、`-cp` 之前(JVM 旗标,
+不是程序参数);`env` 在继承的进程环境上覆盖注入,`JENO_COLOR=never` 仍由 Jeno 在最后
+设置以保证机器输出稳定。Jeno 不内建覆盖率、报告或阈值门禁,而是通过这两个键接入
+外部工具;相对路径继承 Jeno 进程的工作目录解析(单项目在项目根目录运行时即项目根目录,
+workspace 根目录编排时为该根目录)。例:用 `-javaagent` 挂
+JaCoCo 并在 `[test.env]` 注入测试环境(如 `JJ_HOME`):
+
+```toml
+[test]
+jvmArgs = ["-javaagent:tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar=destfile=target/jacoco.exec"]
+
+[test.env]
+JJ_HOME = "target/test-home"
+```
+
+报告生成与阈值检查由项目自己的脚本负责(例如本项目 `scripts/coverage.sh` +
+`scripts/check-coverage.py`,通过 `jeno run coverage` 执行)。Jeno 自身回归则见
+`scripts/coverage.sh` 报告的 line/branch 门禁。
+
 标签过滤通过 JUnit Platform `TagFilter` 作用于 Jupiter 测试(`@JenoTest` 不受标签过滤影响);
-`jvmArgs`/`env` 同时是 JaCoCo 等外部工具的通用挂载点。
+`includeTags` 与 `excludeTags` 同时存在时两者都生效(先包含过滤,再排除),被过滤掉的测试
+不进入 JUnit XML 报告。
 
 **[toolchain]**
 
@@ -501,7 +522,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno remove <id>` | 删除一行声明并重锁；与 add 相同，prepare 失败磁盘零改动，lock 写失败回滚 jeno.toml |
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。**只离线校验 processor 根**:每个 `[build].processors` id 在锁里且 `processor = true`;不解析全图,shared 行的 processor 事实由 `jeno tree`/`jeno verify` 校验。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
-| `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;锁闭包已含 `org.junit.jupiter:junit-jupiter-api` 时由项目接管 JUnit 版本,不注入内置 toolchain,项目需在 `[deps-dev]` 自行声明匹配版本的 `org.junit.platform:junit-platform-launcher` 与 `org.junit.jupiter:junit-jupiter-engine`(聚合包不含 launcher),运行时缺失 JUnit 类时给出明确补充提示;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
+| `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;应用 `[test].jvmArgs`/`env` 与 `includeTags`/`excludeTags`;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;锁闭包已含 `org.junit.jupiter:junit-jupiter-api` 时由项目接管 JUnit 版本,不注入内置 toolchain,项目需在 `[deps-dev]` 自行声明匹配版本的 `org.junit.platform:junit-platform-launcher` 与 `org.junit.jupiter:junit-jupiter-engine`(聚合包不含 launcher),运行时缺失 JUnit 类时给出明确补充提示;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
 | `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
 | `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`;同样以锁为准,漂移拒绝画图 |

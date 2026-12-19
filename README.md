@@ -185,6 +185,23 @@ jeno run com.example.App
 jeno cache purge --dry-run     # destructive: shows store/sources; --yes actually deletes
 ```
 
+### Coverage (external tool via `[test].jvmArgs`)
+
+Jeno does not bake in a coverage engine; it exposes the forked test JVM through
+`[test].jvmArgs` and `[test].env`. This repository plugs JaCoCo in that way
+(`jeno.toml` points `-javaagent:` at `tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar`)
+and closes the loop with `scripts/coverage.sh`:
+
+```bash
+jeno build                     # stamp version + compile target/classes
+jeno run coverage              # runs jeno test, writes reports, enforces the gate
+# reports: target/coverage/jacoco.xml, jacoco.csv and html/index.html
+```
+
+CI runs `jeno test` followed by `scripts/coverage.sh --skip-tests` as a required
+step before any release; the gate currently requires >= 80% line and >= 72%
+branch coverage (`scripts/check-coverage.py`).
+
 ### Migrating from Maven
 
 ```bash

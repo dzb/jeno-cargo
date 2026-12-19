@@ -36,6 +36,12 @@ url = "vendor"
 "org.junit.platform:junit-platform-engine" = "vendor:6.1.3"
 "org.junit.platform:junit-platform-launcher" = "vendor:6.1.3"
 
+# Every forked test JVM carries the JaCoCo coverage agent (tools/jacoco, an
+# external tool — not a Jeno dependency). It writes target/jacoco.exec; the
+# report and threshold gate live in scripts/coverage.sh.
+[test]
+jvmArgs = ["-javaagent:tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar=destfile=target/jacoco.exec,append=true"]
+
 # Packaging metadata, not another dependency scope: BundleCommand omits these
 # ids from the launcher jar and ships them under lib/toolchain/ with
 # `jeno bundle --toolchain`. Every id must already be in the locked closure.
@@ -44,3 +50,4 @@ jars = ["org.apiguardian:apiguardian-api", "org.junit.jupiter:junit-jupiter-api"
 
 [scripts]
 bootstrap = "jeno run com.jujin.jeno.cli.Jeno"
+coverage = "bash scripts/coverage.sh \"$@\""
