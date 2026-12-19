@@ -33,22 +33,27 @@ class CommandCatalogTest {
     Path dir;
 
     @Test
-    void fullCatalogDescribesAllTwentyTwoCommandsAndTheirCapabilities() {
+    void fullCatalogDescribesAllTwentyThreeCommandsAndTheirCapabilities() {
         Result result = run("--json", "--help");
 
         assertEquals(0, result.exit(), result.out() + result.err());
         Map<String, Object> root = parse(result.out());
         assertEquals(2, root.get("schemaVersion"));
         assertEquals("commandCatalog", root.get("kind"));
-        assertEquals(22, root.get("commandCount"));
-        assertEquals(22, asList(root.get("commands")).size());
+        assertEquals(23, root.get("commandCount"));
+        assertEquals(23, asList(root.get("commands")).size());
 
         Map<String, Map<String, Object>> commands = byName(root);
         assertEquals(Set.of(
                 "add", "audit", "build", "bundle", "cache", "classpath", "clean",
-                "doctor", "info", "init", "lock", "outdated", "package", "publish",
-                "release", "remove", "run", "test", "tree", "upgrade", "verify", "why"),
+                "coverage", "doctor", "info", "init", "lock", "outdated", "package",
+                "publish", "release", "remove", "run", "test", "tree", "upgrade",
+                "verify", "why"),
                 commands.keySet());
+        Map<String, Object> coverage = commands.get("coverage");
+        assertEquals(true, coverage.get("supportsJson"));
+        assertEquals("optional", coverage.get("network"));
+        assertEquals("aggregate", coverage.get("workspace"));
 
         Map<String, Object> verify = commands.get("verify");
         assertEquals(true, verify.get("supportsJson"));
@@ -372,6 +377,7 @@ class CommandCatalogTest {
                 new LockCommand(lockService, project),
                 new BuildCommand(store, project),
                 new TestCommand(store, project),
+                new CoverageCommand(store, project),
                 new RunCommand(store, project),
                 new PackageCommand(store, project),
                 new BundleCommand(store, project),

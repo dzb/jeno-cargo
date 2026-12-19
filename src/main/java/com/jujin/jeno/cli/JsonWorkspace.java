@@ -63,11 +63,22 @@ final class JsonWorkspace {
                         "--module is only used at a workspace root").emit(2);
                 return 2;
             }
+            if (WorkspaceRun.hasJobsOption(args)) {
+                JsonResult.error(command, 2, "USAGE",
+                        "--jobs is only used at a workspace root").emit(2);
+                return 2;
+            }
             root = projectDir.toAbsolutePath().normalize();
             mode = "single";
             modules = List.of(root);
             moduleArgs = args;
         } else {
+            if (run.jobs() > 1) {
+                JsonResult.error(command, 2, "USAGE",
+                        "--jobs is not supported together with --json — run without --json "
+                                + "for parallel workspace orchestration").emit(2);
+                return 2;
+            }
             root = run.workspace().root();
             mode = run.module() != null ? "module" : "all";
             moduleArgs = run.args();

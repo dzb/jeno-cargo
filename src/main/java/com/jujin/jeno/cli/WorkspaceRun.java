@@ -6,7 +6,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Root-directory orchestration for the verbs that make sense across a whole
@@ -30,8 +33,8 @@ final class WorkspaceRun {
         int run(Path moduleDir, List<String> args);
     }
 
-    /** The root's workspace, the selected module (null = all), and the cleaned args. */
-    record Run(Workspaces.Workspace workspace, Path module, List<String> args) {}
+    /** The root's workspace, the selected module (null = all), cleaned args and job count. */
+    record Run(Workspaces.Workspace workspace, Path module, List<String> args, int jobs) {}
 
     private WorkspaceRun() {}
 
@@ -51,6 +54,7 @@ final class WorkspaceRun {
             return null;
         }
         String requested = null;
+        int jobs = 1;
         List<String> rest = new ArrayList<>();
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
@@ -72,6 +76,15 @@ final class WorkspaceRun {
                     throw new Workspaces.UsageException("--module may be given only once");
                 }
                 requested = value;
+            } else if (arg.equals("--jobs") || arg.equals("-j")) {
+                if (i + 1 >= args.size() || args.get(i + 1).isBlank()) {
+                    throw new Workspaces.UsageException(arg + " needs a number between 1 and 64");
+                }
+                jobs = parseJobs(args.get(++i));
+            } else if (arg.startsWith("--jobs=")) {
+                jobs = parseJobs(arg.substring("--jobs=".length()));
+            } else if (arg.startsWith("-j") && arg.length() > 2) {
+                jobs = parseJobs(arg.substring(2));
             } else if (stopAtFirstPositional && !arg.startsWith("-")) {
                 rest.addAll(args.subList(i, args.size()));
                 break;
@@ -80,7 +93,32 @@ final class WorkspaceRun {
             }
         }
         return new Run(workspace, requested == null ? null
-                : module(workspace, requested), List.copyOf(rest));
+                : module(workspace, requested), List.copyOf(rest), jobs);
+    }
+
+    private static int parseJobs(String value) {
+        int jobs;
+        try {
+            jobs = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new Workspaces.UsageException("--jobs needs a number between 1 and 64, got '"
+                    + value + "'");
+        }
+        if (jobs < 1 || jobs > 64) {
+            throw new Workspaces.UsageException("--jobs must be between 1 and 64, got " + jobs);
+        }
+        return jobs;
+    }
+
+    static boolean hasJobsOption(List<String> args) {
+        for (String arg : args) {
+            if (arg.equals("--jobs") || arg.equals("-j")
+                    || arg.startsWith("--jobs=")
+                    || (arg.startsWith("-j") && arg.length() > 2)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The module named by {@code --module}, checked against the workspace's list. */
@@ -130,6 +168,10 @@ final class WorkspaceRun {
                 System.err.println(Ui.errPrefix() + "--module is only used at a workspace root");
                 return 2;
             }
+            if (hasJobsOption(args)) {
+                System.err.println(Ui.errPrefix() + "--jobs is only used at a workspace root");
+                return 2;
+            }
             return null;
         }
         List<Path> modules;
@@ -142,6 +184,10 @@ final class WorkspaceRun {
             return 1;
         }
         return Substitutions.withWorkspace(run.workspace(), () -> {
+            if (run.jobs() > 1 && run.module() == null && modules.size() > 1) {
+                return orchestrateParallel(run.workspace(), modules, run.args(), label,
+                        keepGoing, child, run.jobs());
+            }
             List<String> failed = new ArrayList<>();
             int passed = 0;
             for (Path module : modules) {
@@ -174,6 +220,198 @@ final class WorkspaceRun {
             }
             return 0;
         });
+    }
+
+    /**
+     * Runs independent modules concurrently up to {@code jobs} worker threads,
+     * honoring the dependency DAG. Module stdout is captured per worker thread
+     * and printed as one header+block when the module finishes.
+     */
+    private static int orchestrateParallel(Workspaces.Workspace workspace, List<Path> modules,
+                                           List<String> args, String label, boolean keepGoing,
+                                           Child child, int jobs) {
+        Map<Path, Set<Path>> dependencies = Workspaces.dependencies(workspace);
+        Map<Path, List<Path>> dependents = new java.util.LinkedHashMap<>();
+        for (Path module : modules) {
+            dependents.put(module, new ArrayList<>());
+        }
+        for (Path module : modules) {
+            for (Path dependency : dependencies.getOrDefault(module, Set.of())) {
+                if (dependents.containsKey(dependency)) {
+                    dependents.get(dependency).add(module);
+                }
+            }
+        }
+        Map<Path, Integer> remaining = new java.util.LinkedHashMap<>();
+        for (Path module : modules) {
+            remaining.put(module, dependencies.getOrDefault(module, Set.of()).size());
+        }
+        PrintStream originalOut = System.out;
+        ThreadOutput threadOutput = new ThreadOutput(originalOut);
+        PrintStream routed = new PrintStream(threadOutput, true, StandardCharsets.UTF_8);
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(Math.min(jobs, modules.size()));
+        java.util.concurrent.CompletionService<Outcome> completion =
+                new java.util.concurrent.ExecutorCompletionService<>(pool);
+        Map<java.util.concurrent.Future<Outcome>, Path> futureModules =
+                new java.util.HashMap<>();
+        System.setOut(routed);
+        try {
+            Set<Path> submitted = new HashSet<>();
+            int inFlight = 0;
+            int passed = 0;
+            List<String> failed = new ArrayList<>();
+            int firstFailureCode = 0;
+            boolean stopped = false;
+            while (true) {
+                if (!stopped) {
+                    for (Path module : modules) {
+                        if (!submitted.contains(module) && remaining.get(module) == 0) {
+                            submitted.add(module);
+                            inFlight++;
+                            var future = completion.submit(() -> runParallelModule(module,
+                                    workspace, args, child, threadOutput));
+                            futureModules.put(future, module);
+                        }
+                    }
+                }
+                if (inFlight == 0) {
+                    break;
+                }
+                java.util.concurrent.Future<Outcome> future;
+                try {
+                    future = completion.take();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return 1;
+                }
+                inFlight--;
+                Outcome outcome;
+                try {
+                    outcome = future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return 1;
+                } catch (java.util.concurrent.ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof ShutdownAfterBuildOutput shutdown) {
+                        throw shutdown;
+                    }
+                    System.err.println(Ui.errPrefix() + (cause == null
+                            ? "module failed" : String.valueOf(cause.getMessage())));
+                    outcome = new Outcome(futureModules.get(future), 1, "");
+                }
+                printModuleOutput(originalOut, workspace.root(), outcome.module(), outcome.output());
+                if (outcome.code() == 0) {
+                    passed++;
+                } else {
+                    failed.add(Workspaces.display(workspace.root(), outcome.module()));
+                    if (firstFailureCode == 0) {
+                        firstFailureCode = outcome.code();
+                    }
+                    if (!keepGoing) {
+                        stopped = true;
+                    }
+                }
+                for (Path dependent : dependents.getOrDefault(outcome.module(), List.of())) {
+                    remaining.merge(dependent, -1, Integer::sum);
+                }
+            }
+            originalOut.println(label + ": " + passed + ", failed: " + failed.size());
+            originalOut.flush();
+            if (!failed.isEmpty()) {
+                originalOut.println("failed modules: " + String.join(", ", failed));
+                originalOut.flush();
+                return keepGoing ? 1 : firstFailureCode;
+            }
+            return 0;
+        } finally {
+            System.setOut(originalOut);
+            pool.shutdownNow();
+            routed.close();
+        }
+    }
+
+    private record Outcome(Path module, int code, String output) {}
+
+    private static Outcome runParallelModule(Path module, Workspaces.Workspace workspace,
+                                             List<String> args, Child child,
+                                             ThreadOutput threadOutput) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        threadOutput.capture(buffer);
+        int code;
+        try {
+            code = Substitutions.withWorkspace(workspace,
+                    () -> inModule(module, () -> child.run(module, args)));
+        } catch (ShutdownAfterBuildOutput shutdown) {
+            throw shutdown;
+        } catch (RuntimeException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
+            code = 1;
+        } finally {
+            System.out.flush();
+            threadOutput.release();
+        }
+        return new Outcome(module, code,
+                buffer.toString(StandardCharsets.UTF_8).replace("\r\n", "\n"));
+    }
+
+    private static void printModuleOutput(PrintStream out, Path root, Path module, String text) {
+        synchronized (out) {
+            out.println(Workspaces.display(root, module));
+            if (text.endsWith("\n")) {
+                text = text.substring(0, text.length() - 1);
+            }
+            for (String line : text.split("\n", -1)) {
+                out.println(line.isEmpty() ? "" : "  " + line);
+            }
+            out.flush();
+        }
+    }
+
+    /** Routes writes to a per-thread capture buffer when one is installed. */
+    private static final class ThreadOutput extends java.io.OutputStream {
+        private final PrintStream original;
+        private final ThreadLocal<ByteArrayOutputStream> current = new ThreadLocal<>();
+
+        ThreadOutput(PrintStream original) {
+            this.original = original;
+        }
+
+        void capture(ByteArrayOutputStream buffer) {
+            current.set(buffer);
+        }
+
+        void release() {
+            current.remove();
+        }
+
+        @Override
+        public void write(int b) throws java.io.IOException {
+            ByteArrayOutputStream buffer = current.get();
+            if (buffer != null) {
+                buffer.write(b);
+            } else {
+                original.write(b);
+            }
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws java.io.IOException {
+            ByteArrayOutputStream buffer = current.get();
+            if (buffer != null) {
+                buffer.write(bytes, offset, length);
+            } else {
+                original.write(bytes, offset, length);
+            }
+        }
+
+        @Override
+        public void flush() throws java.io.IOException {
+            if (current.get() == null) {
+                original.flush();
+            }
+        }
     }
 
     /**

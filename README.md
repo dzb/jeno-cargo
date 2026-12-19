@@ -207,22 +207,57 @@ jeno run com.example.App
 jeno cache purge --dry-run     # destructive: shows store/sources; --yes actually deletes
 ```
 
-### Coverage (external tool via `[test].jvmArgs`)
+### Coverage (`jeno coverage`)
 
-Jeno does not bake in a coverage engine; it exposes the forked test JVM through
-`[test].jvmArgs` and `[test].env`. This repository plugs JaCoCo in that way
-(`jeno.toml` points `-javaagent:` at `tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar`)
-and closes the loop with `scripts/coverage.sh`:
+Jeno does not embed a coverage engine, but it provides a native `jeno coverage`
+command driven by the `[coverage]` section in `jeno.toml` (agent jar, JaCoCo CLI
+jar, exec/report paths and integer line/branch thresholds). The command runs the
+tests with the agent attached (or `--skip-tests` to reuse `target/jacoco.exec`
+from a previous `jeno test`), generates XML/CSV/HTML with the configured JaCoCo
+CLI, parses the XML counters natively and enforces the gate:
+
+```toml
+[coverage]
+agent = "tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar"
+cli = "tools/jacoco/org.jacoco.cli-0.8.16-nodeps.jar"
+minLines = 80
+minBranches = 72
+```
 
 ```bash
-jeno build                     # stamp version + compile target/classes
-jeno run coverage              # runs jeno test, writes reports, enforces the gate
+jeno build                       # compile target/classes
+jeno coverage                    # runs tests, writes reports, enforces the gate
+jeno coverage --skip-tests       # reuse target/jacoco.exec (e.g. after jeno test)
 # reports: target/coverage/jacoco.xml, jacoco.csv and html/index.html
 ```
 
-CI runs `jeno test` followed by `scripts/coverage.sh --skip-tests` as a required
-step before any release; the gate currently requires >= 80% line and >= 72%
-branch coverage (`scripts/check-coverage.py`).
+CI runs `jeno test` followed by `jeno coverage --skip-tests` as a required gate
+before any release; this repository requires >= 80% line and >= 72% branch
+coverage. `scripts/coverage.sh` is kept as a thin compatibility wrapper that
+calls `jeno coverage`. `[test].jvmArgs` / `[test].env` remain available for
+attaching any other external test tool.
+
+### CI: install and cache (`setup-jeno`)
+
+For repositories consuming a released jeno, the composite action at
+`.github/actions/setup-jeno` installs the CLI and caches the content-addressed
+store keyed by `jeno.lock`:
+
+```yaml
+- uses: actions/setup-java@v5
+  with:
+    distribution: temurin
+    java-version: '25'
+- uses: dzb/jeno-cargo/.github/actions/setup-jeno@v0.3.30
+  with:
+    version: 0.3.30        # or latest
+    cache: true
+- run: jeno lock --check && jeno build && jeno test
+```
+
+The action adds `~/.jeno/bin` to `PATH`, exposes `jeno-path` and `cache-hit`
+outputs, and restores `~/.cache/jeno/store` (or legacy `~/.jeno/store`) for
+faster `jeno lock`/`build`/`test` runs.
 
 ### Migrating from Maven
 
@@ -685,7 +720,7 @@ through to a program:
 {
   "schemaVersion": 2,
   "kind": "commandCatalog",
-  "commandCount": 22,
+  "commandCount": 23,
   "commands": [
     {
       "name": "verify",
@@ -898,10 +933,11 @@ entry point for whole-repository gates. Inside a workspace, a lock row whose id
 is one of those modules resolves to that module's `target/classes` instead of
 the store jar, and a root directory runs `lock` / `build` / `test` / `package` /
 `bundle` / `clean` once per module in dependency order (`--module <path>` narrows
-it to one). A root refuses `jeno init` / `init --pom` (it must not become a
-project), and commands that act on one project — `add`, `remove`, `run` (without
-a matching workspace task), `info`, `tree`, `why`, `classpath`, `publish`,
-`audit`, `outdated` — require `--module` there.
+it to one; `--jobs N` / `-j N` runs independent modules in parallel following
+the dependency DAG). A root refuses `jeno init` / `init --pom` (it must not
+become a project), and commands that act on one project — `add`, `remove`, `run`
+(without a matching workspace task), `info`, `tree`, `why`, `classpath`,
+`publish`, `audit`, `outdated` — require `--module` there.
 
 The substitution happens where the classpath is assembled, so it is visible to
 `jeno build`, `jeno test`, `jeno run` and `jeno classpath`; the lockfile itself is

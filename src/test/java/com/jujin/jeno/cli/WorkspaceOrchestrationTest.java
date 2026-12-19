@@ -93,6 +93,50 @@ class WorkspaceOrchestrationTest {
     }
 
     @Test
+    void jobsRunsIndependentModulesInParallelAndBuildsBoth() throws Exception {
+        Path tools = root.resolve("tools/util");
+        module(tools, "util", "com.example", "1.0.0",
+                "package util; public final class Main {}", null);
+        writeLock(tools, "");
+        Files.writeString(root.resolve("jeno.ws.toml"), """
+            [ws]
+            modules = ["libs/core", "tools/util"]
+            """);
+
+        java.util.concurrent.atomic.AtomicInteger active = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger peak = new java.util.concurrent.atomic.AtomicInteger();
+        int code = WorkspaceRun.orchestrate(root, List.of("--jobs", "2"), "built", true,
+                (dir, rest) -> {
+                    int now = active.incrementAndGet();
+                    peak.accumulateAndGet(now, Math::max);
+                    try {
+                        Thread.sleep(150);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return 1;
+                    } finally {
+                        active.decrementAndGet();
+                    }
+                    System.out.println("module-done");
+                    return 0;
+                });
+        assertEquals(0, code);
+        assertTrue(peak.get() >= 2, "two independent modules run concurrently");
+
+        Result result = run(root, new BuildCommand(store, root), List.of("--jobs", "2"));
+        assertEquals(0, result.exit(), result.err());
+        assertTrue(result.out().contains("built: 2, failed: 0"), result.out());
+        assertTrue(Files.isRegularFile(core.resolve("target/classes/core/Core.class")));
+        assertTrue(Files.isRegularFile(tools.resolve("target/classes/util/Main.class")));
+
+        WorkspaceRun.Run parsed = WorkspaceRun.root(root,
+                List.of("--jobs=2", "--module=libs/core"));
+        assertEquals(2, parsed.jobs());
+        org.junit.jupiter.api.Assertions.assertThrows(Workspaces.UsageException.class,
+                () -> WorkspaceRun.root(root, List.of("--jobs", "0")));
+    }
+
+    @Test
     void workspaceTasksRunFromTheRootWithEnvAndArguments() throws Exception {
         Files.writeString(root.resolve("jeno.ws.toml"), """
             [ws]

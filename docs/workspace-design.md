@@ -167,9 +167,12 @@ verify = "jeno lock --check && jeno test && jeno package"
 
 ```
 jeno lock / build / package / bundle    逐模块(拓扑序);遇错即停
-jeno test                               逐模块;遇错继续,末尾汇总
+jeno test / coverage                    逐模块;遇错继续(或按命令语义),末尾汇总
 jeno clean                              逐模块;遇错继续,汇总
 ```
+
+- `--jobs N` / `-j N`(1–64)按依赖 DAG 并行执行独立模块;每个 worker 持有自己的项目根
+  作用域与模块 stdout 缓冲,完成后整块输出;JSON 输出保持拓扑顺序串行(不支持 `--jobs`)。
 
 - 拓扑序由模块间依赖推出;环 = 错误并列出环。
 - `--module <path>` 只处理一个(相对工作区根)。可与其他命令组合,例如

@@ -52,6 +52,7 @@ public final class TestCommand implements Command {
     private final ArtifactStore store;
     private final Path projectDir;
     private final Path runtimeLocationOverride;
+    private final List<String> extraJvmArgs;
     private JenoProject cachedProject;
     private boolean projectChecked;
     private String lockText;
@@ -59,13 +60,19 @@ public final class TestCommand implements Command {
     private Substitutions substitutions;
 
     public TestCommand(ArtifactStore store, Path projectDir) {
-        this(store, projectDir, null);
+        this(store, projectDir, null, List.of());
     }
 
     TestCommand(ArtifactStore store, Path projectDir, Path runtimeLocationOverride) {
+        this(store, projectDir, runtimeLocationOverride, List.of());
+    }
+
+    TestCommand(ArtifactStore store, Path projectDir, Path runtimeLocationOverride,
+                List<String> extraJvmArgs) {
         this.store = store;
         this.projectDir = projectDir;
         this.runtimeLocationOverride = runtimeLocationOverride;
+        this.extraJvmArgs = extraJvmArgs == null ? List.of() : List.copyOf(extraJvmArgs);
     }
 
     @Override
@@ -211,7 +218,7 @@ public final class TestCommand implements Command {
 
     private int executeHuman(List<String> args, boolean machineOutput) {
         Integer workspace = WorkspaceRun.orchestrate(projectDir, args, "modules", true,
-                (dir, rest) -> new TestCommand(store, dir).execute(rest));
+                (dir, rest) -> new TestCommand(store, dir, null, extraJvmArgs).execute(rest));
         if (workspace != null) {
             return workspace;
         }
@@ -329,6 +336,15 @@ public final class TestCommand implements Command {
                 return 1;
             }
             if (testSources.isEmpty()) {
+                // Empty test selection must not leave a previous run's classes
+                // around for `jeno package --test-jar` to package by mistake.
+                try {
+                    DistOutput.clear(projectDir.resolve(TEST_OUTPUT));
+                } catch (IOException e) {
+                    System.err.println(Ui.errPrefix() + "cannot clean " + TEST_OUTPUT
+                            + " — " + e.getMessage());
+                    return 1;
+                }
                 System.out.println(Ui.warn("no tests under "
                         + projectDir.resolve(TEST_SOURCES)));
                 return 0;
@@ -384,7 +400,8 @@ public final class TestCommand implements Command {
 
         Path results = projectDir.resolve(RESULTS);
         JenoProject project = projectOrNull();
-        List<String> jvmArgs = project == null ? List.of() : project.testJvmArgs();
+        List<String> jvmArgs = mergedJvmArgs(
+                project == null ? List.of() : project.testJvmArgs());
         Map<String, String> env = project == null ? Map.of() : project.testEnv();
         List<String> includeTags = options.tags().isEmpty()
                 ? (project == null ? List.of() : project.testIncludeTags())
@@ -473,6 +490,44 @@ public final class TestCommand implements Command {
                     + Ui.duration(started));
         }
         return exit;
+    }
+
+    /**
+     * Extra JVM args (e.g. the coverage agent) are appended to the project's
+     * [test].jvmArgs; when both load the same -javaagent jar, the extra one
+     * replaces the configured argument instead of loading the agent twice.
+     */
+    private List<String> mergedJvmArgs(List<String> configured) {
+        List<String> merged = new ArrayList<>(configured);
+        for (String extra : extraJvmArgs) {
+            if (extra.startsWith("-javaagent:")) {
+                String jar = agentJar(extra);
+                boolean replaced = false;
+                for (int i = 0; i < merged.size(); i++) {
+                    if (merged.get(i).startsWith("-javaagent:")
+                            && agentJar(merged.get(i)).equals(jar)) {
+                        merged.set(i, extra);
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (replaced) {
+                    continue;
+                }
+            }
+            merged.add(extra);
+        }
+        return merged;
+    }
+
+    private String agentJar(String argument) {
+        String spec = argument.substring("-javaagent:".length());
+        int equals = spec.indexOf('=');
+        if (equals >= 0) {
+            spec = spec.substring(0, equals);
+        }
+        Path path = Path.of(spec);
+        return (path.isAbsolute() ? path : projectDir.resolve(path)).normalize().toString();
     }
 
     // ------------------------------------------------------------------

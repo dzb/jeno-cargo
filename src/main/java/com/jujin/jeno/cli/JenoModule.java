@@ -48,6 +48,8 @@ public final class JenoModule implements ModuleEx {
                 c -> new BundleCommand(c.get(ArtifactStore.class), projectDir));
         binder.contribute(Command.class).addDeferred("test",
                 c -> new TestCommand(c.get(ArtifactStore.class), projectDir));
+        binder.contribute(Command.class).addDeferred("coverage",
+                c -> new CoverageCommand(c.get(ArtifactStore.class), projectDir));
         binder.contribute(Command.class).addDeferred("tree",
                 c -> new TreeCommand(c.get(ArtifactStore.class), c.get(PomSource.class),
                         c.get(DescriptorSource.class), projectDir));

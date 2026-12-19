@@ -48,6 +48,7 @@ public final class ProjectReader {
             "java", Set.of("version"),
             "limits", Set.of("max-depth"),
             "build", Set.of("parameters", "processors", "resources"),
+            "coverage", Set.of("agent", "cli", "exec", "report", "minLines", "minBranches"),
             "test", Set.of("include", "exclude", "jvmArgs", "env",
                     "includeTags", "excludeTags", "rerunFailing"),
             "toolchain", Set.of("jars"));
@@ -77,7 +78,7 @@ public final class ProjectReader {
             switch (entry.getKey()) {
                 case "project", "java", "deps", "deps-dev", "deps-api", "repos", "limits",
                      "overrides", "replacements", "exclusions", "scripts", "build", "test",
-                     "toolchain" -> { }
+                     "toolchain", "coverage" -> { }
 
                 case "dev-deps" -> throw new ProjectException(at(file,
                         source.section(entry.getKey()))
@@ -379,6 +380,22 @@ public final class ProjectReader {
             }
         }
 
+        CoverageConfig coverage = null;
+        Map<String, Object> coverageSection = optionalSection(root, "coverage");
+        if (coverageSection != null) {
+            String agent = requireString(coverageSection, "coverage", "agent");
+            String cli = requireString(coverageSection, "coverage", "cli");
+            String exec = coverageSection.containsKey("exec")
+                    ? requireString(coverageSection, "coverage", "exec") : "target/jacoco.exec";
+            String report = coverageSection.containsKey("report")
+                    ? requireString(coverageSection, "coverage", "report") : "target/coverage";
+            double minLines = coverageSection.containsKey("minLines")
+                    ? requirePercent(coverageSection, "coverage", "minLines") : 0.0;
+            double minBranches = coverageSection.containsKey("minBranches")
+                    ? requirePercent(coverageSection, "coverage", "minBranches") : 0.0;
+            coverage = new CoverageConfig(agent, cli, exec, report, minLines, minBranches);
+        }
+
         // [exclusions] and [replacements] are resolver rules over the declared
         // roots: the first removes a root's unwanted transitive subtrees, the
         // second substitutes a coordinate with a different one everywhere it
@@ -408,7 +425,21 @@ public final class ProjectReader {
                 summary, homepage, license, processors, processorRequirements,
                 testInclude, testExclude, testJvmArgs, testEnv,
                 testIncludeTags, testExcludeTags, testRerunFailing, toolchain,
-                exclusions, replacements, buildResources);
+                exclusions, replacements, buildResources, coverage);
+    }
+
+    private static double requirePercent(Map<String, Object> section, String sectionName,
+                                         String key) {
+        Object value = section.get(key);
+        if (!(value instanceof Long number)) {
+            throw new ProjectException("[" + sectionName + "]." + key
+                    + " must be an integer percentage between 0 and 100");
+        }
+        if (number < 0 || number > 100) {
+            throw new ProjectException("[" + sectionName + "]." + key
+                    + " must be between 0 and 100, got " + value);
+        }
+        return number.doubleValue();
     }
 
     private static boolean validResourceDestination(String destination) {

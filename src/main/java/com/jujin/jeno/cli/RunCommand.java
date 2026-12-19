@@ -63,6 +63,8 @@ public final class RunCommand implements Command {
                a [scripts] name wins over a main class of the same name.
                jeno's flags (--module, --offline, --locked) are read only before
                the target; after it they are the program's arguments.
+               at a workspace root, a target matching [ws.tasks] runs that
+               workspace task in the root with JENO_WS_ROOT and JENO_WS_FILE.
                -- ends jeno's options; everything after it goes to the program.""";
     }
 

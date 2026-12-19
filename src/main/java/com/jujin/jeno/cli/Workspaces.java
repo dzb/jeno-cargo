@@ -312,6 +312,33 @@ public final class Workspaces {
         return false;
     }
 
+    /**
+     * Module → the modules it directly depends on, derived from declared
+     * dependency ids (effective after [replacements]). Used by parallel
+     * workspace orchestration to know when a module is ready.
+     */
+    static Map<Path, Set<Path>> dependencies(Workspace workspace) {
+        Map<Path, JenoProject> projects = new HashMap<>();
+        Map<String, Path> idToModule = new HashMap<>();
+        for (Path module : workspace.modules()) {
+            JenoProject project = readProject(module, workspace);
+            projects.put(module, project);
+            idToModule.put(moduleId(project), module);
+        }
+        Map<Path, Set<Path>> dependencies = new java.util.LinkedHashMap<>();
+        for (Path module : workspace.modules()) {
+            Set<Path> deps = new LinkedHashSet<>();
+            for (String id : declaredIds(projects.get(module))) {
+                Path dependency = idToModule.get(id);
+                if (dependency != null && !dependency.equals(module)) {
+                    deps.add(dependency);
+                }
+            }
+            dependencies.put(module, deps);
+        }
+        return dependencies;
+    }
+
     private static List<String> declaredIds(JenoProject project) {
         List<String> ids = new ArrayList<>();
         for (Requirement requirement : project.requirements()) {

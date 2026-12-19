@@ -335,8 +335,9 @@ Maven 必须显式写 `type = "maven"`。
 
 `jvmArgs` 按声明顺序原样放在 fork 测试 JVM 的 `java` 命令行中、`-cp` 之前(JVM 旗标,
 不是程序参数);`env` 在继承的进程环境上覆盖注入,`JENO_COLOR=never` 仍由 Jeno 在最后
-设置以保证机器输出稳定。Jeno 不内建覆盖率、报告或阈值门禁,而是通过这两个键接入
-外部工具;相对路径继承 Jeno 进程的工作目录解析(单项目在项目根目录运行时即项目根目录,
+设置以保证机器输出稳定。Jeno 不内建字节码插桩/报告引擎,但提供原生 `jeno coverage`
+命令驱动配置好的外部工具(见 `[coverage]`),也保留这两个键作为其他外部测试工具的通用接缝;
+相对路径继承 Jeno 进程的工作目录解析(单项目在项目根目录运行时即项目根目录,
 workspace 根目录编排时为该根目录)。例:用 `-javaagent` 挂
 JaCoCo 并在 `[test.env]` 注入测试环境(如 `JJ_HOME`):
 
@@ -348,9 +349,26 @@ jvmArgs = ["-javaagent:tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar=destfile
 JJ_HOME = "target/test-home"
 ```
 
-报告生成与阈值检查由项目自己的脚本负责(例如本项目 `scripts/coverage.sh` +
-`scripts/check-coverage.py`,通过 `jeno run coverage` 执行)。Jeno 自身回归则见
-`scripts/coverage.sh` 报告的 line/branch 门禁。
+**[coverage]** — `jeno coverage` 原生命令的配置
+
+| 键 | 类型 | 规则 |
+|---|---|---|
+| `agent` | 字符串,必填 | JaCoCo agent jar 路径(相对项目根或绝对路径) |
+| `cli` | 字符串,必填 | JaCoCo CLI jar(`org.jacoco.cli-...-nodeps.jar`)路径 |
+| `exec` | 字符串,可选 | 覆盖率数据文件,缺省 `target/jacoco.exec` |
+| `report` | 字符串,可选 | 报告输出目录,缺省 `target/coverage`(生成 `jacoco.xml`、`jacoco.csv`、`html/`) |
+| `minLines` | 整数百分比,可选 | 行覆盖率门限 0–100,缺省 0 |
+| `minBranches` | 整数百分比,可选 | 分支覆盖率门限 0–100,缺省 0 |
+
+`jeno coverage` 先删除旧 `exec` 并在 `target/classes` 存在前提下运行项目测试(通过
+`TestCommand` 附加 `-javaagent:<agent>=destfile=<exec>`;若 `[test].jvmArgs` 已挂同一 agent
+jar,则替换其参数避免重复挂载),再用 `java -jar <cli> report ...` 生成报告,最后由 Jeno 自己
+解析 XML 报告的 report-level `LINE`/`BRANCH` 计数器并执行门限:`--skip-tests` 跳过测试步骤
+(复用已有的 `exec`,CI 中可接在 `jeno test` 之后)。任一测试失败、报告生成失败或低于门限
+→ exit 1;通过 → exit 0;`--json` 输出 `lines`/`branches` 的 covered/missed/percent/min、
+`passed` 与报告路径。
+
+**[toolchain]**
 
 标签过滤通过 JUnit Platform `TagFilter` 作用于 Jupiter 测试(`@JenoTest` 不受标签过滤影响);
 `includeTags` 与 `excludeTags` 同时存在时两者都生效(先包含过滤,再排除),被过滤掉的测试
@@ -561,7 +579,7 @@ verify = "jeno lock --check && jeno test && jeno package"
 
 ### 6.1 命令
 
-22 个命令,以本表为准(`jeno --help` 只打印同一份清单的摘要)。
+23 个命令,以本表为准(`jeno --help` 只打印同一份清单的摘要)。
 
 | 命令 | 契约 |
 |---|---|
@@ -571,6 +589,7 @@ verify = "jeno lock --check && jeno test && jeno package"
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。**只离线校验 processor 根**:每个 `[build].processors` id 在锁里且 `processor = true`;不解析全图,shared 行的 processor 事实由 `jeno tree`/`jeno verify` 校验。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
 | `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;应用 `[test].jvmArgs`/`env` 与 `includeTags`/`excludeTags`/`rerunFailing`;支持 `--test`/`--exclude-test`/`--tag`/`--exclude-tag`/`--rerun-failing` 筛选与重跑;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;锁闭包已含 `org.junit.jupiter:junit-jupiter-api` 时由项目接管 JUnit 版本,不注入内置 toolchain,项目需在 `[deps-dev]` 自行声明匹配版本的 `org.junit.platform:junit-platform-launcher` 与 `org.junit.jupiter:junit-jupiter-engine`(聚合包不含 launcher),运行时缺失 JUnit 类时给出明确补充提示;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
+| `jeno coverage [--skip-tests]` | 原生覆盖率命令(配置见 `[coverage]`,§2.1):按配置挂 JaCoCo agent 运行测试(或 `--skip-tests` 复用已有 exec),调用配置的 JaCoCo CLI 生成 XML/CSV/HTML,解析 XML report-level LINE/BRANCH 计数器并执行 `minLines`/`minBranches` 门限;低于门限/测试失败 exit 1,通过 exit 0;支持 `--json` 与 workspace 编排 |
 | `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。在 workspace 根目录,目标名命中 `[ws.tasks]` 时改为在根目录执行该 workspace 任务(§5);带 `--module <path>` 时仍路由到模块。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
 | `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;`[replacements]` 替换进入的 artifact 标 `, replaced`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`,`[replacements]` 替换进入的 artifact 标 `, replaced`;`--json` 时 artifact 含 `replaced`(及非空 `replacedFrom[]`);查询被替换的旧坐标提示替换目标;同样以锁为准,漂移拒绝画图 |
@@ -613,7 +632,7 @@ verify = "jeno lock --check && jeno test && jeno package"
 
 | 策略 | 命令 | 根目录行为 |
 |---|---|---|
-| orchestrate | `lock`、`build`、`test`、`package`、`bundle`、`clean` | 按依赖拓扑序逐模块;`--module <path>` 只跑一个;`build`/`package`/`bundle`/`lock` 遇错即停,`test`/`clean` 继续并汇总 |
+| orchestrate | `lock`、`build`、`test`、`coverage`、`package`、`bundle`、`clean` | 按依赖拓扑序逐模块;`--module <path>` 只跑一个;`build`/`package`/`bundle`/`lock`/`coverage` 遇错即停,`test`/`clean` 继续并汇总。`--jobs N` / `-j N`(1–64,缺省 1)在根目录按依赖 DAG 并行执行最多 N 个模块(每个模块仍各自持项目锁与独立的项目根作用域;模块 stdout 按线程捕获完成后整块输出);`--jobs` 只允许在 workspace 根目录使用,不支持与 `--json` 同用 |
 | requireModule | `add`、`remove`、`run`、`classpath`、`info`、`tree`、`why`、`publish`、`audit`、`outdated` | 无 `--module` → exit 2 标准句;带 `--module` → 在该模块执行 |
 | global | `init`、`cache`、`upgrade`(alias `update`) | 不参与编排;`init` 在根目录拒绝(§6.1) |
 
@@ -649,6 +668,7 @@ interactive`。
 - `network`: `never | optional | always`
 - `writes`: `project | target | cache | sources | locks | user-install | remote`
 - `workspace`: `global | module | aggregate`
+- workspace 并行:`--jobs N` / `-j N`(1–64)配合 `build`/`package`/`bundle`/`clean`/`lock`/`test`/`coverage` 在根目录按依赖 DAG 并行执行;JSON 模式不支持 `--jobs`(exit 2)
 - `confirmation`: `none | conditional | requires-yes | requires-signature`
 
 `jeno --json --version` 输出 `kind=version` 的 JSON。对声明

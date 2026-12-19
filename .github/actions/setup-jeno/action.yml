@@ -1,0 +1,54 @@
+name: setup-jeno
+description: Install the jeno CLI and cache its content-addressed dependency store.
+inputs:
+  version:
+    description: Release version to install (e.g. 0.3.30 or v0.3.30), or `latest`.
+    required: false
+    default: latest
+  cache:
+    description: Cache the jeno store between runs.
+    required: false
+    default: 'true'
+  cache-key:
+    description: Optional extra key segment for the store cache.
+    required: false
+    default: v1
+outputs:
+  jeno-path:
+    description: Absolute path of the installed jeno executable.
+    value: ${{ steps.install.outputs.jeno-path }}
+  cache-hit:
+    description: Whether the dependency store cache was restored exactly.
+    value: ${{ steps.store-cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Cache jeno store
+      id: store-cache
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/jeno/store
+          ~/.jeno/store
+        key: jeno-store-${{ runner.os }}-${{ inputs.cache-key }}-${{ hashFiles('**/jeno.lock', 'jeno.lock') }}
+        restore-keys: |
+          jeno-store-${{ runner.os }}-${{ inputs.cache-key }}-
+
+    - name: Install jeno
+      id: install
+      shell: bash
+      env:
+        JENO_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ "$JENO_VERSION" = "latest" ]; then
+          URL="https://github.com/dzb/jeno-cargo/releases/latest/download/install.sh"
+        else
+          VERSION="${JENO_VERSION#v}"
+          URL="https://github.com/dzb/jeno-cargo/releases/download/v${VERSION}/install.sh"
+        fi
+        curl -fsSL "$URL" | bash
+        echo "$HOME/.jeno/bin" >> "$GITHUB_PATH"
+        echo "jeno-path=$HOME/.jeno/bin/jeno" >> "$GITHUB_OUTPUT"
+        "$HOME/.jeno/bin/jeno" --version
