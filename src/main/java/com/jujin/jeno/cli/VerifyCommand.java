@@ -580,6 +580,40 @@ public final class VerifyCommand implements Command {
                     "publish triple: not built (skipped)"));
         }
 
+        Path testsJar = dist.resolve(stem + "-tests.jar");
+        Path testsSha = dist.resolve(stem + "-tests.sha256");
+        boolean anyTests = Files.exists(testsJar) || Files.exists(testsSha);
+        if (Files.isRegularFile(testsJar) && !Files.exists(testsSha)) {
+            checks.add(CheckResult.skipped("artifacts.tests",
+                    "tests companion: not prepared (package --test-jar artifact present;"
+                    + " jeno publish --test-jar writes the sha256)"));
+        } else if (anyTests) {
+            if (!Files.isRegularFile(testsJar) || !Files.isRegularFile(testsSha)) {
+                checks.add(CheckResult.failed("artifacts.tests-incomplete",
+                        "tests companion is incomplete in " + dist
+                        + " — run jeno package --test-jar, then jeno publish --test-jar"));
+            } else {
+                try {
+                    String expected = artifactSha(Files.readString(testsSha), testsSha);
+                    String actual = ArtifactStore.sha256(testsJar);
+                    if (!actual.equals(expected)) {
+                        checks.add(CheckResult.failed("artifacts.tests-digest",
+                                testsSha + " does not match " + testsJar
+                                + " — regenerate the tests companion"));
+                    } else {
+                        checks.add(CheckResult.ok("artifacts.tests",
+                                "tests companion is internally consistent"));
+                    }
+                } catch (IOException | RuntimeException e) {
+                    checks.add(CheckResult.failed("artifacts.tests-invalid",
+                            "tests companion: " + e.getMessage()));
+                }
+            }
+        } else {
+            checks.add(CheckResult.skipped("artifacts.tests",
+                    "tests jar: not built (skipped)"));
+        }
+
         Path bundle = dist.resolve(stem);
         Path sums = bundle.resolve("SHA256SUMS");
         if (Files.isRegularFile(sums)) {

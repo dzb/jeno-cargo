@@ -289,6 +289,34 @@ jeno publish gh:acme/widget
 #     jeno add "widget" gh:acme/widget@v1.2.0
 ```
 
+### Sharing test fixtures (`--test-jar`)
+
+A library can also ship its compiled tests and test resources so other projects
+can reuse its test helpers:
+
+```bash
+jeno package --test-jar                  # builds ...-tests.jar beside the main jar
+jeno publish --test-jar gh:acme/widget   # uploads the companion with the triple
+```
+
+`jeno publish --test-jar` adds `<name>-<version>-tests.jar` and
+`<name>-<version>-tests.sha256` beside the main triple (it uploads what
+`jeno package --test-jar` built — publish never builds). The main descriptor is
+unchanged, so older jeno clients still read the main artifact. Consumers request
+the companion from `[deps-dev]` only:
+
+```toml
+[deps-dev]
+"widget:tests" = "gh:acme/widget@v1.2.0"   # or "mine:1.2.0", or "https://repo.example/@1.2.0"
+```
+
+The key is the native coordinate (`group/name`, or a bare name) followed by
+`:tests`; the value uses the same native shapes as the main dependency (gh:,
+a named Jeno repository, or an absolute native source). The tests jar and the
+main jar of the same version are both placed on the test classpath. Like Maven's
+test-jar, the producer's `[deps-dev]` dependencies are not transitive: declare
+any test libraries the shared helpers need in the consumer's `[deps-dev]` too.
+
 Consumers get the facts, not a README:
 
 ```bash
@@ -339,6 +367,10 @@ mylib-1.2.0.jar
 mylib-1.2.0.jeno.toml     ← the descriptor: its own deps, java requirement, identity
 mylib-1.2.0.sha256
 ```
+
+With `--test-jar`, two companion files travel beside them in the same version
+directory / GitHub release: `mylib-1.2.0-tests.jar` and
+`mylib-1.2.0-tests.sha256`.
 
 The layout is [SPEC.md](SPEC.md) §7; an explicitly Maven-layout target is
 refused because Jeno writes no POM.

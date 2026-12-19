@@ -198,7 +198,11 @@ public final class OutdatedCommand implements Command {
                     continue;
                 }
                 try {
-                    available = JenoIndex.read(repository, artifact.id()).versions();
+                    String indexCoordinate = artifact.id().endsWith(":tests")
+                            ? artifact.id().substring(0,
+                                    artifact.id().length() - ":tests".length())
+                            : artifact.id();
+                    available = JenoIndex.read(repository, indexCoordinate).versions();
                 } catch (JenoIndex.IndexUnavailable e) {
                     unchecked.add(new Skipped(artifact.id(), reason,
                             "no version index: " + e.getMessage()));

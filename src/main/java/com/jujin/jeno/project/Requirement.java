@@ -64,4 +64,30 @@ public record Requirement(
         return species == Species.GH ? "gh:" + owner + "/" + repo : null;
     }
 
+    /**
+     * A Jeno-native {@code :tests} companion request: the {@code tests}
+     * classifier of a {@code gh:} or named Jeno repository artifact. Its
+     * identity is {@code <coordinate>:tests}; the published tests jar sits
+     * beside the main jar as {@code <name>-<version>-tests.jar}. Only valid
+     * in {@code [deps-dev]} — a test-fixture artifact never reaches a
+     * production classpath.
+     */
+    public boolean nativeTests() {
+        return (species == Species.GH || species == Species.NAMED) && "tests".equals(classifier);
+    }
+
+    /** The native coordinate without the {@code :tests} suffix (id for plain rows). */
+    public String nativeCoordinate() {
+        if (nativeTests() && id.endsWith(":tests")) {
+            return id.substring(0, id.length() - ":tests".length());
+        }
+        return id;
+    }
+
+    /** The main artifact of a native tests request, resolved from the same source. */
+    public Requirement mainCompanion() {
+        return new Requirement(nativeCoordinate(), species, group, artifactId, version,
+                repository, repositoryUrl, url, owner, repo, tag, null);
+    }
+
 }

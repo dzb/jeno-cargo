@@ -124,6 +124,8 @@ public final class Resolver {
         private final Map<String, Set<String>> replacedFrom = new LinkedHashMap<>();
         /** replacement target id → the exact version [replacements] pins it at. */
         private final Map<String, String> replacementPins = new LinkedHashMap<>();
+        /** Main artifacts pulled in implicitly by a native :tests declaration. */
+        private final Set<String> companionRootIds = new LinkedHashSet<>();
         private int expansions;
 
         Session(JenoProject project, PomSource pomSource, DescriptorSource descriptorSource) {
@@ -149,6 +151,17 @@ public final class Resolver {
             }
             for (Requirement requirement : project.devRequirements()) {
                 addRoot(queue, requirement, "[deps-dev]", true);
+                if (requirement.nativeTests()) {
+                    // The tests jar references the main jar's classes; bring the
+                    // main artifact of the same version along as a sibling root
+                    // so consumers never have to declare it twice.
+                    Requirement companion = requirement.mainCompanion();
+                    companionRootIds.add(companion.id());
+                    addRoot(queue, companion, "[deps-dev]", true);
+                    edgesFrom.computeIfAbsent(requirement.id(), ignored -> new LinkedHashMap<>())
+                            .computeIfAbsent(requirement.version(), ignored -> new LinkedHashSet<>())
+                            .add(companion.id());
+                }
             }
             // annotation processors: their own reach, resolved like any other
             // coordinate so the lockfile pins and verifies them
@@ -396,7 +409,8 @@ public final class Resolver {
                             + "/" + template.id();
                 }
                 case GH -> "gh:" + template.owner().toLowerCase(java.util.Locale.ROOT)
-                        + "/" + template.repo().toLowerCase(java.util.Locale.ROOT);
+                        + "/" + template.repo().toLowerCase(java.util.Locale.ROOT)
+                        + (template.classifier() == null ? "" : ":" + template.classifier());
                 case NAMED -> {
                     String source = template.repositoryUrl() != null
                             ? template.repositoryUrl()
@@ -461,9 +475,10 @@ public final class Resolver {
                                     + template.owner() + "/" + template.repo() + "@" + version
                                     + " was found on the source");
                         }
+                        String coordinate = template.nativeCoordinate();
                         String expectedNative = com.jujin.jeno.project.NativeCoordinate
-                                .groupOf(template.id()) == null
-                                ? template.repo() : template.id();
+                                .groupOf(coordinate) == null
+                                ? template.repo() : coordinate;
                         Descriptor descriptor = DescriptorReader.parse(text,
                                 expectedNative, version);
                         List<Edge> edges = descriptor.requirements().stream()
@@ -475,7 +490,8 @@ public final class Resolver {
                     }
                     case NAMED -> {
                         String base = namedBase(template);
-                        String url = ArtifactLocations.jenoFile(base, template.id(), version,
+                        String coordinate = template.nativeCoordinate();
+                        String url = ArtifactLocations.jenoFile(base, coordinate, version,
                                 "jeno.toml");
                         String text = fetchDescriptor(url);
                         if (text == null || text.isBlank()) {
@@ -483,7 +499,7 @@ public final class Resolver {
                                     + " — if this repository is Maven-layout, declare "
                                     + "type = \"maven\" in its [repos] entry");
                         }
-                        Descriptor descriptor = DescriptorReader.parse(text, template.id(), version,
+                        Descriptor descriptor = DescriptorReader.parse(text, coordinate, version,
                                 base);
                         List<Edge> edges = descriptor.requirements().stream()
                                 .map(requirement -> new Edge(requirement,
@@ -731,6 +747,7 @@ public final class Resolver {
             // records.
             Set<String> mainReachable = reachable(children, effective(project.requirements()));
             Set<String> devReachable = reachable(children, effective(project.devRequirements()));
+            devReachable.addAll(companionRootIds);
             Set<String> processorReachable =
                     reachable(children, effective(project.processorRequirements()));
             Set<String> apiReachable = apiReachable(selected);
@@ -739,7 +756,9 @@ public final class Resolver {
                     && !apiDeclaredIds.contains(id));
 
 
-            Depths depths = new Depths(selected, children, declaredIds);
+            Set<String> depthRoots = new HashSet<>(declaredIds);
+            depthRoots.addAll(companionRootIds);
+            Depths depths = new Depths(selected, children, depthRoots);
             depths.verifyAcyclic();
             for (String id : selected.keySet()) {
                 depths.depth(id);
@@ -938,8 +957,9 @@ public final class Resolver {
                                 template.artifactId(), version, template.classifier(), "jar");
                 case GH -> ArtifactLocations.releaseFile(ArtifactLocations.githubHost(),
                         template.owner(), template.repo(), tagFor(id, version, template),
-                        version, "jar");
-                case NAMED -> ArtifactLocations.jenoFile(named, template.id(), version, "jar");
+                        version, template.classifier(), "jar");
+                case NAMED -> ArtifactLocations.jenoFile(named, template.nativeCoordinate(),
+                        version, template.classifier(), "jar");
                 case URL -> template.url();
             };
         }
@@ -955,7 +975,8 @@ public final class Resolver {
                 case GH -> ArtifactLocations.releaseFile(ArtifactLocations.githubHost(),
                         template.owner(), template.repo(), tagFor(id, version, template),
                         version, "jeno.toml");
-                case NAMED -> ArtifactLocations.jenoFile(named, template.id(), version, "jeno.toml");
+                case NAMED -> ArtifactLocations.jenoFile(named, template.nativeCoordinate(),
+                        version, "jeno.toml");
                 case URL -> null;  // a bare leaf has no metadata
             };
         }

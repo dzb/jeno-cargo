@@ -764,8 +764,21 @@ public final class ProjectReader {
                         + "dependency inside [" + dependencySection + "] with a value like "
                         + "\"repo:version\"");
             }
-            add(requirements, ids, requirement(key, entry.getValue(), where, repos, true,
-                    sibling, siblingGroup), where, dependencySection);
+            Requirement parsed = requirement(key, entry.getValue(), where, repos, true,
+                    sibling, siblingGroup);
+            if (parsed.nativeTests()
+                    && !(where.equals("jeno.toml") && dependencySection.equals("deps-dev"))) {
+                if (where.equals("descriptor")) {
+                    throw new ProjectException("[" + where + "] '" + key
+                            + "' — a descriptor carries main dependencies only; the "
+                            + "native :tests variant is a test-only dependency declared in "
+                            + "the consumer's [deps-dev]");
+                }
+                throw new ProjectException("[" + where + "] [" + dependencySection + "] '"
+                        + key + "' — a native :tests variant is test-only; declare it in "
+                        + "[deps-dev] instead");
+            }
+            add(requirements, ids, parsed, where, dependencySection);
         }
         return List.copyOf(requirements);
     }
@@ -900,8 +913,10 @@ public final class ProjectReader {
                 throw new ProjectException("[" + where + "] '" + key
                         + "' — owner and repo must match " + OWNER.pattern());
             }
+            String ghBase = nativeBaseKey(key, where, "gh:");
+            String ghClassifier = ghBase.equals(key) ? null : TESTS_CLASSIFIER;
             return new Requirement(key, Species.GH, null, null, tagMatcher.group(1),
-                    null, null, owner, repo, tag);
+                    null, null, owner, repo, tag, ghClassifier);
         }
 
         if (raw.startsWith(LegacyNames.REPOSITORY_PREFIX)) {
@@ -1114,13 +1129,15 @@ public final class ProjectReader {
     private static Requirement nativeInNamedRepository(String key, String version,
                                                        String repository, String repositoryUrl,
                                                        String where, String siblingGroup) {
-        if (key.contains(":")) {
+        String baseKey = nativeBaseKey(key, where, "a Jeno-native repository");
+        String classifier = baseKey.equals(key) ? null : TESTS_CLASSIFIER;
+        if (baseKey.contains(":")) {
             throw new ProjectException("[" + where + "] '" + key + "' — a dependency from a "
                     + "Jeno-native repository is addressed by group/name (or a bare name "
                     + "for an unscoped legacy artifact), not Maven group:artifact");
         }
-        String coordinate = key.contains("/") || siblingGroup == null
-                ? key : NativeCoordinate.of(siblingGroup, key);
+        String coordinate = baseKey.contains("/") || siblingGroup == null
+                ? baseKey : NativeCoordinate.of(siblingGroup, baseKey);
         String group = NativeCoordinate.groupOf(coordinate);
         if (group != null && !NativeCoordinate.isValidGroup(group)) {
             throw new ProjectException("[" + where + "] dependency group '" + group
@@ -1138,8 +1155,30 @@ public final class ProjectReader {
                     + stripped + "' — a Jeno-native repository holds semver releases "
                     + "(1.2.3, 1.2.3-rc1)");
         }
-        return new Requirement(coordinate, Species.NAMED, null, null, tag.group(1),
-                repository, repositoryUrl, null, null, null, null, null);
+        String id = classifier == null ? coordinate : coordinate + ":" + classifier;
+        return new Requirement(id, Species.NAMED, null, null, tag.group(1),
+                repository, repositoryUrl, null, null, null, null, classifier);
+    }
+
+    /** The classifier suffix the native publish pipeline knows how to ship. */
+    static final String TESTS_CLASSIFIER = "tests";
+
+    /**
+     * Splits a declared native key into its coordinate and an optional
+     * {@code :tests} companion suffix. The suffix is only meaningful for
+     * native species (a Maven {@code group:artifact} key never reaches here).
+     */
+    private static String nativeBaseKey(String key, String where, String kind) {
+        if (!key.endsWith(":" + TESTS_CLASSIFIER)) {
+            return key;
+        }
+        String base = key.substring(0, key.length() - TESTS_CLASSIFIER.length() - 1);
+        if (base.isBlank() || base.contains(":")) {
+            throw new ProjectException("[" + where + "] '" + key + "' — a " + kind
+                    + " dependency key is a native coordinate (group/name or a bare name), "
+                    + "optionally followed by :tests");
+        }
+        return base;
     }
 
     private static boolean unsafeText(String text) {

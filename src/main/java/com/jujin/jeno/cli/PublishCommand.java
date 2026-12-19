@@ -88,11 +88,14 @@ public final class PublishCommand implements Command {
                native dependencies remain bare sibling versions.
                a published name@version is immutable: exact retries are idempotent,
                different bytes for an existing version are refused.
+               --test-jar also publishes the tests companion (name-version-tests.jar
+               and name-version-tests.sha256) that jeno package --test-jar built;
+               consumers declare "<coordinate>:tests" in [deps-dev].
                """ + "\n" + RepositoryHelp.INSECURE_TOKEN;
     }
     @Override
     public String usage() {
-        return "[target|repo-name] [--dry-run]";
+        return "[target|repo-name] [--test-jar] [--dry-run]";
     }
 
 
@@ -120,7 +123,8 @@ public final class PublishCommand implements Command {
 
     @Override
     public String terminatedOptionMessage(List<String> args, String arg) {
-        return "unknown publish option '" + arg + "' — publish takes [target|repo-name] [--dry-run]";
+        return "unknown publish option '" + arg
+                + "' — publish takes [target|repo-name] [--test-jar] [--dry-run]";
     }
 
     @Override
@@ -128,16 +132,19 @@ public final class PublishCommand implements Command {
         ProjectFiles.rejectLegacy(projectDir);
         boolean json = args.contains("--json");
         boolean dryRun = args.contains("--dry-run");
+        boolean testJar = args.contains("--test-jar");
         List<String> cleaned = args.stream()
-                .filter(arg -> !arg.equals("--json") && !arg.equals("--dry-run"))
+                .filter(arg -> !arg.equals("--json") && !arg.equals("--dry-run")
+                        && !arg.equals("--test-jar"))
                 .toList();
         if (json || dryRun) {
-            return planOrExecute(cleaned, json, dryRun);
+            return planOrExecute(cleaned, json, dryRun, testJar);
         }
-        return executeHuman(cleaned);
+        return executeHuman(args, testJar);
     }
 
-    private int planOrExecute(List<String> args, boolean json, boolean dryRun) {
+    private int planOrExecute(List<String> args, boolean json, boolean dryRun,
+                              boolean testJar) {
         Path moduleDir = projectDir;
         List<String> moduleArgs = args;
         if (Workspaces.rootAt(projectDir).isPresent()) {
@@ -164,7 +171,7 @@ public final class PublishCommand implements Command {
             if (arg.startsWith("-") && arg.length() > 1) {
                 return error(json, dryRun, 2, "USAGE",
                         "unknown publish option '" + arg
-                                + "' — publish takes [target|repo-name] [--dry-run]");
+                                + "' — publish takes [target|repo-name] [--test-jar] [--dry-run]");
             }
         }
         if (moduleArgs.size() > 1) {
@@ -177,7 +184,7 @@ public final class PublishCommand implements Command {
         PublishPlan plan;
         try {
             plan = WorkspaceRun.withProjectRoot(targetModule,
-                    () -> publishPlan(targetModule, target));
+                    () -> publishPlan(targetModule, target, testJar));
         } catch (RuntimeException e) {
             return error(json, dryRun, 1, "PUBLISH_PLAN_FAILED", e.getMessage());
         }
@@ -190,13 +197,13 @@ public final class PublishCommand implements Command {
             List<String> targetArgs = moduleArgs;
             JsonCapture.Result captured = WorkspaceRun.withProjectRoot(targetModule, () ->
                     JsonCapture.run(() ->
-                            new PublishCommand(targetDir).executeHuman(targetArgs)));
+                            new PublishCommand(targetDir).executeHuman(targetArgs, testJar)));
             if (captured.exitCode() != 0) {
                 return error(json, dryRun, captured.exitCode(), "PUBLISH_FAILED", captured.message());
             }
             try {
                 plan = WorkspaceRun.withProjectRoot(targetModule,
-                        () -> publishPlan(targetModule, target));
+                        () -> publishPlan(targetModule, target, testJar));
             } catch (RuntimeException e) {
                 return error(json, dryRun, 1, "PUBLISH_PLAN_FAILED", e.getMessage());
             }
@@ -219,21 +226,27 @@ public final class PublishCommand implements Command {
         return exit;
     }
 
-    private int executeHuman(List<String> args) {
+    private int executeHuman(List<String> args, boolean testJar) {
         Integer workspace = WorkspaceRun.requireModule(projectDir, args,
                 (dir, rest) -> new PublishCommand(dir).execute(rest));
         if (workspace != null) {
             return workspace;
         }
+        List<String> targets = new ArrayList<>();
         for (String arg : args) {
+            if (arg.equals("--test-jar")) {
+                continue;
+            }
             if (arg.startsWith("-") && arg.length() > 1) {
                 System.err.println(Ui.errPrefix() + "unknown publish option '" + arg
-                        + "' — publish takes [target|repo-name] [--dry-run]");
+                        + "' — publish takes [target|repo-name] [--test-jar] [--dry-run]");
                 return 2;
             }
+            targets.add(arg);
         }
-        if (args.size() > 1) {
-            System.err.println(Ui.errPrefix() + "publish takes at most one target — got '" + args.get(1) + "'");
+        if (targets.size() > 1) {
+            System.err.println(Ui.errPrefix() + "publish takes at most one target — got '"
+                    + targets.get(1) + "'");
             return 2;
         }
         // The upload reads the bytes in target/dist/, so the lock covers the network
@@ -241,10 +254,10 @@ public final class PublishCommand implements Command {
         // jar out from under a running upload. The cost is that another writer
         // waits for the upload — on purpose (REMINDS 13).
         return WorkspaceRun.withProjectRoot(projectDir,
-                () -> ProjectLock.with(projectDir, () -> publish(args)));
+                () -> ProjectLock.with(projectDir, () -> publish(targets, testJar)));
     }
 
-    private int publish(List<String> args) {
+    private int publish(List<String> args, boolean testJar) {
         JenoProject project;
         try {
             project = ProjectReader.parse(Files.readString(projectDir.resolve("jeno.toml")));
@@ -265,6 +278,8 @@ public final class PublishCommand implements Command {
         String jarName = name + "-" + version + ".jar";
         String descriptorName = name + "-" + version + ".jeno.toml";
         String shaName = name + "-" + version + ".sha256";
+        String testsJarName = name + "-" + version + "-tests.jar";
+        String testsShaName = name + "-" + version + "-tests.sha256";
 
         Path classes = projectDir.resolve(CLASSES);
         if (!Files.isDirectory(classes)) {
@@ -338,7 +353,11 @@ public final class PublishCommand implements Command {
             // clear only what publish writes. The jar belongs to `jeno package`
             // — publishing does not regenerate it, and deleting it here would
             // make the two commands fight over the same path.
-            for (String file : List.of(descriptorName, shaName)) {
+            List<String> generated = new ArrayList<>(List.of(descriptorName, shaName));
+            if (testJar) {
+                generated.add(testsShaName);
+            }
+            for (String file : generated) {
                 DistOutput.clear(dist.resolve(file));
             }
         } catch (IOException e) {
@@ -356,6 +375,16 @@ public final class PublishCommand implements Command {
                     + "(publish uploads what package builds; it does not build its own jar)");
             return 1;
         }
+        Path testsJarFile = null;
+        if (testJar) {
+            testsJarFile = dist.resolve(testsJarName);
+            if (!Files.isRegularFile(testsJarFile)) {
+                System.err.println(Ui.errPrefix() + testsJarFile + " is missing — run jeno "
+                        + "package --test-jar first (publish uploads what package builds; "
+                        + "it does not build its own tests jar)");
+                return 1;
+            }
+        }
 
         try {
             writeAtomically(dist.resolve(descriptorName),
@@ -363,19 +392,34 @@ public final class PublishCommand implements Command {
             writeAtomically(dist.resolve(shaName),
                     (ArtifactStore.sha256(jarFile) + "\n")
                             .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (testsJarFile != null) {
+                writeAtomically(dist.resolve(testsShaName),
+                        (ArtifactStore.sha256(testsJarFile) + "\n")
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "cannot write the descriptor or sha256 into target/dist/");
             return 1;
         }
 
-        System.out.println(Ui.heading("published the release triple into target/dist/:"));
-        System.out.println("  " + jarFile);
-        System.out.println("  " + dist.resolve(descriptorName));
-        System.out.println("  " + dist.resolve(shaName));
+        List<Path> files = new ArrayList<>(List.of(
+                jarFile, dist.resolve(descriptorName), dist.resolve(shaName)));
+        if (testsJarFile != null) {
+            files.add(testsJarFile);
+            files.add(dist.resolve(testsShaName));
+        }
+
+        System.out.println(Ui.heading("published the release "
+                + (testJar ? "files (with tests companion)" : "triple")
+                + " into target/dist/:"));
+        for (Path file : files) {
+            System.out.println("  " + file);
+        }
 
         if (args.isEmpty()) {
-            System.out.println("upload the three files to a GitHub release or a Jeno-native "
-                    + "repository, then tell a teammate:");
+            System.out.println("upload the " + (testJar ? "five" : "three")
+                    + " files to a GitHub release or a Jeno-native repository, "
+                    + "then tell a teammate:");
             System.out.println("  jeno add \"" + nativeCoordinate(project)
                     + "\" gh:<owner>/" + name + "@v" + version);
             System.out.println("  (or publish https://host/ — or"
@@ -386,10 +430,8 @@ public final class PublishCommand implements Command {
         // target given — only the jeno layout is allowed by this point
         if (publishTarget != null) {
             return publishTarget.isLocal()
-                    ? publishToLocalJenoRepository(publishTarget, project, dist,
-                            jarName, descriptorName, shaName)
-                    : uploadToJenoRepository(publishTarget, project, dist,
-                            jarName, descriptorName, shaName);
+                    ? publishToLocalJenoRepository(publishTarget, project, dist, files)
+                    : uploadToJenoRepository(publishTarget, project, dist, files);
         }
 
         String token = GitHubReleases.token();
@@ -401,7 +443,7 @@ public final class PublishCommand implements Command {
         }
 
         System.out.println(Ui.dim("uploading to " + target + " …"));
-        return upload(target, token, project, dist, jarName, descriptorName, shaName);
+        return upload(target, token, project, files);
     }
 
     // ------------------------------------------------------------------
@@ -550,9 +592,9 @@ public final class PublishCommand implements Command {
      * accepted at all.
      */
     private int uploadToJenoRepository(Repository repository, JenoProject project, Path dist,
-                                      String jarName, String descriptorName, String shaName) {
+                                      List<Path> files) {
         int overwrite = refuseOverwrite(repository, project, dist,
-                List.of(jarName, descriptorName, shaName));
+                files.stream().map(file -> file.getFileName().toString()).toList());
         if (overwrite != 0) {
             return overwrite;
         }
@@ -560,10 +602,6 @@ public final class PublishCommand implements Command {
         String root = repository.networkBase();
         String directory = nativeDirectory(project);
 
-        List<Path> files = List.of(
-                dist.resolve(jarName),
-                dist.resolve(descriptorName),
-                dist.resolve(shaName));
         for (Path file : files) {
             String url = root + directory + file.getFileName();
             byte[] bytes;
@@ -606,8 +644,7 @@ public final class PublishCommand implements Command {
     }
 
     private int publishToLocalJenoRepository(Repository repository, JenoProject project, Path dist,
-                                            String jarName, String descriptorName,
-                                            String shaName) {
+                                            List<Path> files) {
         String target = repository.location();
         Path directory;
         try {
@@ -619,10 +656,6 @@ public final class PublishCommand implements Command {
             return 1;
         }
 
-        List<Path> files = List.of(
-                dist.resolve(jarName),
-                dist.resolve(descriptorName),
-                dist.resolve(shaName));
         try {
             Files.createDirectories(directory);
             for (Path file : files) {
@@ -692,7 +725,7 @@ public final class PublishCommand implements Command {
     private record PlannedArtifact(String kind, Path path, String sha256, long bytes,
                                    String url, boolean wouldWrite, boolean wouldUpload) {}
 
-    private PublishPlan publishPlan(Path moduleDir, String target) {
+    private PublishPlan publishPlan(Path moduleDir, String target, boolean testJar) {
         JenoProject project;
         try {
             project = ProjectReader.parse(Files.readString(moduleDir.resolve("jeno.toml")));
@@ -734,10 +767,17 @@ public final class PublishCommand implements Command {
         String jarName = project.name() + "-" + project.version() + ".jar";
         String descriptorName = project.name() + "-" + project.version() + ".jeno.toml";
         String shaName = project.name() + "-" + project.version() + ".sha256";
+        String testsJarName = project.name() + "-" + project.version() + "-tests.jar";
+        String testsShaName = project.name() + "-" + project.version() + "-tests.sha256";
         Path dist = moduleDir.resolve("target/dist");
         Path jar = dist.resolve(jarName);
         if (!Files.isRegularFile(jar)) {
             throw new IllegalStateException(jar + " is missing — run jeno package first");
+        }
+        Path testsJar = dist.resolve(testsJarName);
+        if (testJar && !Files.isRegularFile(testsJar)) {
+            throw new IllegalStateException(testsJar + " is missing — run jeno package "
+                    + "--test-jar first");
         }
         List<PlannedArtifact> artifacts = new ArrayList<>();
         artifacts.add(plannedArtifact("jar", jar, target, project, repository, false, false));
@@ -755,6 +795,17 @@ public final class PublishCommand implements Command {
                 shaExists ? sizeOf(sha) : 0,
                 artifactUrl(target, repository, project, shaName),
                 !shaExists, target != null));
+        if (testJar) {
+            artifacts.add(plannedArtifact("test-jar", testsJar, target, project, repository,
+                    false, false));
+            Path testsSha = dist.resolve(testsShaName);
+            boolean testsShaExists = Files.isRegularFile(testsSha);
+            artifacts.add(new PlannedArtifact("test-sha256", testsSha,
+                    testsShaExists ? ArtifactStore.sha256(testsSha) : null,
+                    testsShaExists ? sizeOf(testsSha) : 0,
+                    artifactUrl(target, repository, project, testsShaName),
+                    !testsShaExists, target != null));
+        }
         boolean insecureHttp = repository != null && repository.isPlainHttp()
                 && !repository.isLoopbackNetwork();
         return new PublishPlan(moduleDir, project, target, dist,
@@ -870,8 +921,7 @@ public final class PublishCommand implements Command {
     // native upload
     // ------------------------------------------------------------------
 
-    private int upload(String target, String token, JenoProject project,
-                       Path dist, String jarName, String descriptorName, String shaName) {
+    private int upload(String target, String token, JenoProject project, List<Path> files) {
         String origin = target;
         String host = ArtifactLocations.githubHost();
         GitHubReleases.Origin parsed;
@@ -885,11 +935,6 @@ public final class PublishCommand implements Command {
         String repo = parsed.repo();
         String version = project.version();
         String tag = "v" + version;
-
-        List<Path> files = List.of(
-                dist.resolve(project.name() + "-" + version + ".jar"),
-                dist.resolve(project.name() + "-" + version + ".jeno.toml"),
-                dist.resolve(project.name() + "-" + version + ".sha256"));
 
         String releaseId;
         try {

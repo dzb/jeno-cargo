@@ -172,7 +172,15 @@ public final class ArtifactLocations {
      */
     public static String releaseFile(
             String host, String owner, String repo, String tag, String version, String extension) {
-        String file = repo + "-" + version + "." + extension;
+        return releaseFile(host, owner, repo, tag, version, null, extension);
+    }
+
+    /** Same release layout with an optional Maven-style classifier suffix ({@code -tests}). */
+    public static String releaseFile(
+            String host, String owner, String repo, String tag, String version,
+            String classifier, String extension) {
+        String suffix = classifier == null || classifier.isBlank() ? "" : "-" + classifier;
+        String file = repo + "-" + version + suffix + "." + extension;
         return host + "/" + owner + "/" + repo + "/releases/download/" + tag + "/" + file;
     }
 
@@ -254,9 +262,20 @@ public final class ArtifactLocations {
      */
     public static String jenoFile(Repository repository, String coordinate, String version,
                                  String extension) {
+        return jenoFile(repository, coordinate, version, null, extension);
+    }
+
+    /**
+     * The jeno repository layout with an optional classifier companion:
+     * {@code <name>-<version>[-classifier].<ext>} in the same version
+     * directory as the main jar (the {@code tests} jar is published beside it).
+     */
+    public static String jenoFile(Repository repository, String coordinate, String version,
+                                 String classifier, String extension) {
         String name = NativeCoordinate.nameOf(coordinate);
+        String suffix = classifier == null || classifier.isBlank() ? "" : "-" + classifier;
         String path = NativeCoordinate.pathOf(coordinate) + "/" + version + "/"
-                + name + "-" + version + "." + extension;
+                + name + "-" + version + suffix + "." + extension;
         if (repository.isLocal()) {
             Path artifact = repository.directory(projectRoot).resolve(path).normalize();
             return lockUrl(artifact, projectRoot);

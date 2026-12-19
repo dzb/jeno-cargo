@@ -98,6 +98,15 @@ key = 坐标,value 形态决定物种:
 | `"maven:https://<maven-repo-base>/@1.2.3"` | 绝对 Maven source | key 是 `group:artifact[:classifier]`,URL base 必须是网络 Maven 仓库,末尾 `@version` 是 semver;descriptor-safe,不需要 repository alias。网络私有 `http://<literal-ip>/…/@…` 同样允许;`maven:local:` 不允许写进 descriptor |
 | `"https://…/x.jar"` | 裸 URL(叶子) | 必须 https、以 `.jar` 结尾 |
 
+**Jeno 原生 `:tests` 伴生变体**:key 为 `<native coordinate>:tests`(例如
+`"widget:tests"` 或 `"jujin8/widget:tests"`),value 形态与对应 Jeno 原生物种相同
+(`gh:owner/repo@tag`、命名 Jeno 仓库的 `repo:semver`、绝对 native source)。仅允许出现在
+`[deps-dev]`;id 为 `<coordinate>:tests`,下载 jar 为 `<name>-<version>-tests.jar`,metadata
+复用同版本主描述符 `<name>-<version>.jeno.toml`(gh: 为 release 的 `repo-<version>.jeno.toml`)。
+解析时隐式带入同版本主 jar 作为伴生兄弟根(同 scope, depth = 1,不算 declared);tests jar 与
+主 jar 都在测试 classpath 上(MAIN 若另行声明则主 jar 为 MAIN)。生产方 `[deps-dev]` 不传递。
+描述符 `[deps]` 不允许该变体。Maven `group:artifact:tests` 语义保持不变,两者靠 value 形态区分。
+
 **Jeno-native 仓库**(推荐结构化):
 `[repos.mine]` 省略 `type` 即 Jeno layout,`url = "https://repo.example/"` 或本地 `url = "../vendor"`。
 仓库声明只接受结构化 `[repos.<name>]` 表;旧字符串声明(`mine = "https://…"`、
@@ -454,6 +463,7 @@ version = 21              # 可选;语义同 §2.1 [java]
 
 `[repos]`、`[deps.<repo>]`、`[deps-dev]`、`[limits]`、`[scripts]`、`[overrides]`、`[replacements]`、`[exclusions]`、`[toolchain]`、任何未知节;
 `[deps]` 与 `[deps-api]` 是允许的事实表。旧的 `[deps.<repo>]` 分组表一律拒绝。
+描述符只携带主依赖:Jeno 原生 `:tests` 变体是消费方 `[deps-dev]` 的测试依赖,出现在描述符 `[deps]` 直接拒绝。
 descriptor 可以携带 absolute native source（`https://…/@version`），但不可以携带仓库 alias、`[repos]` 或其他规则。
 
 理由:仓库是消费方的配置;预算规则只有一份(消费方);scripts 只属于应用。**发布物里只有事实,规则只有一份。**
@@ -602,8 +612,8 @@ verify = "jeno lock --check && jeno test && jeno package"
 | `jeno outdated [--json] [--dev]` | **只读 `jeno.lock`**(不需要 `jeno.toml`);已钉版本 vs 仓库可用版本;默认只查 MAIN,`--dev` 含 dev/processor;Central 用 `maven-metadata.xml`,named Jeno-native 用 `<base>/<group path>/<name>/index.jeno.toml`;索引缺失的 Jeno row 列为 `not checked`;`gh:`/`url:` 以及 Maven-layout 的 `local:` 仍不可检查(local Jeno repo 有 index 时可比较);跨 major 单列;完成即 exit 0(有更新也是 0) |
 | `jeno doctor` | **只读**本地诊断:检查当前项目或 workspace 每个模块的 `jeno.toml`/`jeno.lock` 是否存在且可解析,报告旧名文件(Jeno **不会**读取它们,命令会给出改名提示),并检查 XDG store/sources/locks 路径可写性;不解析依赖、不写文件、不访问网络。健康 exit 0,有问题 exit 1,带参数 exit 2 |
 | `jeno audit [--json] [--dev]` | OSV 漏洞查询;默认只查 MAIN,`--dev` 才含 dev/processor;只查 Central 坐标,其余列 `notChecked` 并给原因;漏洞或查询失败 exit 1 |
-| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;有 processors 时用**锁行 + store URL index 已缓存**的 metadata 跑完整 Resolver(因此能读缓存的 parent/BOM),比较全图(含 shared 行的 processor 事实),v3+processors 直接失败;metadata 未缓存/解析失败报 unverified(exit 1),绝不报 matches,也绝不联网。按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
-| `jeno publish [target\|repo-name] [--json] [--dry-run]` | 写三件套;target 可接受 `gh:`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字(先按 `[repos.<name>]` 解析，§6.6)。命令上下文只能写 Jeno layout;Maven target 必须显式写成 `maven:<declaration>` 并会被拒绝。named 私有 http 仓库可写 `insecure = true` 显式允许 token。Jeno 布局逐文件 PUT 后立即 GET 回读,三个文件的字节必须完全一致,否则 exit 1;`--dry-run` 不写 descriptor/sha256、不创建目标、不上传 |
+| `jeno verify` | **只读本地发布预检**:解析 `jeno.toml`/`jeno.lock`,核对每一条直接声明与锁定行的 id/version/source/MAIN scope;有 processors 时用**锁行 + store URL index 已缓存**的 metadata 跑完整 Resolver(因此能读缓存的 parent/BOM),比较全图(含 shared 行的 processor 事实),v3+processors 直接失败;metadata 未缓存/解析失败报 unverified(exit 1),绝不报 matches,也绝不联网。按 sha256 校验 store 中每个 jar 与元数据(workspace 本地替换则校验 classes 与版本戳);若 `target/dist/` 已有完整发布三件套,校验其内部一致性与 bundle `SHA256SUMS`;tests 伴生存在时一并校验 `<name>-<version>-tests.jar`/`-tests.sha256`(仅 package --test-jar 产物视为未准备 skipped,缺件或 digest 不符失败);只有 package 产物(仅 jar)视为未准备(skipped),部分三件套仍失败;bundle 目录存在但缺 `SHA256SUMS` 也失败(`artifacts.bundle-incomplete`)。不下载、不修改项目文件、不访问网络。通过 exit 0,失败 exit 1,带参数 exit 2 |
+| `jeno publish [target\|repo-name] [--json] [--test-jar] [--dry-run]` | 写三件套;target 可接受 `gh:`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字(先按 `[repos.<name>]` 解析，§6.6)。命令上下文只能写 Jeno layout;Maven target 必须显式写成 `maven:<declaration>` 并会被拒绝。named 私有 http 仓库可写 `insecure = true` 显式允许 token。`--test-jar` 额外发布伴生 `<name>-<version>-tests.jar` + `<name>-<version>-tests.sha256`(必须已由 `jeno package --test-jar` 产出;publish 不自行构建);伴生文件与主三件套同样受不可变/回读校验约束。Jeno 布局逐文件 PUT 后立即 GET 回读,所有文件的字节必须完全一致,否则 exit 1;`--dry-run` 不写 descriptor/sha256(tests companion 的 sha 亦然)、不创建目标、不上传 |
 | `jeno upgrade` / `jeno update`(alias) | 自升级(同一实现):HTTP connect timeout 10s/每请求 120s(超时按 transient 重试,整体有界);只认 `jeno-<version>.tar.gz` + `.sha256`,下载后先校验 sha256;有 `.minisig` + `minisign.pub` 时用内嵌 key(`32E14D9E14549456`)验 minisign(ED/Ed),验签失败不安装;Windows 还必须有并通过 `install.ps1.minisig`(同一 key),缺失/失败即 exit 1、绝不执行;tar 与 installer 都无签名才退回 sha256 并 warning;此时 Windows 仍执行下载到的未签名 `install.ps1`(sha256 回退,不是签名校验)。Windows 执行 release 的 `install.ps1`(删除被占用的旧主 jar 失败时打印 warning;下一次 `jeno` 启动在 `lib` 下 best-effort 清理旧版本主 jar),POSIX 解压后执行包内 `install.sh` |
 | `jeno release [target\|repo-name] [--json] [--dry-run] [--sign] [--notes-file <path>]` | 发布 `jeno bundle` 产生的安装包;**默认不签名**,只有 `--sign` 才要求 minisign key 并生成签名:`gh:<owner>/<repo>`、`https://host/`、私有网络 `http://<literal-ip>…`、`local:<dir>`，或已声明 named Jeno repository 的名字;无 target 只准备 `target/dist/release/` 并打印上传清单。**不隐式 build/test/bundle**;发布后回读并校验 tar 的 sha256(§7.3) |
 
@@ -765,9 +775,10 @@ artifactCount,lockUpdated}`。
 updateAvailable,upgraded,takesEffectNextInvocation}`;`--check` 不下载、不执行
 install.sh、不修改安装目录。
 
-`publish --json [target|repo-name] [--dry-run]` 输出 `{dryRun,target?,project,
+`publish --json [target|repo-name] [--test-jar] [--dry-run]` 输出 `{dryRun,target?,project,
 artifacts[],uploaded,verified}`。artifact 为
-`{kind,path,sha256?,bytes,url?,wouldWrite,wouldUpload,uploaded}`。
+`{kind,path,sha256?,bytes,url?,wouldWrite,wouldUpload,uploaded}`;`kind` 为
+`jar`/`descriptor`/`sha256`,带 `--test-jar` 时追加 `test-jar` 与 `test-sha256`。
 dry-run 不写 `target/dist/`、不创建远端目标、不 PUT、不 GET。
 
 `release --json [target|repo-name] [--dry-run] [--sign]` 输出
@@ -854,6 +865,12 @@ noTests,reportFiles[],durationMs}`。测试失败仍是有效结果:module exit 
 就会被拒绝,私有网络 http 才可使用。Maven 布局仓库仍可**读取**(`[repos]` 的
 `type = "maven"`,§2.1)。
 
+`jeno publish --test-jar` 在目标目录/release 中同主三件套一起发布伴生
+`<name>-<version>-tests.jar` 与 `<name>-<version>-tests.sha256`(sha 文件内容是 tests jar 的
+sha256);它们同样参与不可变检查(同版本不同字节拒绝)与逐字节回读,主描述符
+`<name>-<version>.jeno.toml` 的字节与 schema 不变。先不带 `--test-jar` 发布、之后对同一版本
+补发 tests 伴生属于新增文件(既有文件字节不变时允许)。
+
 生成 descriptor 时,publish 会把 manifest 里的 source 解析成 canonical 事实:
 同目标仓库的 native 依赖写裸名+版本(sibling),来自另一个网络 Jeno 仓库的依赖写
 `https://<base>/@<version>` 绝对事实,网络 Maven 仓库的依赖写
@@ -916,6 +933,8 @@ local 替换标记。它不改变 lock 内容，也不拒绝 workspace 的拓扑
 <name>-<version>.jar
 <name>-<version>.jeno.toml     # 描述符(§3)
 <name>-<version>.sha256       # jar 字节的 sha256
+<name>-<version>-tests.jar         # 可选: tests 伴生(仅 publish --test-jar)
+<name>-<version>-tests.sha256      # 可选: tests jar 字节的 sha256
 ```
 
 生成在 `target/dist/`;`jeno package` 产出 jar,`jeno publish` 写描述符与 sha256。

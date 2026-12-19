@@ -258,14 +258,24 @@ public final class InfoCommand implements Command {
     /** A dependency-consumer view; context-only fields stay under context. */
     private void emitJson(LockedArtifact artifact, Substitutions substitutions) {
         String id = artifact.id();
-        int colon = id.indexOf(':');
-        String group = colon > 0 ? id.substring(0, colon)
-                : NativeCoordinate.groupOf(id);
-        String remainder = colon > 0 ? id.substring(colon + 1)
-                : NativeCoordinate.nameOf(id);
-        int classifierAt = colon > 0 ? remainder.indexOf(':') : -1;
-        String name = classifierAt >= 0 ? remainder.substring(0, classifierAt) : remainder;
-        String classifier = classifierAt >= 0 ? remainder.substring(classifierAt + 1) : null;
+        String group;
+        String name;
+        String classifier;
+        if (isNativeSource(artifact.source()) && id.endsWith(":tests")) {
+            String base = id.substring(0, id.length() - ":tests".length());
+            group = NativeCoordinate.groupOf(base);
+            name = NativeCoordinate.nameOf(base);
+            classifier = "tests";
+        } else {
+            int colon = id.indexOf(':');
+            group = colon > 0 ? id.substring(0, colon)
+                    : NativeCoordinate.groupOf(id);
+            String remainder = colon > 0 ? id.substring(colon + 1)
+                    : NativeCoordinate.nameOf(id);
+            int classifierAt = colon > 0 ? remainder.indexOf(':') : -1;
+            name = classifierAt >= 0 ? remainder.substring(0, classifierAt) : remainder;
+            classifier = classifierAt >= 0 ? remainder.substring(classifierAt + 1) : null;
+        }
 
         JsonObject identity = JsonUtils.object();
         identity.put("id", id);
@@ -480,15 +490,33 @@ public final class InfoCommand implements Command {
                 // central/gh/url rows are not sibling repositories
             }
             String expected = artifact.id();
+            if (expected.endsWith(":tests") && isNativeSource(artifact.source())) {
+                expected = expected.substring(0, expected.length() - ":tests".length());
+            }
             if (artifact.source().startsWith("gh:")) {
                 String origin = artifact.source().substring("gh:".length());
                 String repo = origin.substring(origin.lastIndexOf('/') + 1);
-                expected = artifact.id().contains("/") ? artifact.id() : repo;
+                expected = expected.contains("/") ? expected : repo;
             }
             return DescriptorReader.parse(Files.readString(meta), expected,
                     artifact.version(), siblingSource);
         } catch (IOException | RuntimeException e) {
             return null;  // unreadable metadata never blocks the facts we do have
+        }
+    }
+
+    /** Whether the lock row belongs to a Jeno-native species (gh: or Jeno layout). */
+    private static boolean isNativeSource(String source) {
+        if (source.startsWith("gh:")) {
+            return true;
+        }
+        if (source.equals("central") || source.equals("url")) {
+            return false;
+        }
+        try {
+            return Repository.parse(source).layout() == Repository.Layout.JENO;
+        } catch (IllegalArgumentException unknown) {
+            return false;
         }
     }
 
