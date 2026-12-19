@@ -8,6 +8,7 @@ import com.jujin.jeno.pom.PomSource;
 import com.jujin.jeno.project.DescriptorSource;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.project.Requirement;
 import com.jujin.jeno.resolve.ResolvedGraph;
 import com.jujin.jeno.store.ArtifactStore;
 
@@ -54,9 +55,10 @@ public final class WhyCommand implements Command {
         return """
                paths print as id@version chains. A transition carried by an
                explicit [deps-api] edge prints as '--api->'; an id named in
-               [overrides] carries ', pinned'. JSON keeps paths[][] and adds
+               [overrides] carries ', pinned'; an artifact that entered through
+               [replacements] carries ', replaced'. JSON keeps paths[][] and adds
                pathEdges[][] with {from,to,api} for each transition; artifact
-               always carries boolean pinned.""";
+               carries booleans pinned and replaced.""";
     }
 
     @Override
@@ -197,20 +199,30 @@ public final class WhyCommand implements Command {
                 .findFirst()
                 .orElse(null);
         if (artifact == null) {
+            Requirement replacement = project.replacementFor(target);
             if (json) {
                 JsonResult result = JsonResult.start("why")
                         .workspace(projectDir, "single")
                         .put("found", false)
                         .put("target", target);
+                if (replacement != null) {
+                    result.put("replacedBy", replacement.id());
+                }
                 result.emit(0);
                 return 0;
             }
-            System.out.println("'" + target + "' is not in the graph — it is not declared "
-                    + "and no dependency pulls it");
+            if (replacement != null) {
+                System.out.println("'" + target + "' is not in the graph — it was replaced by '"
+                        + replacement.id() + "'");
+            } else {
+                System.out.println("'" + target + "' is not in the graph — it is not declared "
+                        + "and no dependency pulls it");
+            }
             return 0;
         }
 
         List<TracedPath> paths = paths(graph, target, project);
+        Set<String> replacedFrom = graph.replacedFrom().getOrDefault(artifact.id(), Set.of());
         if (json) {
             JsonObject identity = JsonUtils.object();
             identity.put("id", artifact.id());
@@ -221,6 +233,12 @@ public final class WhyCommand implements Command {
                     .toLowerCase(java.util.Locale.ROOT));
             identity.put("api", artifact.api());
             identity.put("pinned", project.overrides().containsKey(artifact.id()));
+            identity.put("replaced", !replacedFrom.isEmpty());
+            if (!replacedFrom.isEmpty()) {
+                JsonArray from = JsonUtils.array();
+                replacedFrom.stream().sorted().forEach(from::add);
+                identity.put("replacedFrom", from);
+            }
             identity.put("marker", substitutions.marker(artifact.id()));
             JsonArray pathsJson = JsonUtils.array();
             JsonArray pathEdgesJson = JsonUtils.array();
@@ -253,6 +271,7 @@ public final class WhyCommand implements Command {
                 + (artifact.declared() ? ", declared directly" : "")
                 + (artifact.api() ? ", api" : "")
                 + (project.overrides().containsKey(artifact.id()) ? ", pinned" : "")
+                + (!replacedFrom.isEmpty() ? ", replaced" : "")
                 + substitutions.marker(artifact.id()));
         if (paths.isEmpty()) {
             System.out.println("  (declared: the root of its own path)");
@@ -292,13 +311,13 @@ public final class WhyCommand implements Command {
         }
         java.util.Set<String> rootIds = new java.util.LinkedHashSet<>();
         for (com.jujin.jeno.project.Requirement requirement : project.requirements()) {
-            rootIds.add(requirement.id());
+            rootIds.add(project.effective(requirement).id());
         }
         for (com.jujin.jeno.project.Requirement requirement : project.devRequirements()) {
-            rootIds.add(requirement.id());
+            rootIds.add(project.effective(requirement).id());
         }
         for (com.jujin.jeno.project.Requirement requirement : project.processorRequirements()) {
-            rootIds.add(requirement.id());
+            rootIds.add(project.effective(requirement).id());
         }
         List<TracedPath> found = new ArrayList<>();
         for (String rootId : rootIds) {

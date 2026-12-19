@@ -70,6 +70,28 @@ an accomplice. The exits are named: align the versions, or pin one in
 the two version strings are byte-identical; the override then unifies every transitive path
 on that version.
 
+`[replacements]` substitutes a different coordinate — group/artifactId, not
+just the version — everywhere the old id is required:
+
+```toml
+[replacements]
+"dom4j:dom4j" = "org.dom4j:dom4j:2.2.0"
+"org.bouncycastle:bcprov-jdk15on" = "org.bouncycastle:bcprov-jdk18on:1.87"
+```
+
+The old coordinate never enters the graph or lock; the new coordinate's own
+dependencies are resolved in its place. `[exclusions]` removes transitive
+artifacts from a declared dependency's subtree, Maven-style:
+
+```toml
+[exclusions]
+"com.alipay.sdk:alipay-sdk-java" = ["dom4j:dom4j", "org.bouncycastle:bcprov-jdk15on"]
+```
+
+Patterns are `group:artifact` and may use `*` on either side. Both are
+consumer-side resolver rules; `jeno tree` and `jeno why` mark replacement
+targets with `, replaced` (JSON `"replaced": true`).
+
 ### 2. A depth budget
 
 `[limits].max-depth` (default **2**) bounds the longest introduction chain.

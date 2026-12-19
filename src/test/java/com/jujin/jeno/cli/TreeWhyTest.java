@@ -558,6 +558,114 @@ class TreeWhyTest {
         }
     }
 
+    @Test
+    void treeAndWhyShowExclusionsAndReplacementsFromTheLock() throws Exception {
+        Path repo = dir.resolve("fix-repo");
+        String fixRepo = repo.toString();
+        pom(repo, "com/example/lib-a/1.0.0", "lib-a", "1.0.0", """
+            <dependencies>
+              <dependency>
+                <groupId>dom4j</groupId>
+                <artifactId>dom4j</artifactId>
+                <version>1.6.1</version>
+              </dependency>
+              <dependency>
+                <groupId>org.example</groupId>
+                <artifactId>heavy</artifactId>
+                <version>9.0.0</version>
+              </dependency>
+            </dependencies>
+            """);
+        pom(repo, "dom4j/dom4j/1.6.1", "dom4j", "1.6.1", "");
+        pom(repo, "org/dom4j/dom4j/2.2.0", "dom4j", "2.2.0", """
+            <dependencies>
+              <dependency>
+                <groupId>com.example</groupId>
+                <artifactId>support</artifactId>
+                <version>1.0.0</version>
+              </dependency>
+            </dependencies>
+            """);
+        pom(repo, "com/example/support/1.0.0", "support", "1.0.0", "");
+        pom(repo, "org/example/heavy/9.0.0", "heavy", "9.0.0", "");
+
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [repos.fix]
+            type = "maven"
+            url = "%s"
+
+            [deps]
+            "com.example:lib-a" = "fix:1.0.0"
+
+            [exclusions]
+            "com.example:lib-a" = ["org.example:heavy"]
+
+            [replacements]
+            "dom4j:dom4j" = "fix:org.dom4j:dom4j:2.2.0"
+            """.formatted(TestToml.escape(fixRepo)));
+        writeLock();
+
+        String lock = Files.readString(dir.resolve("jeno.lock"));
+        assertFalse(lock.contains("id = \"dom4j:dom4j\""), lock);
+        assertFalse(lock.contains("org.example:heavy"), lock);
+        assertTrue(lock.contains("id = \"org.dom4j:dom4j\""), lock);
+
+        PomSource pomSource = localPomSource();
+        TreeCommand tree = new TreeCommand(new ArtifactStore(dir.resolve("store")),
+                pomSource, text -> { throw new IllegalStateException("no natives here"); },
+                dir);
+        assertEquals(0, tree.execute(List.of()));
+        String out = readConsole();
+        assertTrue(out.contains("com.example:lib-a@1.0.0  [depth 1, declared]"), out);
+        assertTrue(out.contains("└─ org.dom4j:dom4j@2.2.0  [depth 2, replaced]"), out);
+        assertTrue(out.contains("   └─ com.example:support@1.0.0  [depth 3]"), out);
+        assertFalse(out.contains("dom4j:dom4j@1.6.1"), out);
+        assertFalse(out.contains("org.example:heavy"), out);
+
+        buffer.reset();
+        assertEquals(0, tree.execute(List.of("--json")));
+        var treeJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(readConsole());
+        boolean replacedSeen = false;
+        for (Object value : treeJson.getArray("artifacts").toList()) {
+            var entry = (Map<?, ?>) value;
+            if ("org.dom4j:dom4j".equals(entry.get("id"))) {
+                replacedSeen = Boolean.TRUE.equals(entry.get("replaced"));
+                assertEquals(List.of("dom4j:dom4j"), entry.get("replacedFrom"));
+            }
+        }
+        assertTrue(replacedSeen, "tree JSON marks the replaced artifact");
+        assertEquals(List.of("com.example:lib-a"),
+                treeJson.getArray("roots").toList());
+
+        buffer.reset();
+        WhyCommand why = new WhyCommand(new ArtifactStore(dir.resolve("store")),
+                pomSource, text -> { throw new IllegalStateException("no natives here"); },
+                dir);
+        assertEquals(0, why.execute(List.of("org.dom4j:dom4j")));
+        String whyOut = readConsole();
+        assertTrue(whyOut.contains("depth 2, replaced"), whyOut);
+        assertTrue(whyOut.contains(
+                "via com.example:lib-a@1.0.0 -> org.dom4j:dom4j@2.2.0"), whyOut);
+
+        buffer.reset();
+        assertEquals(0, why.execute(List.of("--json", "org.dom4j:dom4j")));
+        var whyJson = com.jujin.freeway.commons.json.JsonUtils.parseObject(readConsole());
+        assertTrue(whyJson.getObject("artifact").getBoolean("replaced"));
+        assertEquals(List.of("dom4j:dom4j"),
+                whyJson.getObject("artifact").getArray("replacedFrom").toList());
+
+        buffer.reset();
+        assertEquals(0, why.execute(List.of("dom4j:dom4j")));
+        assertTrue(readConsole().contains("replaced by 'org.dom4j:dom4j'"), readConsole());
+    }
+
     // ------------------------------------------------------------------
     // the console capture both commands assert on
     // ------------------------------------------------------------------

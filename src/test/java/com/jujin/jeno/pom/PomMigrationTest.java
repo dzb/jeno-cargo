@@ -341,7 +341,7 @@ class PomMigrationTest {
     }
 
     @Test
-    void pluginsRepositoriesProfilesAndExclusionsAreReported() {
+    void pluginsRepositoriesProfilesAreReportedAndExclusionsAreMigrated() {
         PomMigration.Result result = PomMigration.translate("""
             <project>
               <groupId>com.example</groupId>
@@ -373,7 +373,10 @@ class PomMigrationTest {
         assertTrue(notes.contains("build plugins"), notes);
         assertTrue(notes.contains("repositories are not copied"), notes);
         assertTrue(notes.contains("profiles are not migrated"), notes);
-        assertTrue(notes.contains("exclusions"), notes);
+        assertTrue(result.mjToml().contains("""
+            [exclusions]
+                "org.example:lib" = ["x:y"]
+            """), result.mjToml());
     }
 
     @Test

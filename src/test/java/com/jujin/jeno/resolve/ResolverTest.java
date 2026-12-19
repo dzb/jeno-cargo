@@ -1670,6 +1670,282 @@ class ResolverTest {
     }
 
     // ------------------------------------------------------------------
+    // declaration-level exclusions and replacements
+    // ------------------------------------------------------------------
+
+    @Test
+    void declaredExclusionsRemoveASubtreeAndHonorWildcards() {
+        String toml = """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+
+            [exclusions]
+            "com.example:lib-a" = ["org.example:*"]
+            """;
+        PomSource poms = pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>lib-b</artifactId>
+                        <version>1.1.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:lib-b:1.1.0", pom("com.example", "lib-b", "1.1.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>heavy</artifactId>
+                        <version>9.0.0</version>
+                      </dependency>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>other</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:heavy:9.0.0", pom("org.example", "heavy", "9.0.0", ""),
+                "org.example:other:1.0.0", pom("org.example", "other", "1.0.0", ""));
+
+        ResolvedGraph graph = Resolver.resolve(project(toml), poms, descriptorSource());
+
+        assertEquals(2, graph.artifacts().size(),
+                "the whole org.example group is excluded from lib-a's subtree: "
+                        + graph.artifacts());
+        assertEquals(List.of("com.example:lib-b"),
+                graph.edges().get("com.example:lib-a"));
+    }
+
+    @Test
+    void declaredExclusionsArePerPath() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+            "com.example:lib-d" = "1.0.0"
+
+            [exclusions]
+            "com.example:lib-a" = ["org.example:heavy"]
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>lib-b</artifactId>
+                        <version>1.1.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:lib-b:1.1.0", pom("com.example", "lib-b", "1.1.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>heavy</artifactId>
+                        <version>9.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:lib-d:1.0.0", pom("com.example", "lib-d", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>heavy</artifactId>
+                        <version>9.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:heavy:9.0.0", pom("org.example", "heavy", "9.0.0", "")),
+            descriptorSource());
+
+        assertEquals("9.0.0", artifact(graph, "org.example:heavy").version(),
+                "lib-d still brings heavy — exclusions apply only to lib-a's path");
+        assertFalse(graph.edges().get("com.example:lib-b").contains("org.example:heavy"));
+    }
+
+    @Test
+    void aReplacementSwapsTheCoordinateAndExpandsItsOwnClosure() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [deps]
+            "com.alipay.sdk:alipay-sdk-java" = "4.40.1067.ALL"
+
+            [replacements]
+            "dom4j:dom4j" = "org.dom4j:dom4j:2.2.0"
+            """), pomSource(
+                "com.alipay.sdk:alipay-sdk-java:4.40.1067.ALL",
+                pom("com.alipay.sdk", "alipay-sdk-java", "4.40.1067.ALL", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>dom4j</groupId>
+                        <artifactId>dom4j</artifactId>
+                        <version>1.6.1</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "dom4j:dom4j:1.6.1", pom("dom4j", "dom4j", "1.6.1", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>org.example</groupId>
+                        <artifactId>stax</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "org.example:stax:1.0.0", pom("org.example", "stax", "1.0.0", ""),
+                "org.dom4j:dom4j:2.2.0", pom("org.dom4j", "dom4j", "2.2.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>support</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:support:1.0.0", pom("com.example", "support", "1.0.0", "")),
+            descriptorSource());
+
+        List<String> ids = graph.artifacts().stream()
+                .map(ResolvedGraph.ResolvedArtifact::id)
+                .toList();
+        assertFalse(ids.contains("dom4j:dom4j"), "the old coordinate never enters: " + ids);
+        assertFalse(ids.contains("org.example:stax"),
+                "the old coordinate's subtree is not walked: " + ids);
+        var replacement = artifact(graph, "org.dom4j:dom4j");
+        assertEquals("2.2.0", replacement.version());
+        assertEquals(2, replacement.depth(), "the replacement keeps the replaced edge's position");
+        assertEquals(3, artifact(graph, "com.example:support").depth(),
+                "the new coordinate's own dependencies are expanded");
+        assertEquals(List.of("org.dom4j:dom4j"),
+                graph.edges().get("com.alipay.sdk:alipay-sdk-java"));
+        assertEquals(Map.of("org.dom4j:dom4j", java.util.Set.of("dom4j:dom4j")),
+                graph.replacedFrom());
+    }
+
+    @Test
+    void aReplacementOfADirectDependencyStaysDeclaredAndCompiles() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:old" = "1.0.0"
+
+            [replacements]
+            "com.example:old" = "com.example:new:2.0.0"
+            """), pomSource(
+                "com.example:old:1.0.0", pom("com.example", "old", "1.0.0", ""),
+                "com.example:new:2.0.0", pom("com.example", "new", "2.0.0", "")),
+            descriptorSource());
+
+        assertEquals(1, graph.artifacts().size());
+        var replacement = artifact(graph, "com.example:new");
+        assertEquals("2.0.0", replacement.version());
+        assertEquals(1, replacement.depth());
+        assertTrue(replacement.declared(), "a replaced direct dependency is still direct");
+        assertEquals(List.of("com.example:new"),
+                graph.compileArtifacts().stream()
+                        .map(ResolvedGraph.ResolvedArtifact::id)
+                        .toList());
+    }
+
+    @Test
+    void aReplacementPinsItsTargetVersionAgainstOtherPaths() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+
+            [replacements]
+            "com.example:old" = "com.example:new:2.0.0"
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>old</artifactId>
+                        <version>1.0.0</version>
+                      </dependency>
+                      <dependency>
+                        <groupId>com.example</groupId>
+                        <artifactId>new</artifactId>
+                        <version>2.5.0</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "com.example:old:1.0.0", pom("com.example", "old", "1.0.0", ""),
+                "com.example:new:2.0.0", pom("com.example", "new", "2.0.0", ""),
+                "com.example:new:2.5.0", pom("com.example", "new", "2.5.0", "")),
+            descriptorSource());
+
+        assertEquals("2.0.0", artifact(graph, "com.example:new").version(),
+                "the replacement's version is a pin, not just another MVS candidate");
+    }
+
+    @Test
+    void exclusionsApplyToTheReplacedCoordinate() {
+        ResolvedGraph graph = Resolver.resolve(project("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [limits]
+            max-depth = 5
+
+            [deps]
+            "com.example:lib-a" = "1.0.0"
+
+            [exclusions]
+            "com.example:lib-a" = ["org.dom4j:dom4j"]
+
+            [replacements]
+            "dom4j:dom4j" = "org.dom4j:dom4j:2.2.0"
+            """), pomSource(
+                "com.example:lib-a:1.0.0", pom("com.example", "lib-a", "1.0.0", """
+                    <dependencies>
+                      <dependency>
+                        <groupId>dom4j</groupId>
+                        <artifactId>dom4j</artifactId>
+                        <version>1.6.1</version>
+                      </dependency>
+                    </dependencies>
+                    """),
+                "dom4j:dom4j:1.6.1", pom("dom4j", "dom4j", "1.6.1", ""),
+                "org.dom4j:dom4j:2.2.0", pom("org.dom4j", "dom4j", "2.2.0", "")),
+            descriptorSource());
+
+        assertEquals(1, graph.artifacts().size(),
+                "the exclusion names the replacement coordinate, so it removes the edge");
+    }
+
+    // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
 

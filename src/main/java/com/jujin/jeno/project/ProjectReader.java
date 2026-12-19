@@ -76,7 +76,8 @@ public final class ProjectReader {
             }
             switch (entry.getKey()) {
                 case "project", "java", "deps", "deps-dev", "deps-api", "repos", "limits",
-                     "overrides", "scripts", "build", "test", "toolchain" -> { }
+                     "overrides", "replacements", "exclusions", "scripts", "build", "test",
+                     "toolchain" -> { }
 
                 case "dev-deps" -> throw new ProjectException(at(file,
                         source.section(entry.getKey()))
@@ -343,11 +344,234 @@ public final class ProjectReader {
             }
         }
 
+        // [exclusions] and [replacements] are resolver rules over the declared
+        // roots: the first removes a root's unwanted transitive subtrees, the
+        // second substitutes a coordinate with a different one everywhere it
+        // appears. Both are validated against the declarations already parsed.
+        Map<String, String> declaredGroups = new LinkedHashMap<>();
+        Map<String, String> declaredVersions = new LinkedHashMap<>();
+        for (Requirement requirement : requirements) {
+            declaredGroups.put(requirement.id(), "[deps]");
+            declaredVersions.put(requirement.id(), requirement.version());
+        }
+        for (Requirement requirement : devRequirements) {
+            declaredGroups.putIfAbsent(requirement.id(), "[deps-dev]");
+            declaredVersions.putIfAbsent(requirement.id(), requirement.version());
+        }
+        for (Requirement requirement : processorRequirements) {
+            declaredGroups.putIfAbsent(requirement.id(), "[build].processors");
+            declaredVersions.putIfAbsent(requirement.id(), requirement.version());
+        }
+        Map<String, List<DependencyExclusion>> exclusions = parseExclusions(
+                optionalSection(root, "exclusions"), declaredGroups, source, file);
+        Map<String, Requirement> replacements = parseReplacements(
+                optionalSection(root, "replacements"), overrides, declaredGroups,
+                declaredVersions, repos, source, file);
+
         return new JenoProject(name, group, version, main, javaVersion, maxDepth, requirements,
                 apiRequirements, overrides, scripts, repos, buildParameters, devRequirements,
                 summary, homepage, license, processors, processorRequirements,
                 testInclude, testExclude, testJvmArgs, testEnv,
-                testIncludeTags, testExcludeTags, toolchain);
+                testIncludeTags, testExcludeTags, toolchain, exclusions, replacements);
+    }
+
+    /**
+     * Parses {@code [exclusions]}: each entry maps a declared root dependency
+     * to the {@code group:artifact} patterns removed from its subtree. The key
+     * must name a declaration in {@code [deps]}, {@code [deps-dev]} or
+     * {@code [build].processors}; unknown roots are typos, not silent no-ops.
+     */
+    private static Map<String, List<DependencyExclusion>> parseExclusions(
+            Map<String, Object> section, Map<String, String> declaredGroups,
+            SchemaSource source, String file) {
+        if (section == null) {
+            return Map.of();
+        }
+        Map<String, List<DependencyExclusion>> exclusions = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : section.entrySet()) {
+            String owner = entry.getKey();
+            SchemaSource.Site site = source.key("exclusions", owner);
+            if (!declaredGroups.containsKey(owner)) {
+                throw new ProjectException(at(file, site) + "[exclusions]." + owner
+                        + " must name a dependency declared in [deps], [deps-dev] or "
+                        + "[build].processors — declared: "
+                        + (declaredGroups.isEmpty() ? "(none)"
+                                : String.join(", ", declaredGroups.keySet())));
+            }
+            if (!(entry.getValue() instanceof List<?> entries)) {
+                throw new ProjectException(at(file, site) + "[exclusions]." + owner
+                        + " must be a string array of group:artifact patterns");
+            }
+            Set<DependencyExclusion> patterns = new LinkedHashSet<>();
+            for (Object raw : entries) {
+                if (!(raw instanceof String text) || text.isBlank()) {
+                    throw new ProjectException(at(file, site) + "[exclusions]." + owner
+                            + " entries must be non-blank group:artifact strings");
+                }
+                if (unsafeText(text)) {
+                    throw new ProjectException(at(file, site) + "[exclusions]." + owner
+                            + " entry '" + text + "' must not contain whitespace or "
+                            + "control characters");
+                }
+                String[] parts = text.split(":", -1);
+                if (parts.length != 2 || !exclusionPart(parts[0]) || !exclusionPart(parts[1])) {
+                    throw new ProjectException(at(file, site) + "[exclusions]." + owner
+                            + " entry '" + text + "' must be group:artifact — either side "
+                            + "may be '*' (for example dom4j:dom4j, *:slf4j-api or *:*)");
+                }
+                patterns.add(new DependencyExclusion(parts[0], parts[1]));
+            }
+            exclusions.put(owner, List.copyOf(patterns));
+        }
+        return exclusions;
+    }
+
+    private static boolean exclusionPart(String part) {
+        return part.equals("*") || COORDINATE_PART.matcher(part).matches();
+    }
+
+    /**
+     * Parses {@code [replacements]}: each entry maps an old coordinate to a
+     * Maven coordinate {@code group:artifact:version} (optionally prefixed by a
+     * {@code type = "maven"} repository alias, {@code repo:group:artifact:version}).
+     * Chains are flattened and cycles rejected; the resulting map always points
+     * at a final, non-replaced coordinate.
+     */
+    private static Map<String, Requirement> parseReplacements(
+            Map<String, Object> section, Map<String, String> overrides,
+            Map<String, String> declaredGroups, Map<String, String> declaredVersions,
+            Map<String, Repository> repos, SchemaSource source, String file) {
+        if (section == null) {
+            return Map.of();
+        }
+        Map<String, Requirement> raw = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : section.entrySet()) {
+            String oldId = entry.getKey();
+            SchemaSource.Site site = source.key("replacements", oldId);
+            if (oldId.isBlank() || unsafeText(oldId) || oldId.contains("\\")) {
+                throw new ProjectException(at(file, site) + "[replacements] coordinate '"
+                        + oldId + "' must not be blank or contain whitespace/control characters");
+            }
+            try {
+                mavenKey(oldId, "replacements", "a replaced coordinate's");
+            } catch (ProjectException e) {
+                throw new ProjectException(at(file, site) + e.getMessage());
+            }
+            if (!(entry.getValue() instanceof String value) || value.isBlank()) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " must be a coordinate string like \"group:artifact:version\"");
+            }
+            if (unsafeText(value)) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " must not contain whitespace or control characters");
+            }
+            Requirement target = replacementTarget(oldId, value, repos, file, site);
+            if (target.id().equals(oldId)) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " replaces a coordinate with itself — use [overrides] to change "
+                        + "its version");
+            }
+            raw.put(oldId, target);
+        }
+
+        Map<String, Requirement> flattened = new LinkedHashMap<>();
+        for (String oldId : raw.keySet()) {
+            Set<String> trail = new LinkedHashSet<>();
+            String current = oldId;
+            Requirement target = raw.get(current);
+            while (true) {
+                if (!trail.add(current)) {
+                    throw new ProjectException("[replacements] contains a cycle: "
+                            + String.join(" -> ", trail) + " -> " + current);
+                }
+                current = target.id();
+                Requirement next = raw.get(current);
+                if (next == null) {
+                    flattened.put(oldId, target);
+                    break;
+                }
+                target = next;
+            }
+        }
+
+        Map<String, String> originByTarget = new LinkedHashMap<>();
+        for (Map.Entry<String, Requirement> entry : flattened.entrySet()) {
+            String oldId = entry.getKey();
+            Requirement target = entry.getValue();
+            String previous = originByTarget.putIfAbsent(target.id(), oldId);
+            if (previous != null && !flattened.get(previous).equals(target)) {
+                throw new ProjectException("[replacements]." + previous + " and [replacements]."
+                        + oldId + " both replace with '" + target.id()
+                        + "' at different versions or sources — make them the same");
+            }
+            if (overrides.containsKey(oldId)) {
+                throw new ProjectException("[overrides]." + oldId + " — '" + oldId
+                        + "' is replaced by '" + target.id()
+                        + "'; pin the replacement coordinate instead");
+            }
+            String pinned = overrides.get(target.id());
+            if (pinned != null && !pinned.equals(target.version())) {
+                throw new ProjectException("[replacements]." + oldId + " pins '" + target.id()
+                        + "' at " + target.version() + " but [overrides] pins it at " + pinned
+                        + " — make them the same");
+            }
+            String group = declaredGroups.get(target.id());
+            if (group != null && !declaredVersions.get(target.id()).equals(target.version())) {
+                throw new ProjectException("[replacements]." + oldId + " pins '" + target.id()
+                        + "' at " + target.version() + " but " + group + " declares it at "
+                        + declaredVersions.get(target.id()) + " — make them the same");
+            }
+        }
+        return flattened;
+    }
+
+    /** One replacement target: {@code g:a:v} (Central) or {@code repo:g:a:v} (Maven repo). */
+    private static Requirement replacementTarget(String oldId, String raw,
+            Map<String, Repository> repos, String file, SchemaSource.Site site) {
+        String[] parts = raw.split(":", -1);
+        String repository = null;
+        String group;
+        String artifact;
+        String version;
+        if (parts.length == 3) {
+            group = parts[0];
+            artifact = parts[1];
+            version = parts[2];
+        } else if (parts.length == 4) {
+            repository = parts[0];
+            if (!NAME.matcher(repository).matches()) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " = \"" + raw + "\" — the repository prefix must match "
+                        + "[a-z][a-z0-9-]*");
+            }
+            if (!repos.containsKey(repository)) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " = \"" + raw + "\" names repository '" + repository
+                        + "' which is not declared in [repos] — declared: "
+                        + (repos.isEmpty() ? "(none)" : String.join(", ", repos.keySet())));
+            }
+            if (repos.get(repository).layout() != Repository.Layout.MAVEN) {
+                throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                        + " = \"" + raw + "\" — replacement repository '" + repository
+                        + "' must use type = \"maven\"");
+            }
+            group = parts[1];
+            artifact = parts[2];
+            version = parts[3];
+        } else {
+            throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                    + " = \"" + raw + "\" must be group:artifact:version (or "
+                    + "repo:group:artifact:version for a Maven repository from [repos])");
+        }
+        if (!COORDINATE_PART.matcher(group).matches()
+                || !COORDINATE_PART.matcher(artifact).matches()) {
+            throw new ProjectException(at(file, site) + "[replacements]." + oldId
+                    + " = \"" + raw + "\" must name a Maven group:artifact coordinate");
+        }
+        requireConcreteVersion(oldId, version, "replacements");
+        String id = group + ":" + artifact;
+        return new Requirement(id, Species.CENTRAL, group, artifact, version, repository,
+                null, null, null, null, null, null);
     }
 
     /**

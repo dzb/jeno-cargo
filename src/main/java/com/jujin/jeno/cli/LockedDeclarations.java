@@ -80,25 +80,28 @@ final class LockedDeclarations {
             case DEV -> "[deps-dev]";
             case PROCESSOR -> "[build].processors";
         };
-        LockedArtifact row = byId.get(requirement.id());
+        Requirement effective = project.effective(requirement);
+        LockedArtifact row = byId.get(effective.id());
         if (row == null) {
             differences.add("declared '" + requirement.id() + "' in " + groupName
+                    + (effective.id().equals(requirement.id()) ? ""
+                            : " (replaced by '" + effective.id() + "')")
                     + " is not in jeno.lock — run jeno lock");
             return;
         }
         if (!versionMatches(project, requirement, row)) {
-            differences.add(requirement.id() + ": jeno.toml "
-                    + displayVersion(requirement) + ", jeno.lock " + row.version()
+            differences.add(effective.id() + ": jeno.toml "
+                    + displayVersion(effective) + ", jeno.lock " + row.version()
                     + " — run jeno lock");
         }
         String source = expectedSource(project, requirement);
         if (!sourceMatches(row, source)) {
-            differences.add(requirement.id() + ": jeno.toml source "
+            differences.add(effective.id() + ": jeno.toml source "
                     + Repository.displaySource(source) + ", jeno.lock source "
                     + Repository.displaySource(row.source()) + " — run jeno lock");
         }
-        if (requirement.species() == Species.URL && !row.url().equals(requirement.url())) {
-            differences.add(requirement.id() + ": jeno.toml url " + requirement.url()
+        if (effective.species() == Species.URL && !row.url().equals(effective.url())) {
+            differences.add(effective.id() + ": jeno.toml url " + effective.url()
                     + ", jeno.lock url " + row.url() + " — run jeno lock");
         }
         switch (group) {
@@ -132,27 +135,28 @@ final class LockedDeclarations {
     }
 
     static String expectedSource(JenoProject project, Requirement requirement) {
-        if (requirement.species() == Species.GH) {
-            return requirement.origin();
+        Requirement effective = project.effective(requirement);
+        if (effective.species() == Species.GH) {
+            return effective.origin();
         }
-        if (requirement.species() == Species.URL) {
+        if (effective.species() == Species.URL) {
             return "url";
         }
-        if (requirement.species() == Species.NAMED) {
-            if (requirement.repositoryUrl() != null) {
-                return requirement.repositoryUrl();
+        if (effective.species() == Species.NAMED) {
+            if (effective.repositoryUrl() != null) {
+                return effective.repositoryUrl();
             }
-            Repository declared = project.repos().get(requirement.repository());
+            Repository declared = project.repos().get(effective.repository());
             return declared == null ? null : declared.declaration();
         }
-        if (requirement.species() == Species.CENTRAL) {
-            if (requirement.repositoryUrl() != null) {
-                return requirement.repositoryUrl();
+        if (effective.species() == Species.CENTRAL) {
+            if (effective.repositoryUrl() != null) {
+                return effective.repositoryUrl();
             }
-            if (requirement.repository() == null) {
+            if (effective.repository() == null) {
                 return "central";
             }
-            Repository declared = project.repos().get(requirement.repository());
+            Repository declared = project.repos().get(effective.repository());
             if (declared == null) {
                 return null;
             }
@@ -164,6 +168,11 @@ final class LockedDeclarations {
 
     static boolean versionMatches(JenoProject project, Requirement requirement,
                                   LockedArtifact row) {
+        if (project.replacementFor(requirement.id()) != null) {
+            // A replacement pins one exact coordinate and version, like an
+            // override: the lock must carry precisely that version.
+            return row.version().equals(project.effective(requirement).version());
+        }
         if (requirement.species() == Species.URL || requirement.version() == null) {
             return true;
         }
