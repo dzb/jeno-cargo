@@ -68,7 +68,9 @@ public record JenoProject(
         Map<String, String> testEnv,
         List<String> testIncludeTags,
         List<String> testExcludeTags,
-        List<String> toolchain) {
+        List<String> toolchain,
+        Map<String, List<DependencyExclusion>> exclusions,
+        Map<String, Requirement> replacements) {
 
     public JenoProject {
         if (requirements == null) {
@@ -135,5 +137,37 @@ public record JenoProject(
             toolchain = List.of();
         }
         toolchain = List.copyOf(toolchain);
+        if (exclusions == null) {
+            exclusions = Map.of();
+        }
+        Map<String, List<DependencyExclusion>> exclusionsCopy = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, List<DependencyExclusion>> entry : exclusions.entrySet()) {
+            exclusionsCopy.put(entry.getKey(), entry.getValue() == null
+                    ? List.of() : List.copyOf(entry.getValue()));
+        }
+        exclusions = Map.copyOf(exclusionsCopy);
+        if (replacements == null) {
+            replacements = Map.of();
+        }
+        replacements = Map.copyOf(replacements);
+    }
+
+    /** The exclusions declared for one root dependency, in declaration order. */
+    public List<DependencyExclusion> exclusionsFor(String id) {
+        return exclusions.getOrDefault(id, List.of());
+    }
+
+    /** The replacement target for a dependency id, or null when it is not replaced. */
+    public Requirement replacementFor(String id) {
+        return replacements.get(id);
+    }
+
+    /**
+     * The requirement that actually enters the graph: its replacement when one
+     * is declared for the id, otherwise the declaration itself.
+     */
+    public Requirement effective(Requirement requirement) {
+        Requirement replacement = replacements.get(requirement.id());
+        return replacement == null ? requirement : replacement;
     }
 }

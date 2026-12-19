@@ -69,8 +69,9 @@ public final class TreeCommand implements Command {
                an artifact in the explicit [deps-api] closure carries ', api';
                an 'api' prefix on a child line marks the API edge itself.
                an artifact named in [overrides] carries ', pinned'.
+               an artifact that enters through [replacements] carries ', replaced'.
                JSON keeps children[] and adds apiChildren[] for the same fact;
-               artifacts[] always carries booleans api and pinned.""";
+               artifacts[] always carries booleans api, pinned and replaced.""";
     }
 
     @Override
@@ -186,28 +187,39 @@ public final class TreeCommand implements Command {
         System.out.println(Ui.strong(com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version())
                 + Ui.dim(" (budget " + project.maxDepth() + ")"));
 
-        List<Requirement> requirements = new ArrayList<>(project.requirements());
-        requirements.addAll(project.devRequirements());
-        requirements.addAll(project.processorRequirements());
+        List<Requirement> requirements = new ArrayList<>();
+        for (Requirement requirement : project.requirements()) {
+            requirements.add(project.effective(requirement));
+        }
+        for (Requirement requirement : project.devRequirements()) {
+            requirements.add(project.effective(requirement));
+        }
+        for (Requirement requirement : project.processorRequirements()) {
+            requirements.add(project.effective(requirement));
+        }
 
         // Classic tree: each root's line, then its own subtree immediately, so
         // a child can never be mistaken for the next root. `printed` holds every
         // node already shown; meeting one again prints the marker and stops.
         Set<String> printed = new HashSet<>();
+        Set<String> replaced = graph.replacedFrom().keySet();
         for (Requirement requirement : requirements) {
             ResolvedGraph.ResolvedArtifact root = byId.get(requirement.id());
             if (!printed.add(root.id())) {
                 continue;  // the same root reached twice is still one line
             }
-            System.out.println(line(root, "", substitutions, project.overrides().keySet()));
-            expand(root, "", graph, printed, substitutions, project.overrides().keySet());
+            System.out.println(line(root, "", substitutions, project.overrides().keySet(),
+                    replaced));
+            expand(root, "", graph, printed, substitutions, project.overrides().keySet(),
+                    replaced);
         }
         return 0;
     }
 
     private void expand(ResolvedGraph.ResolvedArtifact artifact, String prefix,
                         ResolvedGraph graph, Set<String> printed,
-                        Substitutions substitutions, Set<String> pinned) {
+                        Substitutions substitutions, Set<String> pinned,
+                        Set<String> replaced) {
         List<String> children = graph.edges().getOrDefault(artifact.id(), List.of());
         for (int i = 0; i < children.size(); i++) {
             boolean last = i == children.size() - 1;
@@ -217,10 +229,11 @@ public final class TreeCommand implements Command {
                     .getOrDefault(artifact.id(), Set.of()).contains(child.id());
             System.out.println(Ui.dim(prefix + (last ? "└─ " : "├─ ")
                     + (apiEdge ? "api " : ""))
-                    + line(child, repeat ? "  (*) above" : "", substitutions, pinned));
+                    + line(child, repeat ? "  (*) above" : "", substitutions, pinned,
+                            replaced));
             if (!repeat) {
                 expand(child, prefix + (last ? "   " : "│  "), graph, printed,
-                        substitutions, pinned);
+                        substitutions, pinned, replaced);
             }
         }
     }
@@ -253,11 +266,18 @@ public final class TreeCommand implements Command {
         root.put("budget", project.maxDepth());
 
         var roots = com.jujin.freeway.commons.json.JsonUtils.array();
-        java.util.List<Requirement> requirements = new ArrayList<>(project.requirements());
-        requirements.addAll(project.devRequirements());
-        requirements.addAll(project.processorRequirements());
-        for (Requirement requirement : requirements) {
-            roots.add(requirement.id());
+        java.util.Set<String> rootIds = new java.util.LinkedHashSet<>();
+        for (Requirement requirement : project.requirements()) {
+            rootIds.add(project.effective(requirement).id());
+        }
+        for (Requirement requirement : project.devRequirements()) {
+            rootIds.add(project.effective(requirement).id());
+        }
+        for (Requirement requirement : project.processorRequirements()) {
+            rootIds.add(project.effective(requirement).id());
+        }
+        for (String id : rootIds) {
+            roots.add(id);
         }
         root.put("roots", roots);
 
@@ -276,6 +296,14 @@ public final class TreeCommand implements Command {
                             == com.jujin.jeno.resolve.Scope.DEV);
                     entry.put("api", artifact.api());
                     entry.put("pinned", project.overrides().containsKey(artifact.id()));
+                    Set<String> replacedFrom = graph.replacedFrom()
+                            .getOrDefault(artifact.id(), Set.of());
+                    entry.put("replaced", !replacedFrom.isEmpty());
+                    if (!replacedFrom.isEmpty()) {
+                        var from = com.jujin.freeway.commons.json.JsonUtils.array();
+                        replacedFrom.stream().sorted().forEach(from::add);
+                        entry.put("replacedFrom", from);
+                    }
                     String local = substitutions.localPath(artifact.id());
                     if (local != null) {
                         entry.put("local", local);
@@ -299,7 +327,8 @@ public final class TreeCommand implements Command {
     }
 
     private static String line(ResolvedGraph.ResolvedArtifact artifact, String suffix,
-                               Substitutions substitutions, Set<String> pinned) {
+                               Substitutions substitutions, Set<String> pinned,
+                               Set<String> replaced) {
         return Ui.strong(artifact.id() + "@" + artifact.version())
                 + Ui.accent(substitutions.marker(artifact.id()))
                 + Ui.dim("  [depth " + artifact.depth()
@@ -307,6 +336,7 @@ public final class TreeCommand implements Command {
                 + scopeSuffix(artifact.scope())
                 + (artifact.api() ? ", api" : "")
                 + (pinned.contains(artifact.id()) ? ", pinned" : "")
+                + (replaced.contains(artifact.id()) ? ", replaced" : "")
                 + "]" + suffix);
     }
 

@@ -245,13 +245,13 @@ public final class Workspaces {
     private static List<String> declaredIds(JenoProject project) {
         List<String> ids = new ArrayList<>();
         for (Requirement requirement : project.requirements()) {
-            ids.add(requirement.id());
+            ids.add(project.effective(requirement).id());
         }
         for (Requirement requirement : project.devRequirements()) {
-            ids.add(requirement.id());
+            ids.add(project.effective(requirement).id());
         }
         for (Requirement requirement : project.processorRequirements()) {
-            ids.add(requirement.id());
+            ids.add(project.effective(requirement).id());
         }
         return ids;
     }

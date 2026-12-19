@@ -253,6 +253,37 @@ Maven 必须显式写 `type = "maven"`。
   负责把该版本统一到所有传递路径
 - value 为 version ranges → 报错(与 deps 一致)
 
+**[exclusions]** — 声明级排除(Maven `<exclusions>` 等价物)
+
+```toml
+[exclusions]
+"com.alipay.sdk:alipay-sdk-java" = ["dom4j:dom4j", "org.bouncycastle:bcprov-jdk15on"]
+```
+
+- key = 已在 `[deps]`、`[deps-dev]` 或 `[build].processors` 中声明的依赖 id(必须存在于声明中,否则报错并列出已声明 id)
+- value = 字符串数组;每项是 `group:artifact`,任一侧可写 `*` 通配(如 `*:slf4j-api`、`org.example:*`、`*:*`);不写 classifier(排除该 artifact 的全部 classifier)
+- 语义:与 Maven 在依赖上声明 `<exclusion>` 相同——从该根依赖的整棵传递子树上移除匹配的坐标;按路径生效,其他路径仍可引入同一库
+- 根依赖本身被 `[replacements]` 替换时,排除集仍按键(用户写下的声明 id)作用于替换目标的子树;匹配对象是替换后的有效坐标
+- 归解析规则,只属于消费方 `jeno.toml`,不进入发布描述符
+
+**[replacements]** — 坐标替换(换 artifactId / groupId,而非仅换版本)
+
+```toml
+[replacements]
+"dom4j:dom4j" = "org.dom4j:dom4j:2.2.0"
+"org.bouncycastle:bcprov-jdk15on" = "org.bouncycastle:bcprov-jdk18on:1.87"
+# 可选:前缀是 [repos] 中 type = "maven" 的仓库名
+"com.example:old" = "corp:com.example:new:1.2.3"
+```
+
+- key = 被替换的 Maven 坐标 `group:artifact[:classifier]`;value = `group:artifact:version`(缺省 Central)或 `repo:group:artifact:version`(`repo` 必须是 `[repos]` 中声明的 `type = "maven"` 仓库)
+- 语义:图中任何需要 `key` 的边(直接声明或传递依赖)都替换为 value 声明的坐标与固定版本;**旧坐标不再进入图、锁文件或 classpath**,新坐标的 POM 原样展开(其自身依赖、深度预算、排除集照常生效);位置与深度沿用被替换的边
+- 被替换的直接声明仍视为直接依赖(进入编译 classpath);替换链会展开到最终坐标,成环报错
+- 固定版本一致性:target id 同时被 `[deps]`/`[deps-dev]`/`[build].processors` 声明或被 `[overrides]` 钉定时,版本必须逐字节相同,否则报 `make them the same`;`[replacements]` 的旧 key 不能再出现在 `[overrides]`(应钉替换目标);`key` 与 target 坐标相同时报错并提示改用 `[overrides]`
+- 多个旧坐标指向同一 target 时版本/来源必须一致;解析后不存在的旧坐标不报错
+- 被替换进入图的 artifact 在 `jeno tree` / `jeno why` 中人类行追加 `, replaced`,JSON 为布尔 `replaced`(由替换进入时为 true),并可带 `replacedFrom` 数组列出旧坐标;`jeno why <旧坐标>` 提示已被替换为哪个坐标
+- 归解析规则,只属于消费方 `jeno.toml`,不进入发布描述符
+
 **[scripts]**
 
 - key = 任务名,value = 命令字符串
@@ -392,7 +423,7 @@ version = 21              # 可选;语义同 §2.1 [java]
 
 ### 3.2 禁止项(出现即报错)
 
-`[repos]`、`[deps.<repo>]`、`[deps-dev]`、`[limits]`、`[scripts]`、`[overrides]`、`[toolchain]`、任何未知节;
+`[repos]`、`[deps.<repo>]`、`[deps-dev]`、`[limits]`、`[scripts]`、`[overrides]`、`[replacements]`、`[exclusions]`、`[toolchain]`、任何未知节;
 `[deps]` 与 `[deps-api]` 是允许的事实表。旧的 `[deps.<repo>]` 分组表一律拒绝。
 descriptor 可以携带 absolute native source（`https://…/@version`），但不可以携带仓库 alias、`[repos]` 或其他规则。
 
@@ -524,8 +555,8 @@ modules = ["libs/core", "apps/web"]
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。**只离线校验 processor 根**:每个 `[build].processors` id 在锁里且 `processor = true`;不解析全图,shared 行的 processor 事实由 `jeno tree`/`jeno verify` 校验。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
 | `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;应用 `[test].jvmArgs`/`env` 与 `includeTags`/`excludeTags`;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;锁闭包已含 `org.junit.jupiter:junit-jupiter-api` 时由项目接管 JUnit 版本,不注入内置 toolchain,项目需在 `[deps-dev]` 自行声明匹配版本的 `org.junit.platform:junit-platform-launcher` 与 `org.junit.jupiter:junit-jupiter-engine`(聚合包不含 launcher),运行时缺失 JUnit 类时给出明确补充提示;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
 | `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
-| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
-| `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`;同样以锁为准,漂移拒绝画图 |
+| `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;`[replacements]` 替换进入的 artifact 标 `, replaced`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
+| `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`,`[replacements]` 替换进入的 artifact 标 `, replaced`;`--json` 时 artifact 含 `replaced`(及非空 `replacedFrom[]`);查询被替换的旧坐标提示替换目标;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |
 | `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);路径指向 store 内容寻址 jar,不拷贝 |
 | `jeno package [--uber] [--main <class>]` | `target/dist/<name>-<version>.jar`;`--uber` 合并闭包输出 `...-uber.jar`;`--main` 只影响本 jar 的 MANIFEST,不影响 `bundle`/`run` 的 `[project].main`。两种 jar 都写显式目录条目,使 `ClassLoader.getResources("db/migration/")` 等资源目录扫描能发现资源 |
@@ -645,9 +676,10 @@ summary:    {modules, passedModules, failedModules, checks, ...}
 诊断码为 `LOCK_STALE`,并通过 `nextActions` 给出 `["jeno","lock"]`。
 
 `why --json` 输出 `{found, target?, artifact?, paths[][], pathEdges[][], introductionPaths}`,
-`artifact` 含 `api` 与 `pinned` 标记;`pathEdges` 与每条 `paths` 对齐,元素为
+`artifact` 含 `api`、`pinned` 与 `replaced` 标记(替换进入时另有 `replacedFrom[]`);
+`pathEdges` 与每条 `paths` 对齐,元素为
 `{from,to,api}`,用于区分普通依赖边与显式 API 边;
-不在图中时 `found=false` 且 exit 0。`classpath --json` 输出
+不在图中时 `found=false` 且 exit 0(若该 id 被 `[replacements]` 替换,另带 `replacedBy`)。`classpath --json` 输出
 `{mode: compile|test, classpath, entries[], file?, written?}`。
 
 `info --json` 输出消费视图:
@@ -731,7 +763,7 @@ noTests,reportFiles[],durationMs}`。测试失败仍是有效结果:module exit 
 | `project` | `{name, version}` |
 | `budget` | 整数(`max-depth`) |
 | `roots[]` | 声明根 id:`[deps]` → `[deps-dev]` → processors,按各自声明顺序 |
-| `artifacts[]` | `{id, version, depth, declared, dev, scope, api, pinned, local?, children[], apiChildren[]}`;按 id 排序,`children` 排序。`scope` 为 `main`/`dev`/`processor`;`api` 表示显式 `[deps-api]` 闭包;`pinned` 表示该 id 在 `[overrides]` 中;`apiChildren` 是 `children` 中由显式 API 边到达的子集;workspace 本地替换时 `local` 为相对工作区根的路径(否则省略) |
+| `artifacts[]` | `{id, version, depth, declared, dev, scope, api, pinned, replaced, replacedFrom?, local?, children[], apiChildren[]}`;按 id 排序,`children` 排序。`scope` 为 `main`/`dev`/`processor`;`api` 表示显式 `[deps-api]` 闭包;`pinned` 表示该 id 在 `[overrides]` 中;`replaced` 表示该 artifact 经 `[replacements]` 替换进入,`replacedFrom` 列出被替代的旧坐标;`apiChildren` 是 `children` 中由显式 API 边到达的子集;workspace 本地替换时 `local` 为相对工作区根的路径(否则省略) |
 
 **outdated**
 

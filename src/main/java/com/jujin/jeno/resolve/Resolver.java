@@ -8,6 +8,7 @@ import com.jujin.jeno.pom.PomSource;
 import com.jujin.jeno.pom.Poms;
 import com.jujin.jeno.project.Descriptor;
 import com.jujin.jeno.project.DescriptorReader;
+import com.jujin.jeno.project.DependencyExclusion;
 import com.jujin.jeno.project.DescriptorSource;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectException;
@@ -119,6 +120,10 @@ public final class Resolver {
         private final Map<String, Map<String, Set<String>>> edgesFrom = new LinkedHashMap<>();
         /** parent id → version → children reached through an exported API edge. */
         private final Map<String, Map<String, Set<String>>> apiEdgesFrom = new LinkedHashMap<>();
+        /** replacement target id → old ids that were substituted for it. */
+        private final Map<String, Set<String>> replacedFrom = new LinkedHashMap<>();
+        /** replacement target id → the exact version [replacements] pins it at. */
+        private final Map<String, String> replacementPins = new LinkedHashMap<>();
         private int expansions;
 
         Session(JenoProject project, PomSource pomSource, DescriptorSource descriptorSource) {
@@ -126,6 +131,9 @@ public final class Resolver {
             this.pomSource = pomSource;
             this.descriptorSource = descriptorSource;
             this.pomDecoder = new Poms.Decoder(pomSource);
+            for (Requirement target : project.replacements().values()) {
+                replacementPins.putIfAbsent(target.id(), target.version());
+            }
         }
 
         // ----------------------------------------------------------------
@@ -137,26 +145,82 @@ public final class Resolver {
             // MAIN first: a dev declaration that meets a main artifact one
             // scope later must not flip it to DEV (MAIN wins, Cargo's rule).
             for (Requirement requirement : project.requirements()) {
-                checkOverride(requirement, "[deps]");
-                queue.add(constraint(requirement.id(), requirement.version(),
-                        List.of(display(requirement.id(), requirement.version())),
-                        true, Set.of(), requirement));
+                addRoot(queue, requirement, "[deps]", true);
             }
             for (Requirement requirement : project.devRequirements()) {
-                checkOverride(requirement, "[deps-dev]");
-                queue.add(constraint(requirement.id(), requirement.version(),
-                        List.of(display(requirement.id(), requirement.version())),
-                        true, Set.of(), requirement));
+                addRoot(queue, requirement, "[deps-dev]", true);
             }
             // annotation processors: their own reach, resolved like any other
             // coordinate so the lockfile pins and verifies them
             for (Requirement requirement : project.processorRequirements()) {
-                checkOverride(requirement, "[build].processors");
-                queue.add(constraint(requirement.id(), requirement.version(),
-                        List.of(display(requirement.id(), requirement.version())),
-                        false, Set.of(), requirement));
+                addRoot(queue, requirement, "[build].processors", false);
             }
             drain(queue);
+        }
+
+        /**
+         * Queues one declared root. The declaration's replacement (if any)
+         * enters the graph in its place, while its [exclusions] stay keyed by
+         * the declaration the user wrote. An exclusion set is inherited by
+         * every descendant of this root, exactly like a POM's exclusions.
+         */
+        private void addRoot(Deque<Constraint> queue, Requirement requirement,
+                             String group, boolean declared) {
+            checkOverride(requirement, group);
+            Requirement effective = replace(requirement);
+            queue.add(constraint(effective.id(), effective.version(),
+                    List.of(display(effective.id(), effective.version())),
+                    declared, rootExclusions(requirement.id()), effective));
+        }
+
+        /** The [exclusions] declared on one root, in Maven exclusion shape. */
+        private static Set<PomDependency.Exclusion> rootExclusions(JenoProject project,
+                                                                   String id) {
+            List<DependencyExclusion> declared = project.exclusionsFor(id);
+            if (declared.isEmpty()) {
+                return Set.of();
+            }
+            Set<PomDependency.Exclusion> exclusions = new LinkedHashSet<>();
+            for (DependencyExclusion exclusion : declared) {
+                exclusions.add(new PomDependency.Exclusion(
+                        exclusion.groupId(), exclusion.artifactId()));
+            }
+            return Set.copyOf(exclusions);
+        }
+
+        private Set<PomDependency.Exclusion> rootExclusions(String id) {
+            return rootExclusions(project, id);
+        }
+
+        /**
+         * Substitutes a requirement whose id is named in [replacements]. The
+         * map is already flattened by the manifest parser; the loop still
+         * guards hand-built projects against a cycle.
+         */
+        private Requirement replace(Requirement requirement) {
+            Requirement current = requirement;
+            Set<String> seen = new HashSet<>();
+            while (true) {
+                Requirement target = project.replacements().get(current.id());
+                if (target == null) {
+                    return current;
+                }
+                if (!seen.add(current.id())) {
+                    throw new ResolveException("replacement cycle: "
+                            + String.join(" -> ", seen) + " -> " + current.id());
+                }
+                replacedFrom.computeIfAbsent(target.id(), ignored -> new LinkedHashSet<>())
+                        .add(current.id());
+                current = target;
+            }
+        }
+
+        private List<Requirement> effective(List<Requirement> requirements) {
+            List<Requirement> mapped = new ArrayList<>(requirements.size());
+            for (Requirement requirement : requirements) {
+                mapped.add(replace(requirement));
+            }
+            return mapped;
         }
 
         /**
@@ -198,25 +262,26 @@ public final class Resolver {
                 expanded = true;
                 Metadata metadata = metadata(current.id(), current.version());
                 for (Edge edge : metadata.requirements()) {
-                    if (excluded(current.exclusions(), edge.requirement())) {
+                    Requirement effective = replace(edge.requirement());
+                    if (excluded(current.exclusions(), effective)) {
                         continue;  // an ancestor's exclusion removes this subtree
                     }
                     edgesFrom.computeIfAbsent(current.id(), ignored -> new LinkedHashMap<>())
                             .computeIfAbsent(current.version(), ignored -> new LinkedHashSet<>())
-                            .add(edge.requirement().id());
+                            .add(effective.id());
                     if (edge.api()) {
                         apiEdgesFrom.computeIfAbsent(current.id(),
                                         ignored -> new LinkedHashMap<>())
                                 .computeIfAbsent(current.version(),
                                         ignored -> new LinkedHashSet<>())
-                                .add(edge.requirement().id());
+                                .add(effective.id());
                     }
                     Set<PomDependency.Exclusion> inherited = new LinkedHashSet<>(current.exclusions());
                     inherited.addAll(edge.exclusions());
-                    queue.add(constraint(edge.requirement().id(), edge.requirement().version(),
-                            append(current.path(), display(edge.requirement().id(),
-                                    edge.requirement().version())),
-                            false, Set.copyOf(inherited), edge.requirement()));
+                    queue.add(constraint(effective.id(), effective.version(),
+                            append(current.path(), display(effective.id(),
+                                    effective.version())),
+                            false, Set.copyOf(inherited), effective));
                 }
             }
             return expanded;
@@ -507,6 +572,9 @@ public final class Resolver {
                 String id = entry.getKey();
                 List<Constraint> constraints = entry.getValue();
                 String forced = project.overrides().get(id);
+                if (forced == null) {
+                    forced = replacementPins.get(id);
+                }
                 if (forced != null) {
                     requireShape(id, forced, speciesById.get(id));
                     selected.put(id, forced);
@@ -645,24 +713,30 @@ public final class Resolver {
 
             Set<String> declaredIds = new HashSet<>();
             for (Requirement requirement : project.requirements()) {
-                declaredIds.add(requirement.id());
+                declaredIds.add(replace(requirement).id());
             }
             for (Requirement requirement : project.devRequirements()) {
-                declaredIds.add(requirement.id());
+                declaredIds.add(replace(requirement).id());
+            }
+            Set<String> apiDeclaredIds = new HashSet<>();
+            for (Requirement requirement : project.requirements()) {
+                if (project.apiRequirements().contains(requirement.id())) {
+                    apiDeclaredIds.add(replace(requirement).id());
+                }
             }
 
             // Scope: an artifact reachable from any MAIN root is MAIN; only
             // artifacts exclusively reachable from [deps-dev] are DEV. The
             // walk runs over the walked edges — the same graph the lockfile
             // records.
-            Set<String> mainReachable = reachable(children, project.requirements());
-            Set<String> devReachable = reachable(children, project.devRequirements());
+            Set<String> mainReachable = reachable(children, effective(project.requirements()));
+            Set<String> devReachable = reachable(children, effective(project.devRequirements()));
             Set<String> processorReachable =
-                    reachable(children, project.processorRequirements());
+                    reachable(children, effective(project.processorRequirements()));
             Set<String> apiReachable = apiReachable(selected);
             Set<String> apiExported = new HashSet<>(apiReachable);
             apiExported.removeIf(id -> declaredIds.contains(id)
-                    && !project.apiRequirements().contains(id));
+                    && !apiDeclaredIds.contains(id));
 
 
             Depths depths = new Depths(selected, children, declaredIds);
@@ -738,7 +812,18 @@ public final class Resolver {
                 }
             }
             return new ResolvedGraph(List.copyOf(artifacts), direct,
-                    Map.copyOf(children), Map.copyOf(apiEdges));
+                    Map.copyOf(children), Map.copyOf(apiEdges), replacementOrigins(selected));
+        }
+
+        /** Replacement origins limited to targets that actually entered the graph. */
+        private Map<String, Set<String>> replacementOrigins(Map<String, String> selected) {
+            Map<String, Set<String>> origins = new LinkedHashMap<>();
+            for (Map.Entry<String, Set<String>> entry : replacedFrom.entrySet()) {
+                if (selected.containsKey(entry.getKey()) && !entry.getValue().isEmpty()) {
+                    origins.put(entry.getKey(), Set.copyOf(entry.getValue()));
+                }
+            }
+            return Map.copyOf(origins);
         }
 
         /**
@@ -751,8 +836,9 @@ public final class Resolver {
             Set<String> reached = new HashSet<>();
             Deque<String> frontier = new ArrayDeque<>();
             for (Requirement requirement : project.requirements()) {
-                if (reached.add(requirement.id())) {
-                    frontier.add(requirement.id());
+                String root = replace(requirement).id();
+                if (reached.add(root)) {
+                    frontier.add(root);
                 }
             }
             while (!frontier.isEmpty()) {

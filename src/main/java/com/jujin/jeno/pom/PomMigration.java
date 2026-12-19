@@ -25,9 +25,10 @@ import java.util.Set;
  * unresolved, because migration must not become a network operation.
  *
  * <p>What is reported and skipped: remote parents, build plugins, profiles,
- * {@code <repositories>}, non-jar packaging, exclusions (jeno.toml has no
- * exclusion syntax), pom-packaging modules with no dependencies of their own,
- * and any dependency whose version is still an unresolved property.
+ * {@code <repositories>}, non-jar packaging, pom-packaging modules with no
+ * dependencies of their own, and any dependency whose version is still an
+ * unresolved property. Dependency {@code <exclusions>} are carried over into
+ * {@code [exclusions]}.
  */
 public final class PomMigration {
 
@@ -432,6 +433,7 @@ public final class PomMigration {
 
         List<String> main = new ArrayList<>();
         List<String> dev = new ArrayList<>();
+        Map<String, List<String>> exclusions = new LinkedHashMap<>();
         for (PomXml.Node dependency : dependencies(project)) {
             String depGroup = interpolate(dependency.text("groupId"), properties);
             String depArtifact = interpolate(dependency.text("artifactId"), properties);
@@ -503,10 +505,26 @@ public final class PomMigration {
                         + " declare the libraries it pins instead");
                 continue;
             }
-            if (!dependency.all("exclusions").isEmpty()) {
-                addNote(notes, id + " declares exclusions — jeno.toml has no exclusion syntax;"
-                        + " remove the unwanted transitive dependency by not depending on"
-                        + " this artifact, or accept it and check the depth budget");
+            List<String> dependencyExclusions = new ArrayList<>();
+            PomXml.Node exclusionList = dependency.first("exclusions");
+            if (exclusionList != null) {
+                for (PomXml.Node exclusion : exclusionList.all("exclusion")) {
+                    String excludedGroup = interpolate(exclusion.text("groupId"), properties);
+                    String excludedArtifact = interpolate(exclusion.text("artifactId"), properties);
+                    if (excludedGroup == null || excludedArtifact == null
+                            || excludedGroup.contains("${") || excludedArtifact.contains("${")) {
+                        addNote(notes, id + " has an exclusion with an unresolved property — "
+                                + "add it to [exclusions] by hand");
+                        continue;
+                    }
+                    if (!exclusionPartValid(excludedGroup) || !exclusionPartValid(excludedArtifact)) {
+                        addNote(notes, id + " has an exclusion '" + excludedGroup + ":"
+                                + excludedArtifact + "' that is not group:artifact — "
+                                + "add it to [exclusions] by hand");
+                        continue;
+                    }
+                    dependencyExclusions.add(excludedGroup + ":" + excludedArtifact);
+                }
             }
             if (type != null && !type.equals("jar")) {
                 addNote(notes, id + " uses type=" + type + " classifier=" + classifier
@@ -526,6 +544,9 @@ public final class PomMigration {
                 main.add(line);
             } else {
                 main.add(line);
+            }
+            if (!dependencyExclusions.isEmpty()) {
+                exclusions.put(id, dependencyExclusions);
             }
         }
 
@@ -572,7 +593,23 @@ public final class PomMigration {
             out.append("\n[deps-dev]\n");
             dev.forEach(line -> out.append(line).append('\n'));
         }
+        if (!exclusions.isEmpty()) {
+            out.append("\n[exclusions]\n");
+            for (Map.Entry<String, List<String>> entry : exclusions.entrySet()) {
+                out.append("    \"").append(tomlString(entry.getKey())).append("\" = [");
+                for (int i = 0; i < entry.getValue().size(); i++) {
+                    out.append(i == 0 ? "" : ", ");
+                    out.append('"').append(tomlString(entry.getValue().get(i))).append('"');
+                }
+                out.append("]\n");
+            }
+        }
         return new Result(out.toString(), notes, modules, packaging);
+    }
+
+    private static boolean exclusionPartValid(String part) {
+        return "*".equals(part) || part != null
+                && part.matches("[A-Za-z0-9_.-]+");
     }
 
     // ------------------------------------------------------------------

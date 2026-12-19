@@ -1196,6 +1196,175 @@ class ProjectReaderTest {
             """, "[project].name must be a non-blank string");
     }
 
+    @Test
+    void exclusionsAndReplacementsAreParsedAndFlattened() {
+        var project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.corp]
+            type = "maven"
+            url = "https://nexus.example/"
+
+            [deps]
+            "com.alipay.sdk:alipay-sdk-java" = "4.40.1067.ALL"
+
+            [exclusions]
+            "com.alipay.sdk:alipay-sdk-java" = ["dom4j:dom4j", "org.bouncycastle:bcprov-jdk15on"]
+
+            [replacements]
+            "dom4j:dom4j" = "org.dom4j:dom4j:2.2.0"
+            "org.bouncycastle:bcprov-jdk15on" = "corp:org.bouncycastle:bcprov-jdk18on:1.87"
+            "chain:one" = "chain:two:1.0.0"
+            "chain:two" = "chain:three:2.0.0"
+            """);
+
+        var exclusions = project.exclusionsFor("com.alipay.sdk:alipay-sdk-java");
+        assertEquals(2, exclusions.size());
+        assertEquals("dom4j:dom4j", exclusions.get(0).key());
+        assertTrue(exclusions.get(0).matches("dom4j", "dom4j"));
+        assertTrue(exclusions.get(1).matches("org.bouncycastle", "bcprov-jdk15on"));
+
+        var central = project.replacementFor("dom4j:dom4j");
+        assertEquals("org.dom4j:dom4j", central.id());
+        assertEquals("2.2.0", central.version());
+        assertEquals(null, central.repository(), "no prefix means Central");
+
+        var named = project.replacementFor("org.bouncycastle:bcprov-jdk15on");
+        assertEquals("org.bouncycastle:bcprov-jdk18on", named.id());
+        assertEquals("1.87", named.version());
+        assertEquals("corp", named.repository());
+
+        var chain = project.replacementFor("chain:one");
+        assertEquals("chain:three", chain.id(),
+                "a chain is flattened to its final coordinate");
+        assertEquals("2.0.0", chain.version());
+        assertEquals("chain:three", project.replacementFor("chain:two").id());
+    }
+
+    @Test
+    void exclusionsMustNameADeclaredDependencyAndValidPatterns() {
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:lib" = "1.0.0"
+
+            [exclusions]
+            "com.example:ghost" = ["org.example:heavy"]
+            """, "must name a dependency declared");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:lib" = "1.0.0"
+
+            [exclusions]
+            "com.example:lib" = ["org.example:heavy:extra"]
+            """, "must be group:artifact");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:lib" = "1.0.0"
+
+            [exclusions]
+            "com.example:lib" = "org.example:heavy"
+            """, "must be a string array");
+    }
+
+    @Test
+    void replacementsValidateTheirTargetsAndAgreements() {
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [replacements]
+            "dom4j:dom4j" = "org.dom4j:dom4j"
+            """, "must be group:artifact:version");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [replacements]
+            "dom4j:dom4j" = "dom4j:dom4j:2.2.0"
+            """, "use [overrides]");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [replacements]
+            "a:a" = "b:b:1.0.0"
+            "b:b" = "a:a:2.0.0"
+            """, "cycle");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:old" = "1.0.0"
+
+            [overrides]
+            "com.example:old" = "1.0.0"
+
+            [replacements]
+            "com.example:old" = "com.example:new:2.0.0"
+            """, "pin the replacement coordinate instead");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [replacements]
+            "com.example:old" = "com.example:new:2.0.0"
+
+            [overrides]
+            "com.example:new" = "1.0.0"
+            """, "make them the same");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [deps]
+            "com.example:new" = "1.0.0"
+
+            [replacements]
+            "com.example:old" = "com.example:new:2.0.0"
+            """, "make them the same");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [repos.vendor]
+            type = "jeno"
+            url = "../vendor"
+
+            [replacements]
+            "com.example:old" = "vendor:com.example:new:2.0.0"
+            """, "must use type = \"maven\"");
+    }
+
     private static void assertRejects(String toml, String expectedMessagePart) {
         ProjectException ex = assertThrows(ProjectException.class, () -> ProjectReader.parse(toml));
         assertTrue(ex.getMessage().contains(expectedMessagePart),

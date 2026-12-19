@@ -31,13 +31,22 @@ public record ResolvedGraph(
         List<ResolvedArtifact> artifacts,
         List<ResolvedArtifact> direct,
         Map<String, List<String>> edges,
-        Map<String, Set<String>> apiEdges) {
+        Map<String, Set<String>> apiEdges,
+        Map<String, Set<String>> replacedFrom) {
 
     /** Back-compat for callers that only need the walked edge set. */
     public ResolvedGraph(List<ResolvedArtifact> artifacts,
                          List<ResolvedArtifact> direct,
                          Map<String, List<String>> edges) {
-        this(artifacts, direct, edges, Map.of());
+        this(artifacts, direct, edges, Map.of(), Map.of());
+    }
+
+    /** Back-compat for callers that predate replacement markers. */
+    public ResolvedGraph(List<ResolvedArtifact> artifacts,
+                         List<ResolvedArtifact> direct,
+                         Map<String, List<String>> edges,
+                         Map<String, Set<String>> apiEdges) {
+        this(artifacts, direct, edges, apiEdges, Map.of());
     }
 
     public ResolvedGraph {
@@ -57,6 +66,10 @@ public record ResolvedGraph(
             apiEdges = Map.of();
         }
         apiEdges = Map.copyOf(apiEdges);
+        if (replacedFrom == null) {
+            replacedFrom = Map.of();
+        }
+        replacedFrom = Map.copyOf(replacedFrom);
     }
 
     /** The artifacts a build/run/package sees — everything except dev-only ones. */
