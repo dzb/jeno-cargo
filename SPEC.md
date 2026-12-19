@@ -513,14 +513,17 @@ processor = true          # 可选;从 [build].processors 根可达(闭包含共
 
 ---
 
-## 5. `jeno.ws.toml`(本地工作区文件)
+## 5. `jeno.ws.toml`(工作区文件)
 
-列出同一目录树里的若干模块,让彼此依赖时用本地的 `target/classes` 取代已发布的 jar。
-**只影响字节来源,不影响解析与锁**(设计记录见 `docs/workspace-design.md`)。
+列出同一目录树里的若干模块,让彼此依赖时用本地的 `target/classes` 取代已发布的 jar,
+并可声明 workspace 级任务入口。**只影响字节来源,不影响解析与锁**(设计记录见 `docs/workspace-design.md`)。
 
 ```toml
 [ws]
 modules = ["libs/core", "apps/web"]
+
+[ws.tasks]
+verify = "jeno lock --check && jeno test && jeno package"
 ```
 
 ### 5.1 字段(closed schema)
@@ -528,6 +531,7 @@ modules = ["libs/core", "apps/web"]
 | 节 | 键 | 类型 | 规则 |
 |---|---|---|---|
 | `[ws]` | `modules` | 字符串数组,必填 | 相对本文件所在目录;每一项必须是一个**存在且含 `jeno.toml`** 的目录 |
+| `[ws.tasks]` | 任务名 → 命令字符串 | 表,可选 | 任务名非空、不含控制字符;命令为非空字符串,经系统 shell(`sh -c`)在 workspace 根目录执行 |
 
 - 没有其他节、没有其他键。任何未列出的节/键 → 报错(`拒绝式解析`)。
 - 路径接受绝对路径,但生成工具总写相对路径(正斜杠、字典序)。
@@ -537,10 +541,12 @@ modules = ["libs/core", "apps/web"]
 ### 5.2 语义
 
 - **查找**:从当前目录向上找最近的 `jeno.ws.toml`;没有则按单模块工作(与本文档其余部分完全一致)。
+- **显式指定/CI 来源**:`JENO_WS_FILE` 环境变量(或 `-Djeno.ws.file`)可指向任意外部 workspace 文件,优先于向上查找;workspace 根 = 该文件的父目录,`modules` 相对该父目录解析;文件不存在 → 报错。文件可以直接**提交**进仓库由 CI 使用,也可以在 CI 中运行 `jeno init --ws`(扫描 3 层内所有含 `jeno.toml` 的目录,跳过 `target`/`dist`/`node_modules`/`.git`/点目录,按路径字典序生成;或用位置参数显式给出模块列表)确定性**生成**。
 - **根不能是模块**:同一目录同时含 `jeno.toml` 与 `jeno.ws.toml` → 报错。
 - **重复**:两个条目指向同一 realpath → 报错;两个模块产出同一个 id → 报错。
 - **拓扑序**:模块间的依赖关系推出执行顺序;成环 → 报错并给出环。
-- **不提交**:这是本机文件(git 由用户管,Jeno 不写 `.gitignore`、不检查跟踪状态)。
+- **workspace 任务**:在 workspace 根目录执行 `jeno run <任务名> [args...]`,匹配 `[ws.tasks]` 后经 `sh -c "<command>" <任务名> <args...>` 运行,工作目录 = workspace 根;额外参数以 `$1`、`$2`… 传入;退出码即 `jeno run` 的退出码。注入环境变量 `JENO_WS_ROOT`(workspace 根绝对路径)与 `JENO_WS_FILE`(workspace 文件绝对路径)。任务名优先于 `--module` 路由之外的一切;根目录带 `--module <path>` 时仍按模块执行该模块的 `[scripts]`/主类;未知任务名或根目录无任务可跑时 exit 2 并列出可用任务。
+- **提交**:文件可由团队提交进仓库(git 归用户管,Jeno 不写 `.gitignore`、不检查跟踪状态),也可由 CI 生成或由 `JENO_WS_FILE` 指定其他来源。
 - **不参与发布**:发布物只描述已发布版本;本地 classes 的替换不写进锁、不写进描述符。
 
 ### 5.3 与锁的关系
@@ -559,13 +565,13 @@ modules = ["libs/core", "apps/web"]
 
 | 命令 | 契约 |
 |---|---|
-| `jeno init [--pom] [--ws] [--force] [paths...]` | 写 `jeno.toml` 骨架;`--pom` 从 `pom.xml` 迁移并逐条报告不可表达的事实——本地 parent 从 `relativePath` 读取,本地不存在时经 store 从 Central 读取远端 parent 与 `scope=import` 的 BOM(递归其 parent/嵌套 BOM,`--offline` 只用已缓存内容,深度上限 8);快照/私有仓库 BOM 不自动解析;`[java].version` 从 `maven.compiler.release`/`java.version`/`maven.compiler.target`/`source` 推导;`maven-compiler-plugin` 的 `annotationProcessorPaths` 迁到 `[build].processors`(版本按 POM 属性插值;同坐标的 provided 依赖不再写入 `[deps]`);`--ws` 写 `jeno.ws.toml`(§5),此时 `paths...` 可显式指定模块目录。**工作区根目录拒绝 `init`/`--pom`/`--force`**(exit 1),`--ws` 仍可用 |
+| `jeno init [--pom] [--ws] [--force] [paths...]` | 写 `jeno.toml` 骨架;`--pom` 从 `pom.xml` 迁移并逐条报告不可表达的事实——本地 parent 从 `relativePath` 读取,本地不存在时经 store 从 Central 读取远端 parent 与 `scope=import` 的 BOM(递归其 parent/嵌套 BOM,`--offline` 只用已缓存内容,深度上限 8);快照/私有仓库 BOM 不自动解析;`[java].version` 从 `maven.compiler.release`/`java.version`/`maven.compiler.target`/`source` 推导;`maven-compiler-plugin` 的 `annotationProcessorPaths` 迁到 `[build].processors`(版本按 POM 属性插值;同坐标的 provided 依赖不再写入 `[deps]`);`--ws` 写 `jeno.ws.toml`(§5;可提交进仓库或供 CI 生成/指定),此时 `paths...` 可显式指定模块目录。**工作区根目录拒绝 `init`/`--pom`/`--force`**(exit 1),`--ws` 仍可用 |
 | `jeno add <key> [value] [--repo <name>]` | key: Maven `group:artifact`(Central)、native `group/name`、裸名(搜索)、`owner/repo@tag`(GitHub 原生简写)。value: `1.2.3`、`<repo>:1.2.3`、`gh:owner/repo@tag`、absolute native `https://repo.example/@1.2.3`、裸 `https://...jar`。无 value 时:`group:artifact`/裸名只查询,不写 `jeno.toml`(查询成功 exit 0);`--repo <name>` 读取该 named Jeno-native repository 的 `group/name` index 并列出版本;`owner/repo@tag` 会写入 `[deps]` 并重锁。prepare(解析/解析依赖/下载)失败时磁盘零改动；lock 写失败会写回旧 jeno.toml |
 | `jeno remove <id>` | 删除一行声明并重锁；与 add 相同，prepare 失败磁盘零改动，lock 写失败回滚 jeno.toml |
 | `jeno lock [--check]` | 解析并写出 `jeno.lock`;**总是重解**。`--check` 只在内存生成并与磁盘逐字节比较,不写文件。未知参数是用法错误(exit 2) |
 | `jeno build` | javac 编译 `src/main/java`,严格可见性 classpath(只含 MAIN 声明);`--release` 取 `[java].version`;processor 走 `-processorpath`。**只离线校验 processor 根**:每个 `[build].processors` id 在锁里且 `processor = true`;不解析全图,shared 行的 processor 事实由 `jeno tree`/`jeno verify` 校验。至少一个 Java 源或 `src/main/resources` 下的文件必须存在:有源则编译并拷资源;无源但有资源则只创建 `target/classes` 并拷资源、exit 0;两者都没有则报错 |
 | `jeno test` | fork JVM:`@JenoTest` + JUnit Platform;应用 `[test].jvmArgs`/`env` 与 `includeTags`/`excludeTags`/`rerunFailing`;支持 `--test`/`--exclude-test`/`--tag`/`--exclude-tag`/`--rerun-failing` 筛选与重跑;classpath 含 MAIN + dev,processor 只走 javac 的 `-processorpath`;processor 根门禁与 build 相同(离线、只查根),完整闭包由 tree/verify;锁闭包已含 `org.junit.jupiter:junit-jupiter-api` 时由项目接管 JUnit 版本,不注入内置 toolchain,项目需在 `[deps-dev]` 自行声明匹配版本的 `org.junit.platform:junit-platform-launcher` 与 `org.junit.jupiter:junit-jupiter-engine`(聚合包不含 launcher),运行时缺失 JUnit 类时给出明确补充提示;每次运行先清空 `target/test-results/`(空测试/编译失败也会清空),XML 报告写该目录 |
-| `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
+| `jeno run [<main>] [args…]` | 在 runtime classpath(排除 dev)上运行;无参数时用 `[project].main`;`[scripts]` 优先于同名主类。在 workspace 根目录,目标名命中 `[ws.tasks]` 时改为在根目录执行该 workspace 任务(§5);带 `--module <path>` 时仍路由到模块。target 在 `--` 之前(可省略);Jeno 旗标只在 target 之前生效;`--` 之后**全部**是程序参数(§6.2) |
 | `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;`[replacements]` 替换进入的 artifact 标 `, replaced`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`,`[replacements]` 替换进入的 artifact 标 `, replaced`;`--json` 时 artifact 含 `replaced`(及非空 `replacedFrom[]`);查询被替换的旧坐标提示替换目标;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |

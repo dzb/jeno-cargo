@@ -81,6 +81,63 @@ class WorkspaceSchemaTest {
     }
 
     @Test
+    void workspaceTasksAreParsedAndAnExplicitFileOverridesDiscovery() throws IOException {
+        Files.writeString(root.resolve("jeno.ws.toml"), """
+            [ws]
+            modules = ["libs/a"]
+
+            [ws.tasks]
+            verify = "jeno test && jeno package"
+            """);
+        Workspaces.Workspace parsed = Workspaces.parse(root, root.resolve("jeno.ws.toml"));
+        assertEquals("jeno test && jeno package", parsed.tasks().get("verify"));
+
+        Path custom = root.resolve("ci-workspace.toml");
+        Files.writeString(custom, """
+            [ws]
+            modules = ["libs/a"]
+
+            [ws.tasks]
+            ci = "jeno lock && jeno build"
+            """);
+        System.setProperty(Workspaces.FILE_PROPERTY, custom.toString());
+        try {
+            Workspaces.Workspace atRoot = Workspaces.rootAt(root).orElseThrow();
+            assertEquals(custom.toAbsolutePath().normalize(), atRoot.file());
+            assertEquals("jeno lock && jeno build", atRoot.tasks().get("ci"));
+            Workspaces.Workspace fromModule = Workspaces.read(moduleA).orElseThrow();
+            assertEquals(custom.toAbsolutePath().normalize(), fromModule.file(),
+                    "module commands also read the explicitly configured workspace file");
+        } finally {
+            System.clearProperty(Workspaces.FILE_PROPERTY);
+        }
+
+        Files.writeString(root.resolve("bad.toml"), """
+            [ws]
+            modules = ["libs/a"]
+
+            [ws.tasks]
+            verify = 1
+            """);
+        var error = assertThrows(Workspaces.WorkspaceException.class,
+                () -> Workspaces.parse(root, root.resolve("bad.toml")));
+        assertTrue(error.getMessage().contains("must be a non-blank command string"),
+                error.getMessage());
+    }
+
+    @Test
+    void missingConfiguredWorkspaceFileIsAnError() {
+        System.setProperty(Workspaces.FILE_PROPERTY, root.resolve("missing.toml").toString());
+        try {
+            var error = assertThrows(Workspaces.WorkspaceException.class,
+                    () -> Workspaces.rootAt(root));
+            assertTrue(error.getMessage().contains("does not exist"), error.getMessage());
+        } finally {
+            System.clearProperty(Workspaces.FILE_PROPERTY);
+        }
+    }
+
+    @Test
     void anUnknownSectionNamesItsOwnLine() throws IOException {
         Files.writeString(root.resolve("jeno.ws.toml"), """
             [other]
