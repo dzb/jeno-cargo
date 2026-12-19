@@ -2,7 +2,7 @@ name: setup-jeno
 description: Install the jeno CLI and cache its content-addressed dependency store.
 inputs:
   version:
-    description: Release version to install (e.g. 0.3.30 or v0.3.30), or `latest`.
+    description: Release version to install (e.g. 0.3.21 or v0.3.21), or `latest`.
     required: false
     default: latest
   cache:
