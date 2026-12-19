@@ -89,9 +89,11 @@ class CommandCatalogTest {
         assertEquals(true, cache.get("supportsDryRun"));
         assertEquals("conditional", cache.get("confirmation"));
 
-        for (String name : List.of("build", "package", "bundle")) {
+        for (String name : List.of("build", "bundle")) {
             assertEquals("never", commands.get(name).get("network"), name);
         }
+        assertEquals("optional", commands.get("package").get("network"),
+                "package --test-jar compiles tests and may fetch the JUnit toolchain");
         Map<String, Object> classpath = commands.get("classpath");
         assertEquals("never", classpath.get("network"));
         assertEquals(List.of("project"), asList(classpath.get("writes")));

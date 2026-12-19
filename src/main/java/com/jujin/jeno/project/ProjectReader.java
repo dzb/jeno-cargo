@@ -47,7 +47,7 @@ public final class ProjectReader {
                     "license"),
             "java", Set.of("version"),
             "limits", Set.of("max-depth"),
-            "build", Set.of("parameters", "processors"),
+            "build", Set.of("parameters", "processors", "resources"),
             "test", Set.of("include", "exclude", "jvmArgs", "env",
                     "includeTags", "excludeTags", "rerunFailing"),
             "toolchain", Set.of("jars"));
@@ -269,6 +269,7 @@ public final class ProjectReader {
 
         List<String> buildParameters = new ArrayList<>();
         List<String> processors = new ArrayList<>();
+        Map<String, String> buildResources = new LinkedHashMap<>();
         Map<String, Object> buildSection = optionalSection(root, "build");
         if (buildSection != null) {
             for (Map.Entry<String, Object> entry : buildSection.entrySet()) {
@@ -284,9 +285,39 @@ public final class ProjectReader {
                             processors.add(coordinate);
                         }
                     }
+                    case "resources" -> {
+                        if (!(entry.getValue() instanceof Map<?, ?> resourcesTable)) {
+                            throw new ProjectException(at(file, source.key("build", "resources"))
+                                    + "[build.resources] must be a table of destination = "
+                                    + "\"source-directory\" entries");
+                        }
+                        for (Map.Entry<?, ?> resource : resourcesTable.entrySet()) {
+                            String destination = String.valueOf(resource.getKey());
+                            SchemaSource.Site site = source.key("build.resources", destination);
+                            if (!validResourceDestination(destination)) {
+                                throw new ProjectException(at(file, site)
+                                        + "[build.resources] destination '" + destination
+                                        + "' must be a relative path of segments matching "
+                                        + "[A-Za-z0-9._-] (no '..', no leading or trailing '/')");
+                            }
+                            if (!(resource.getValue() instanceof String sourceDir)
+                                    || sourceDir.isBlank()) {
+                                throw new ProjectException(at(file, site)
+                                        + "[build.resources]." + destination
+                                        + " must be a non-blank source directory string");
+                            }
+                            if (unsafeText(sourceDir)) {
+                                throw new ProjectException(at(file, site)
+                                        + "[build.resources]." + destination
+                                        + " must not contain whitespace or control characters");
+                            }
+                            buildResources.put(destination, sourceDir);
+                        }
+                    }
                     default -> throw new ProjectException("[build]." + entry.getKey()
-                            + " — the supported keys are 'parameters' (javac flags) and "
-                            + "'processors' (annotation-processor coordinates)");
+                            + " — the supported keys are 'parameters' (javac flags), "
+                            + "'processors' (annotation-processor coordinates) and "
+                            + "'resources' (extra resource directories)");
                 }
             }
         }
@@ -377,7 +408,22 @@ public final class ProjectReader {
                 summary, homepage, license, processors, processorRequirements,
                 testInclude, testExclude, testJvmArgs, testEnv,
                 testIncludeTags, testExcludeTags, testRerunFailing, toolchain,
-                exclusions, replacements);
+                exclusions, replacements, buildResources);
+    }
+
+    private static boolean validResourceDestination(String destination) {
+        if (destination == null || destination.isBlank()
+                || destination.startsWith("/") || destination.endsWith("/")
+                || destination.contains("\\")) {
+            return false;
+        }
+        for (String segment : destination.split("/", -1)) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")
+                    || !segment.matches("[A-Za-z0-9._-]+")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

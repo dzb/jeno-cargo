@@ -284,6 +284,66 @@ public final class TestCommand implements Command {
         });
     }
 
+    /**
+     * Compile test sources into {@code target/test-classes} without running
+     * them — the compilation half of {@code jeno test}, used by
+     * {@code jeno package --test-jar}. Returns the command exit code.
+     */
+    public int compileTestClasses() {
+        resetCaches();
+        if (!Files.exists(projectDir.resolve("jeno.lock"))) {
+            System.err.println(Ui.errPrefix() + "no jeno.lock in " + projectDir
+                    + " — run jeno lock first");
+            return 1;
+        }
+        JenoProject project = projectOrNull();
+        if (project != null) {
+            if (!project.processorRequirements().isEmpty() && lockVersion() < 4) {
+                System.err.println(Ui.errPrefix()
+                        + "jeno.lock predates processor-closure tracking"
+                        + " — run jeno lock before compiling tests");
+                return 1;
+            }
+            try {
+                lockText = null;
+                cachedLock = null;
+                LockedDeclarations.require(project, lock());
+            } catch (LockedDeclarations.StaleException e) {
+                System.err.println(Ui.errPrefix() + e.getMessage());
+                return 1;
+            } catch (RuntimeException e) {
+                // the normal read path reports an unreadable lock
+            }
+        }
+        Filter filter = project != null
+                ? new Filter(project.testInclude(), project.testExclude())
+                : Filter.from(projectDir);
+        List<String> testSources = sources(projectDir.resolve(TEST_SOURCES), filter);
+        return ProjectLock.with(projectDir, () -> {
+            lockText = null;
+            cachedLock = null;
+            try {
+                lock();
+            } catch (RuntimeException e) {
+                System.err.println(Ui.errPrefix() + e.getMessage());
+                return 1;
+            }
+            if (testSources.isEmpty()) {
+                System.out.println(Ui.warn("no tests under "
+                        + projectDir.resolve(TEST_SOURCES)));
+                return 0;
+            }
+            if (hasMainSources() && !Files.exists(projectDir.resolve(MAIN_OUTPUT))) {
+                System.err.println(Ui.errPrefix() + MAIN_OUTPUT
+                        + " is missing — run jeno build first");
+                return 1;
+            }
+            List<Path> toolchain = toolchainPaths();
+            ClasspathAssembler.Classpath compileClasspath = classpath(toolchain, false);
+            return compile(testSources, compileClasspath.joined(), processorPath()) ? 0 : 1;
+        });
+    }
+
     /** Empties {@code target/test-results}; false when it cannot be done. */
     private boolean clearResults() {
         try {

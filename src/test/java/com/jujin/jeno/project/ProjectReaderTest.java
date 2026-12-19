@@ -1412,6 +1412,50 @@ class ProjectReaderTest {
             """, "must be an integer");
     }
 
+    @Test
+    void buildResourcesAreParsedAndValidated() {
+        var project = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build.resources]
+            frontend = "frontend/dist"
+            "static/admin" = "admin/dist"
+            """);
+        assertEquals(java.util.List.of("frontend", "static/admin"),
+                java.util.List.copyOf(project.buildResources().keySet()),
+                "declaration order is preserved");
+        assertEquals("frontend/dist", project.buildResources().get("frontend"));
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build.resources]
+            "../escape" = "dist"
+            """, "must be a relative path");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build.resources]
+            frontend = ""
+            """, "must be a non-blank source directory");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [build]
+            resources = "frontend"
+            """, "[build.resources] must be a table");
+    }
+
     private static void assertRejects(String toml, String expectedMessagePart) {
         ProjectException ex = assertThrows(ProjectException.class, () -> ProjectReader.parse(toml));
         assertTrue(ex.getMessage().contains(expectedMessagePart),

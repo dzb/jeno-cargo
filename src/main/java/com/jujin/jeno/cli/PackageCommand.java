@@ -67,7 +67,7 @@ public final class PackageCommand implements Command {
     }
     @Override
     public String usage() {
-        return "[--uber] [--main <class>]";
+        return "[--uber] [--test-jar] [--main <class>]";
     }
 
 
@@ -85,7 +85,7 @@ public final class PackageCommand implements Command {
     public CommandCapabilities capabilities() {
         return CommandCapabilities.builder()
                 .json()
-                .network(CommandCapabilities.NetworkMode.NEVER)
+                .network(CommandCapabilities.NetworkMode.OPTIONAL)
                 .writes(CommandCapabilities.WriteScope.TARGET)
                 .workspace(CommandCapabilities.WorkspaceMode.AGGREGATE)
                 .build();
@@ -119,6 +119,7 @@ public final class PackageCommand implements Command {
             JenoProject project = ProjectReader.parse(
                     Files.readString(moduleDir.resolve("jeno.toml")));
             boolean uber = args.contains("--uber");
+            boolean testJar = args.contains("--test-jar");
             String main = requestedMain(args, project);
             String fileName = project.name() + "-" + project.version()
                     + (uber ? "-uber" : "") + ".jar";
@@ -142,6 +143,22 @@ public final class PackageCommand implements Command {
                 artifact.put("mainClass", main);
             }
             artifacts.add(artifact);
+            if (testJar) {
+                Path testsJar = moduleDir.resolve("target/dist")
+                        .resolve(project.name() + "-" + project.version() + "-tests.jar")
+                        .toAbsolutePath().normalize();
+                if (!Files.isRegularFile(testsJar)) {
+                    return JsonWorkspace.ModuleResult.failed(1, "ARTIFACT_MISSING",
+                            "package reported success but did not write " + testsJar);
+                }
+                JsonObject tests = JsonUtils.object();
+                tests.put("kind", "test-jar");
+                tests.put("variant", "tests");
+                tests.put("path", testsJar.toString());
+                tests.put("sha256", ArtifactStore.sha256(testsJar));
+                tests.put("bytes", Files.size(testsJar));
+                artifacts.add(tests);
+            }
             data.put("artifacts", artifacts);
             data.put("project", com.jujin.jeno.project.NativeCoordinate.of(project) + "@" + project.version());
             return JsonWorkspace.ModuleResult.ok(data);
@@ -167,11 +184,14 @@ public final class PackageCommand implements Command {
             return workspace;
         }
         boolean uber = false;
+        boolean testJar = false;
         String mainClass = null;
         for (int i = 0; i < args.size(); i++) {
             String arg = args.get(i);
             if (arg.equals("--uber")) {
                 uber = true;
+            } else if (arg.equals("--test-jar")) {
+                testJar = true;
             } else if (arg.equals("--main")) {
                 if (mainClass != null) {
                     System.err.println(Ui.errPrefix() + "--main may be given only once");
@@ -197,11 +217,12 @@ public final class PackageCommand implements Command {
         // package writes target/dist/; clean --dist and the other writers take the
         // same project lock, so a deliverable is never deleted mid-write
         boolean uberJar = uber;
+        boolean includeTestJar = testJar;
         String requestedMain = mainClass;
-        return ProjectLock.with(projectDir, () -> write(requestedMain, uberJar));
+        return ProjectLock.with(projectDir, () -> write(requestedMain, uberJar, includeTestJar));
     }
 
-    private int write(String mainClass, boolean uber) {
+    private int write(String mainClass, boolean uber, boolean testJar) {
         DistOutput.warnLegacy(projectDir);
         JenoProject project;
         List<LockedArtifact> locked;
@@ -240,8 +261,18 @@ public final class PackageCommand implements Command {
             mainClass = project.main();
         }
 
-        return uber ? uberJar(project, locked, jars, substitutions, mainClass)
-                    : plainJar(project, mainClass);
+        if (testJar) {
+            int compiled = new TestCommand(store, projectDir).compileTestClasses();
+            if (compiled != 0) {
+                return compiled;
+            }
+        }
+        int mainExit = uber ? uberJar(project, locked, jars, substitutions, mainClass)
+                            : plainJar(project, mainClass);
+        if (mainExit != 0 || !testJar) {
+            return mainExit;
+        }
+        return testJar(project);
     }
 
     // ------------------------------------------------------------------
@@ -265,12 +296,50 @@ public final class PackageCommand implements Command {
             return 1;
         }
         Path classes = projectDir.resolve(CLASSES);
-
         if (!Files.isDirectory(classes)) {
             System.err.println(Ui.errPrefix() + CLASSES + " is missing — run jeno build first");
             return 1;
         }
+        if (writeClassesJar(classes, output, name, version, mainClass) != 0) {
+            return 1;
+        }
+        System.out.println(Ui.ok("packaged " + output
+                + " — plain jar (project classes only, use --uber to merge dependencies)"));
+        return 0;
+    }
 
+    /**
+     * {@code --test-jar}: the compiled test classes and test resources, under
+     * the Maven test-jar naming convention {@code name-version-tests.jar}. The
+     * consumer side already reads {@code group:artifact:tests}; this is the
+     * producer half of the same fact.
+     */
+    private int testJar(JenoProject project) {
+        String name = project.name();
+        String version = project.version();
+        Path output;
+        try {
+            output = DistOutput.dist(projectDir).resolve(name + "-" + version + "-tests.jar");
+        } catch (IOException e) {
+            System.err.println(Ui.errPrefix() + "cannot prepare target/dist/ — " + e.getMessage());
+            return 1;
+        }
+        Path classes = projectDir.resolve("target/test-classes");
+        if (!Files.isDirectory(classes)) {
+            System.err.println(Ui.errPrefix() + "target/test-classes is missing — test compilation failed");
+            return 1;
+        }
+        if (writeClassesJar(classes, output, name, version, null) != 0) {
+            return 1;
+        }
+        System.out.println(Ui.ok("packaged " + output
+                + " — test-jar (test classes and resources only)"));
+        return 0;
+    }
+
+    /** Writes one directory's classes into a fresh jar atomically, leaving no partial output. */
+    private int writeClassesJar(Path classes, Path output, String name, String version,
+                                String mainClass) {
         Path temp = null;
         try {
             // Keep an existing regular jar until the replacement is complete:
@@ -329,6 +398,7 @@ public final class PackageCommand implements Command {
                 Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING);
             }
             temp = null;
+            return 0;
         } catch (IOException e) {
             System.err.println(Ui.errPrefix() + "packaging failed: " + e.getMessage());
             return 1;
@@ -341,10 +411,6 @@ public final class PackageCommand implements Command {
                 }
             }
         }
-
-        System.out.println(Ui.ok("packaged " + output
-                + " — plain jar (project classes only, use --uber to merge dependencies)"));
-        return 0;
     }
 
     /** --uber: project classes + all closure jars merged into one. */

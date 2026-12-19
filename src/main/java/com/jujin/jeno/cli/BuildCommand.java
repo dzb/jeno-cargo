@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -100,7 +101,11 @@ public final class BuildCommand implements Command {
             JsonObject data = JsonUtils.object();
             data.put("classesDir", classes.toString());
             data.put("sourceCount", countFiles(moduleDir.resolve(SOURCES), ".java"));
-            data.put("resourceCount", countFiles(moduleDir.resolve(RESOURCES), null));
+            long resourceCount = countFiles(moduleDir.resolve(RESOURCES), null);
+            for (String sourceDir : project.buildResources().values()) {
+                resourceCount += countFiles(resolveResourceSource(moduleDir, sourceDir), null);
+            }
+            data.put("resourceCount", resourceCount);
             TreeStats classStats = stats(classes);
             data.put("fileCount", classStats.files());
             data.put("bytes", classStats.bytes());
@@ -189,6 +194,16 @@ public final class BuildCommand implements Command {
             return 1;
         }
 
+        for (Map.Entry<String, String> resource : project.buildResources().entrySet()) {
+            Path sourceDir = resolveResourceSource(projectDir, resource.getValue());
+            if (!Files.isDirectory(sourceDir)) {
+                System.err.println(Ui.errPrefix() + "[build.resources]." + resource.getKey()
+                        + " source '" + resource.getValue() + "' is not a directory ("
+                        + sourceDir + ")");
+                return 1;
+            }
+        }
+
         String compileClasspath;
         try {
             compileClasspath = ClasspathAssembler.of(ClasspathAssembler.Mode.COMPILE,
@@ -199,7 +214,7 @@ public final class BuildCommand implements Command {
             return 1;
         }
         List<String> sources = sources();
-        if (sources.isEmpty() && !hasResources()) {
+        if (sources.isEmpty() && !hasResources(project)) {
             System.err.println(Ui.errPrefix() + "no sources under " + projectDir.resolve(SOURCES)
                     + " and no resources under " + projectDir.resolve(RESOURCES)
                     + " — nothing to build");
@@ -220,7 +235,7 @@ public final class BuildCommand implements Command {
         // the resources (and the version stamp) still land in target/classes.
         if (sources.isEmpty()) {
             try {
-                SourceResources.copy(projectDir.resolve(RESOURCES), staging);
+                copyResources(project, staging);
                 writeVersionResource(project, staging);
                 publishOutput(output, staging);
             } catch (IOException e) {
@@ -276,6 +291,7 @@ public final class BuildCommand implements Command {
                 return exit;
             }
             SourceResources.copy(projectDir.resolve("src/main/resources"), staging);
+            copyBuildResources(project, staging);
             writeVersionResource(project, staging);
             publishOutput(output, staging);
             System.out.println(Ui.ok("compiled " + sources.size()
@@ -333,17 +349,49 @@ public final class BuildCommand implements Command {
         }
     }
 
-    /** Whether {@code src/main/resources} holds any file at all. */
-    private boolean hasResources() {
+    /** Copies src/main/resources plus every [build.resources] directory into staging. */
+    private void copyResources(JenoProject project, Path staging) {
+        SourceResources.copy(projectDir.resolve(RESOURCES), staging);
+        copyBuildResources(project, staging);
+    }
+
+    private void copyBuildResources(JenoProject project, Path staging) {
+        for (Map.Entry<String, String> resource : project.buildResources().entrySet()) {
+            Path sourceDir = resolveResourceSource(projectDir, resource.getValue());
+            SourceResources.copyInto(sourceDir, staging, Path.of(resource.getKey()));
+        }
+    }
+
+    private static Path resolveResourceSource(Path projectDir, String source) {
+        Path path = Path.of(source);
+        return path.isAbsolute() ? path.normalize() : projectDir.resolve(path).normalize();
+    }
+
+    /** Whether src/main/resources or a configured build resource holds any file. */
+    private boolean hasResources(JenoProject project) {
         Path root = projectDir.resolve(RESOURCES);
-        if (!Files.isDirectory(root)) {
-            return false;
+        if (Files.isDirectory(root)) {
+            try (Stream<Path> walk = Files.walk(root)) {
+                if (walk.anyMatch(Files::isRegularFile)) {
+                    return true;
+                }
+            } catch (IOException e) {
+                return false;
+            }
         }
-        try (Stream<Path> walk = Files.walk(root)) {
-            return walk.anyMatch(Files::isRegularFile);
-        } catch (IOException e) {
-            return false;
+        for (String sourceDir : project.buildResources().values()) {
+            Path configured = resolveResourceSource(projectDir, sourceDir);
+            if (Files.isDirectory(configured)) {
+                try (Stream<Path> walk = Files.walk(configured)) {
+                    if (walk.anyMatch(Files::isRegularFile)) {
+                        return true;
+                    }
+                } catch (IOException e) {
+                    return false;
+                }
+            }
         }
+        return false;
     }
 
     private static long countFiles(Path root, String suffix) {
