@@ -417,6 +417,227 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     }
 
     @Test
+    void rerunFailingRetriesFlakyJenoAndJupiterTests(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = 1
+            """);
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/FlakyJupiter.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class FlakyJupiter {
+                static int attempts;
+
+                @Test
+                void flaky() {
+                    if (++attempts < 2) {
+                        fail("first attempt fails");
+                    }
+                }
+            }
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/FlakyJeno.java"), """
+            package demo;
+
+            import com.jujin.jeno.test.JenoTest;
+
+            public class FlakyJeno {
+                static int attempts;
+
+                @JenoTest
+                void flaky() {
+                    if (++attempts < 2) {
+                        throw new AssertionError("first attempt fails");
+                    }
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of());
+        }
+
+        assertEquals(0, exit, "both runners retry a failing test once and see it pass");
+        String jupiterXml = Files.readString(
+                dir.resolve("target/test-results/TEST-demo.FlakyJupiter.xml"));
+        assertTrue(jupiterXml.contains("tests=\"1\"") && jupiterXml.contains("failures=\"0\""),
+                "a retried pass is recorded once: " + jupiterXml);
+        String jenoXml = Files.readString(
+                dir.resolve("target/test-results/TEST-demo.FlakyJeno.xml"));
+        assertTrue(jenoXml.contains("failures=\"0\""), jenoXml);
+    }
+
+    @Test
+    void rerunFailingExhaustedStillFailsAndCountsOnce(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = 1
+            """);
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/AlwaysFails.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class AlwaysFails {
+                static int attempts;
+
+                @Test
+                void neverPasses() {
+                    attempts++;
+                    fail("still broken after " + attempts);
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of());
+        }
+
+        assertEquals(1, exit, "exhausting retries still fails the run");
+        String xml = Files.readString(
+                dir.resolve("target/test-results/TEST-demo.AlwaysFails.xml"));
+        assertTrue(xml.contains("tests=\"1\"") && xml.contains("failures=\"1\""),
+                "the retried failure replaces its earlier entry: " + xml);
+    }
+
+    @Test
+    void testOptionsFilterClassesMethodsAndTags(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/GoodTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class GoodTests {
+                @Test
+                void one() {}
+
+                @Test
+                void two() {
+                    fail("this method is excluded by the CLI pattern");
+                }
+            }
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/OtherTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class OtherTests {
+                @Test
+                void bad() {
+                    fail("this class is not selected");
+                }
+            }
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/TaggedTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class TaggedTests {
+                @Test
+                @Tag("unit")
+                void unitPasses() {}
+
+                @Test
+                @Tag("slow")
+                void slowFails() {
+                    fail("slow tests are not selected");
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            ArtifactStore store = new ArtifactStore(storeDir);
+            exit = new TestCommand(store, dir).execute(
+                    List.of("--test", "demo.GoodTests#one"));
+            assertEquals(0, exit, "Class#method selects only that Jupiter test");
+            String xml = Files.readString(
+                    dir.resolve("target/test-results/TEST-demo.GoodTests.xml"));
+            assertTrue(xml.contains("tests=\"1\"") && xml.contains("failures=\"0\""), xml);
+            assertFalse(Files.exists(
+                    dir.resolve("target/test-results/TEST-demo.OtherTests.xml")));
+
+            exit = new TestCommand(store, dir).execute(
+                    List.of("--test", "demo.GoodTests", "--exclude-test", "demo.GoodTests#two"));
+            assertEquals(0, exit, "--exclude-test removes one method of a selected class");
+
+            exit = new TestCommand(store, dir).execute(
+                    List.of("--test", "demo.TaggedTests", "--tag", "unit"));
+            assertEquals(0, exit, "--tag narrows the run to the matching tag");
+
+            assertEquals(2, new TestCommand(store, dir).execute(List.of("--bogus")),
+                    "an unknown test option is a usage error");
+        }
+    }
+
+    @Test
+    void cliRerunFailingOverridesTheDefault(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/Flaky.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class Flaky {
+                static int attempts;
+
+                @Test
+                void flaky() {
+                    if (++attempts < 2) {
+                        fail("first attempt fails");
+                    }
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir)
+                    .execute(List.of("--rerun-failing", "1", "--test", "demo.Flaky"));
+        }
+        assertEquals(0, exit, "the CLI retry count applies without a jeno.toml setting");
+    }
+
+    @Test
     void testFiltersMatchForwardSlashPathsOnEveryPlatform() {
         TestCommand.Filter filter = new TestCommand.Filter(
                 List.of("src/test/java/demo/*"), List.of("**/Skip*"));

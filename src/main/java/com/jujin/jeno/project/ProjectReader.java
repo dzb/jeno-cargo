@@ -49,7 +49,7 @@ public final class ProjectReader {
             "limits", Set.of("max-depth"),
             "build", Set.of("parameters", "processors"),
             "test", Set.of("include", "exclude", "jvmArgs", "env",
-                    "includeTags", "excludeTags"),
+                    "includeTags", "excludeTags", "rerunFailing"),
             "toolchain", Set.of("jars"));
 
     private static final String SPEC_SECTION = "SPEC.md §2.1";
@@ -318,6 +318,7 @@ public final class ProjectReader {
         Map<String, String> testEnv = Map.of();
         List<String> testIncludeTags = List.of();
         List<String> testExcludeTags = List.of();
+        int testRerunFailing = 0;
         Map<String, Object> testSection = optionalSection(root, "test");
         if (testSection != null) {
             testInclude = stringArrayAt(testSection, source, file, "test", "include");
@@ -326,6 +327,9 @@ public final class ProjectReader {
             testIncludeTags = stringArrayAt(testSection, source, file, "test", "includeTags");
             testExcludeTags = stringArrayAt(testSection, source, file, "test", "excludeTags");
             testEnv = stringMapAt(testSection, source, file, "test", "env");
+            if (testSection.containsKey("rerunFailing")) {
+                testRerunFailing = requireInteger(testSection, "test", "rerunFailing", 0, 10);
+            }
         }
 
         // [toolchain].jars: packaging metadata, not another dependency group.
@@ -372,7 +376,8 @@ public final class ProjectReader {
                 apiRequirements, overrides, scripts, repos, buildParameters, devRequirements,
                 summary, homepage, license, processors, processorRequirements,
                 testInclude, testExclude, testJvmArgs, testEnv,
-                testIncludeTags, testExcludeTags, toolchain, exclusions, replacements);
+                testIncludeTags, testExcludeTags, testRerunFailing, toolchain,
+                exclusions, replacements);
     }
 
     /**

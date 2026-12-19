@@ -101,7 +101,9 @@ public final class TestCommand implements Command {
 
     @Override
     public String terminatedOptionMessage(List<String> args, String arg) {
-        return "test takes no arguments — got '" + arg + "'";
+        return "test does not take positional arguments — got '" + arg
+                + "' (options: --test, --exclude-test, --tag, --exclude-tag, "
+                + "--rerun-failing, --json)";
     }
 
     @Override
@@ -114,6 +116,58 @@ public final class TestCommand implements Command {
             return JsonWorkspace.run("test", projectDir, cleaned, this::jsonModule);
         }
         return executeHuman(cleaned, false);
+    }
+
+    /** Options that narrow one test run; null rerunFailing means "use jeno.toml". */
+    record Options(List<String> tests, List<String> excludeTests, List<String> tags,
+                   List<String> excludeTags, Integer rerunFailing) {
+        static final Options EMPTY = new Options(List.of(), List.of(), List.of(), List.of(), null);
+
+        static Options parse(List<String> args) {
+            List<String> tests = new ArrayList<>();
+            List<String> excludeTests = new ArrayList<>();
+            List<String> tags = new ArrayList<>();
+            List<String> excludeTags = new ArrayList<>();
+            Integer rerunFailing = null;
+            for (int i = 0; i < args.size(); i++) {
+                String arg = args.get(i);
+                switch (arg) {
+                    case "--test", "--exclude-test", "--tag", "--exclude-tag",
+                         "--rerun-failing" -> {
+                        if (i + 1 >= args.size() || args.get(i + 1).isBlank()) {
+                            throw new IllegalArgumentException(arg + " needs a value");
+                        }
+                        String value = args.get(++i);
+                        switch (arg) {
+                            case "--test" -> tests.add(value);
+                            case "--exclude-test" -> excludeTests.add(value);
+                            case "--tag" -> tags.add(value);
+                            case "--exclude-tag" -> excludeTags.add(value);
+                            default -> {
+                                int count;
+                                try {
+                                    count = Integer.parseInt(value);
+                                } catch (NumberFormatException e) {
+                                    throw new IllegalArgumentException("--rerun-failing needs an "
+                                            + "integer between 0 and 10, got '" + value + "'");
+                                }
+                                if (count < 0 || count > 10) {
+                                    throw new IllegalArgumentException("--rerun-failing must be "
+                                            + "between 0 and 10, got " + count);
+                                }
+                                rerunFailing = count;
+                            }
+                        }
+                    }
+                    default -> throw new IllegalArgumentException("unknown test option '" + arg
+                            + "' — options: --test <pattern>, --exclude-test <pattern>, "
+                            + "--tag <tag>, --exclude-tag <tag>, --rerun-failing <count>, "
+                            + "--json");
+                }
+            }
+            return new Options(List.copyOf(tests), List.copyOf(excludeTests),
+                    List.copyOf(tags), List.copyOf(excludeTags), rerunFailing);
+        }
     }
 
     /** One invocation parses the manifest and lockfile once, however many phases ask. */
@@ -133,9 +187,10 @@ public final class TestCommand implements Command {
     }
 
     private JsonWorkspace.ModuleResult jsonModule(Path moduleDir, List<String> args) {
-        if (!args.isEmpty()) {
-            return JsonWorkspace.ModuleResult.failed(2, "USAGE",
-                    "test takes no arguments — got '" + args.getFirst() + "'");
+        try {
+            Options.parse(args);
+        } catch (IllegalArgumentException e) {
+            return JsonWorkspace.ModuleResult.failed(2, "USAGE", e.getMessage());
         }
         long started = System.nanoTime();
         JsonCapture.Result captured = JsonCapture.runStdout(() ->
@@ -160,8 +215,11 @@ public final class TestCommand implements Command {
         if (workspace != null) {
             return workspace;
         }
-        if (!args.isEmpty()) {
-            System.err.println(Ui.errPrefix() + "test takes no arguments — got '" + args.getFirst() + "'");
+        Options options;
+        try {
+            options = Options.parse(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println(Ui.errPrefix() + e.getMessage());
             return 2;
         }
         if (!Files.exists(projectDir.resolve("jeno.lock"))) {
@@ -222,7 +280,7 @@ public final class TestCommand implements Command {
                 System.err.println(Ui.errPrefix() + MAIN_OUTPUT + " is missing — run jeno build first");
                 return 1;
             }
-            return runTests(testSources, machineOutput);
+            return runTests(testSources, machineOutput, options);
         });
     }
 
@@ -252,7 +310,7 @@ public final class TestCommand implements Command {
     }
 
     /** Compile and fork; the caller holds the project's lock. */
-    private int runTests(List<String> testSources, boolean machineOutput) {
+    private int runTests(List<String> testSources, boolean machineOutput, Options options) {
         long started = System.nanoTime();
         List<Path> toolchain = toolchainPaths();
         ClasspathAssembler.Classpath compileClasspath = classpath(toolchain, false);
@@ -268,8 +326,16 @@ public final class TestCommand implements Command {
         JenoProject project = projectOrNull();
         List<String> jvmArgs = project == null ? List.of() : project.testJvmArgs();
         Map<String, String> env = project == null ? Map.of() : project.testEnv();
-        List<String> includeTags = project == null ? List.of() : project.testIncludeTags();
-        List<String> excludeTags = project == null ? List.of() : project.testExcludeTags();
+        List<String> includeTags = options.tags().isEmpty()
+                ? (project == null ? List.of() : project.testIncludeTags())
+                : options.tags();
+        java.util.Set<String> excludeTagsSet = new java.util.LinkedHashSet<>(
+                project == null ? List.of() : project.testExcludeTags());
+        excludeTagsSet.addAll(options.excludeTags());
+        List<String> excludeTags = List.copyOf(excludeTagsSet);
+        int rerunFailing = options.rerunFailing() != null
+                ? options.rerunFailing()
+                : (project == null ? 0 : project.testRerunFailing());
         List<String> command = new ArrayList<>();
         command.add("java");
         // [test].jvmArgs are JVM flags (agents, -D, memory), never program
@@ -287,6 +353,18 @@ public final class TestCommand implements Command {
         for (String tag : excludeTags) {
             command.add("--exclude-tag");
             command.add(tag);
+        }
+        for (String pattern : options.tests()) {
+            command.add("--test");
+            command.add(pattern);
+        }
+        for (String pattern : options.excludeTests()) {
+            command.add("--exclude-test");
+            command.add(pattern);
+        }
+        if (rerunFailing > 0) {
+            command.add("--rerun-failing");
+            command.add(String.valueOf(rerunFailing));
         }
 
         int exit;

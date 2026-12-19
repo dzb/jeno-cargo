@@ -68,6 +68,7 @@ public record JenoProject(
         Map<String, String> testEnv,
         List<String> testIncludeTags,
         List<String> testExcludeTags,
+        int testRerunFailing,
         List<String> toolchain,
         Map<String, List<DependencyExclusion>> exclusions,
         Map<String, Requirement> replacements) {
@@ -133,6 +134,9 @@ public record JenoProject(
             testExcludeTags = List.of();
         }
         testExcludeTags = List.copyOf(testExcludeTags);
+        if (testRerunFailing < 0) {
+            throw new IllegalArgumentException("testRerunFailing must be >= 0");
+        }
         if (toolchain == null) {
             toolchain = List.of();
         }

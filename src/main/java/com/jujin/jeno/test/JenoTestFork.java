@@ -1,6 +1,8 @@
 package com.jujin.jeno.test;
 
+import org.junit.platform.engine.FilterResult;
 import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.TestSource;
 import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
@@ -10,13 +12,13 @@ import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.engine.support.descriptor.ClassSource;
 import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
+import org.junit.platform.launcher.PostDiscoveryFilter;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
 import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
-import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -25,7 +27,10 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -42,8 +47,8 @@ import java.util.stream.Stream;
  * </ul>
  *
  * <p>Usage: {@code java -cp <test-cp> com.jujin.jeno.test.JenoTestFork <test-classes-dir>
- * [<results-dir>]}. With a results directory it also writes one surefire-shaped
- * {@code TEST-<class>.xml} per class.
+ * [<results-dir>] [options]}. With a results directory it also writes one
+ * surefire-shaped {@code TEST-<class>.xml} per class.
  * Exit code: 0 = all passed, 1 = any failure.
  */
 public final class JenoTestFork {
@@ -57,6 +62,9 @@ public final class JenoTestFork {
         Path resultsDir = args.length > 1 ? Path.of(args[1]) : null;
         List<String> includeTags = new ArrayList<>();
         List<String> excludeTags = new ArrayList<>();
+        List<String> includeTests = new ArrayList<>();
+        List<String> excludeTests = new ArrayList<>();
+        int rerunFailing = 0;
         for (int i = 2; i < args.length; i++) {
             switch (args[i]) {
                 case "--include-tag" -> {
@@ -73,11 +81,48 @@ public final class JenoTestFork {
                     }
                     excludeTags.add(args[++i]);
                 }
+                case "--test" -> {
+                    if (i + 1 >= args.length || args[i + 1].isBlank()) {
+                        System.err.println("Jeno: --test needs a class or Class#method pattern");
+                        System.exit(2);
+                    }
+                    includeTests.add(args[++i]);
+                }
+                case "--exclude-test" -> {
+                    if (i + 1 >= args.length || args[i + 1].isBlank()) {
+                        System.err.println("Jeno: --exclude-test needs a class or Class#method pattern");
+                        System.exit(2);
+                    }
+                    excludeTests.add(args[++i]);
+                }
+                case "--rerun-failing" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Jeno: --rerun-failing needs a count");
+                        System.exit(2);
+                    }
+                    try {
+                        rerunFailing = Integer.parseInt(args[++i]);
+                    } catch (NumberFormatException e) {
+                        rerunFailing = -1;
+                    }
+                    if (rerunFailing < 0 || rerunFailing > 10) {
+                        System.err.println("Jeno: --rerun-failing must be between 0 and 10");
+                        System.exit(2);
+                    }
+                }
                 default -> {
                     System.err.println("Jeno: unknown test fork argument '" + args[i] + "'");
                     System.exit(2);
                 }
             }
+        }
+        TestFilter filter;
+        try {
+            filter = TestFilter.of(includeTests, excludeTests);
+        } catch (IllegalArgumentException e) {
+            System.err.println("Jeno: " + e.getMessage());
+            System.exit(2);
+            return;
         }
 
         List<Class<?>> mjTests = new ArrayList<>();
@@ -91,6 +136,9 @@ public final class JenoTestFork {
                 String binary = testClasses.relativize(classFile).toString()
                         .replace(java.io.File.separatorChar, '.')
                         .replaceAll("\\.class$", "");
+                if (!filter.mayContainClass(binary)) {
+                    continue;
+                }
                 try {
                     Class<?> loaded = Class.forName(binary, false, JenoTestFork.class.getClassLoader());
                     if (hasAnnotation(loaded, JenoTest.class)) {
@@ -112,63 +160,107 @@ public final class JenoTestFork {
         // ---- @JenoTest runner ----
         for (Class<?> testClass : mjTests) {
             for (Method test : annotated(testClass, JenoTest.class)) {
+                if (!filter.allows(testClass.getName(), test.getName())) {
+                    continue;
+                }
                 String name = testClass.getName() + "." + test.getName();
-                long started = System.nanoTime();
-                try {
-                    test.setAccessible(true);
-                    var ctor = testClass.getDeclaredConstructor();
-                    ctor.setAccessible(true);
-                    Object instance = ctor.newInstance();
-                    runCase(testClass, instance, test);
+                boolean passedEventually = false;
+                Throwable lastFailure = null;
+                long totalNanos = 0;
+                int maxAttempts = 1 + rerunFailing;
+                for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                    long started = System.nanoTime();
+                    try {
+                        test.setAccessible(true);
+                        var ctor = testClass.getDeclaredConstructor();
+                        ctor.setAccessible(true);
+                        Object instance = ctor.newInstance();
+                        runCase(testClass, instance, test);
+                        passedEventually = true;
+                        totalNanos += System.nanoTime() - started;
+                        break;
+                    } catch (Throwable failure) {
+                        totalNanos += System.nanoTime() - started;
+                        Throwable cause = unwrapInvocation(failure);
+                        lastFailure = cause;
+                        if (attempt < maxAttempts) {
+                            System.out.println("  RETRY " + name + " (attempt " + (attempt + 1)
+                                    + "/" + maxAttempts + "): " + cause);
+                        }
+                    }
+                }
+                if (passedEventually) {
                     passed++;
                     cases.add(new TestReports.Case(testClass.getName(), test.getName(),
-                            System.nanoTime() - started, null, false));
+                            totalNanos, null, false));
                     System.out.println("  ok  " + name);
-                } catch (Throwable failure) {
+                } else {
                     failed++;
-                    Throwable cause = unwrapInvocation(failure);
-                    // a failing @JenoBeforeEach belongs to this case, not the suite
                     cases.add(new TestReports.Case(testClass.getName(), test.getName(),
-                            System.nanoTime() - started, cause, false));
-                    System.out.println("  FAIL " + name + ": " + cause);
+                            totalNanos, lastFailure, false));
+                    System.out.println("  FAIL " + name + ": " + lastFailure);
                 }
             }
         }
 
         // ---- JUnit Platform runner ----
         if (!jupiterTests.isEmpty()) {
+            List<DiscoverySelector> initial = new ArrayList<>();
+            for (Class<?> type : jupiterTests) {
+                initial.add(DiscoverySelectors.selectClass(type));
+            }
+            Map<String, TestReports.Case> jupiterCases = new LinkedHashMap<>();
+            Map<String, RetryTarget> failedTargets = new LinkedHashMap<>();
             try {
-                List<DiscoverySelector> selectors = new ArrayList<>();
-                for (Class<?> type : jupiterTests) {
-                    selectors.add(DiscoverySelectors.selectClass(type));
+                runJupiter(initial, includeTags, excludeTags, filter, jupiterCases,
+                        failedTargets);
+                int round = 0;
+                while (!failedTargets.isEmpty() && round < rerunFailing) {
+                    round++;
+                    Map<String, RetryTarget> pending = new LinkedHashMap<>(failedTargets);
+                    System.out.println("  retrying " + pending.size()
+                            + " failed test(s) (attempt " + (round + 1) + "/"
+                            + (rerunFailing + 1) + ")");
+                    List<DiscoverySelector> selectors = new ArrayList<>();
+                    for (Map.Entry<String, RetryTarget> entry : pending.entrySet()) {
+                        RetryTarget target = entry.getValue();
+                        if (target.container()) {
+                            jupiterCases.remove(entry.getKey());
+                        }
+                        if (!selectors.contains(target.selector())) {
+                            selectors.add(target.selector());
+                        }
+                    }
+                    Map<String, RetryTarget> roundFailed = new LinkedHashMap<>();
+                    runJupiter(selectors, includeTags, excludeTags, filter, jupiterCases,
+                            roundFailed);
+                    Map<String, RetryTarget> next = new LinkedHashMap<>();
+                    for (Map.Entry<String, RetryTarget> entry : pending.entrySet()) {
+                        TestReports.Case current = jupiterCases.get(entry.getKey());
+                        if (current != null && current.failure() == null) {
+                            continue;  // passed on this retry (or was skipped)
+                        }
+                        next.put(entry.getKey(),
+                                roundFailed.getOrDefault(entry.getKey(), entry.getValue()));
+                    }
+                    failedTargets = next;
                 }
-                LauncherDiscoveryRequestBuilder requestBuilder =
-                        LauncherDiscoveryRequestBuilder.request()
-                                .selectors(selectors);
-                List<org.junit.platform.engine.Filter<?>> filters = new ArrayList<>();
-                if (!includeTags.isEmpty()) {
-                    filters.add(TagFilter.includeTags(includeTags.toArray(String[]::new)));
-                }
-                if (!excludeTags.isEmpty()) {
-                    filters.add(TagFilter.excludeTags(excludeTags.toArray(String[]::new)));
-                }
-                if (!filters.isEmpty()) {
-                    requestBuilder.filters(filters.toArray(org.junit.platform.engine.Filter<?>[]::new));
-                }
-                LauncherDiscoveryRequest request = requestBuilder.build();
-                SummaryGeneratingListener listener = new SummaryGeneratingListener();
-                XmlListener reporter = new XmlListener(cases);
-                LauncherFactory.create().execute(request, listener, reporter);
-
-                var summary = listener.getSummary();
-                summary.getFailures().forEach(failure ->
-                        System.out.println("  FAIL " + failure.getTestIdentifier().getDisplayName()
-                                + ": " + failure.getException()));
-                passed += (int) summary.getTestsSucceededCount();
-                failed += (int) summary.getTotalFailureCount();
             } catch (NoClassDefFoundError missing) {
                 reportMissingJunitRuntime(missing);
                 System.exit(1);
+            }
+            for (TestReports.Case testCase : jupiterCases.values()) {
+                cases.add(testCase);
+                if (testCase.skipped()) {
+                    continue;
+                }
+                if (testCase.failure() != null) {
+                    failed++;
+                    System.out.println("  FAIL " + testCase.className() + "."
+                            + testCase.name() + ": " + testCase.failure());
+                } else {
+                    passed++;
+                }
             }
         }
         long skipped = cases.stream().filter(TestReports.Case::skipped).count();
@@ -186,6 +278,161 @@ public final class JenoTestFork {
         System.out.println("tests: " + (passed + failed + skipped) + ", passed: " + passed
                 + ", failed: " + failed + ", skipped: " + skipped);
         System.exit(failed > 0 ? 1 : 0);
+    }
+
+    private static void runJupiter(List<DiscoverySelector> selectors,
+                                   List<String> includeTags, List<String> excludeTags,
+                                   TestFilter filter,
+                                   Map<String, TestReports.Case> cases,
+                                   Map<String, RetryTarget> failed) {
+        LauncherDiscoveryRequestBuilder requestBuilder =
+                LauncherDiscoveryRequestBuilder.request().selectors(selectors);
+        List<org.junit.platform.engine.Filter<?>> filters = new ArrayList<>();
+        if (!includeTags.isEmpty()) {
+            filters.add(TagFilter.includeTags(includeTags.toArray(String[]::new)));
+        }
+        if (!excludeTags.isEmpty()) {
+            filters.add(TagFilter.excludeTags(excludeTags.toArray(String[]::new)));
+        }
+        if (filter.hasPatterns()) {
+            filters.add((PostDiscoveryFilter) descriptor -> {
+                TestSource source = descriptor.getSource().orElse(null);
+                if (source instanceof MethodSource method) {
+                    return filter.allows(method.getClassName(), method.getMethodName())
+                            ? FilterResult.included("matches test filter")
+                            : FilterResult.excluded("filtered out by test pattern");
+                }
+                if (source instanceof ClassSource type) {
+                    return filter.classAllowed(type.getClassName())
+                            ? FilterResult.included("class matches test filter")
+                            : FilterResult.excluded("filtered out by test pattern");
+                }
+                return FilterResult.included("container");
+            });
+        }
+        if (!filters.isEmpty()) {
+            requestBuilder.filters(filters.toArray(org.junit.platform.engine.Filter<?>[]::new));
+        }
+        LauncherDiscoveryRequest request = requestBuilder.build();
+        XmlListener reporter = new XmlListener(cases, failed);
+        LauncherFactory.create().execute(request, reporter);
+    }
+
+    /** One class/method glob pattern; {@code #} splits class from method. */
+    static final class TestFilter {
+
+        private record Spec(String rawClass, Pattern classPattern, boolean qualified,
+                            String rawMethod, Pattern methodPattern) {
+            boolean matchesClass(String className) {
+                if (classPattern.matcher(className).matches()) {
+                    return true;
+                }
+                return !qualified && classPattern.matcher(simpleName(className)).matches();
+            }
+
+            boolean matches(String className, String methodName) {
+                if (!matchesClass(className)) {
+                    return false;
+                }
+                return methodPattern == null || methodPattern.matcher(methodName).matches();
+            }
+
+            boolean hasMethod() {
+                return methodPattern != null;
+            }
+        }
+
+        private final List<Spec> includes;
+        private final List<Spec> excludes;
+
+        private TestFilter(List<Spec> includes, List<Spec> excludes) {
+            this.includes = List.copyOf(includes);
+            this.excludes = List.copyOf(excludes);
+        }
+
+        static TestFilter of(List<String> includePatterns, List<String> excludePatterns) {
+            List<Spec> includes = new ArrayList<>();
+            for (String pattern : includePatterns) {
+                includes.add(parse(pattern));
+            }
+            List<Spec> excludes = new ArrayList<>();
+            for (String pattern : excludePatterns) {
+                excludes.add(parse(pattern));
+            }
+            return new TestFilter(includes, excludes);
+        }
+
+        private static Spec parse(String pattern) {
+            int hash = pattern.indexOf('#');
+            String rawClass = hash < 0 ? pattern : pattern.substring(0, hash);
+            String rawMethod = hash < 0 ? null : pattern.substring(hash + 1);
+            if (rawClass.isBlank() || (rawMethod != null && rawMethod.isBlank())) {
+                throw new IllegalArgumentException("test pattern '" + pattern
+                        + "' must be ClassName or ClassName#method");
+            }
+            return new Spec(rawClass, glob(rawClass), rawClass.contains("."),
+                    rawMethod, rawMethod == null ? null : glob(rawMethod));
+        }
+
+        private static Pattern glob(String glob) {
+            StringBuilder regex = new StringBuilder();
+            for (char c : glob.toCharArray()) {
+                if (c == '*') {
+                    regex.append(".*");
+                } else {
+                    regex.append(Pattern.quote(String.valueOf(c)));
+                }
+            }
+            return Pattern.compile(regex.toString());
+        }
+
+        boolean hasPatterns() {
+            return !includes.isEmpty() || !excludes.isEmpty();
+        }
+
+        /** Whether a class could contain matching tests (class-level patterns only). */
+        boolean mayContainClass(String className) {
+            return classAllowed(className);
+        }
+
+        boolean classAllowed(String className) {
+            if (!includes.isEmpty()
+                    && includes.stream().noneMatch(spec -> spec.matchesClass(className))) {
+                return false;
+            }
+            return excludes.stream().noneMatch(spec ->
+                    !spec.hasMethod() && spec.matchesClass(className));
+        }
+
+        boolean allows(String className, String methodName) {
+            if (!includes.isEmpty()
+                    && includes.stream().noneMatch(spec -> spec.matches(className, methodName))) {
+                return false;
+            }
+            return excludes.stream()
+                    .noneMatch(spec -> spec.matches(className, methodName));
+        }
+
+        private static String simpleName(String className) {
+            int dot = className.lastIndexOf('.');
+            return dot < 0 ? className : className.substring(dot + 1);
+        }
+    }
+
+    private record RetryTarget(DiscoverySelector selector, boolean container) {
+        static RetryTarget of(TestIdentifier identifier) {
+            TestSource source = identifier.getSource().orElse(null);
+            if (source instanceof ClassSource type) {
+                return new RetryTarget(DiscoverySelectors.selectClass(type.getClassName()), true);
+            }
+            if (source instanceof MethodSource method) {
+                return new RetryTarget(DiscoverySelectors.selectMethod(
+                        method.getClassName(), method.getMethodName()), false);
+            }
+            return new RetryTarget(
+                    DiscoverySelectors.selectUniqueId(identifier.getUniqueId()),
+                    !identifier.isTest());
+        }
     }
 
     private static boolean isJupiterCandidate(Class<?> type) {
@@ -248,14 +495,18 @@ public final class JenoTestFork {
     /**
      * Per-test results for the XML report. The summary listener only counts;
      * this one keeps one entry per test, with the throwable and skip state.
+     * Entries are keyed by unique id so a retried test replaces its earlier
+     * result instead of being counted twice.
      */
     private static final class XmlListener implements TestExecutionListener {
-        private final List<TestReports.Case> cases;
+        private final Map<String, TestReports.Case> cases;
+        private final Map<String, RetryTarget> failed;
         private TestPlan plan;
-        private final java.util.Map<String, Long> started = new java.util.HashMap<>();
+        private final Map<String, Long> started = new java.util.HashMap<>();
 
-        XmlListener(List<TestReports.Case> cases) {
+        XmlListener(Map<String, TestReports.Case> cases, Map<String, RetryTarget> failed) {
             this.cases = cases;
+            this.failed = failed;
         }
 
         @Override
@@ -272,23 +523,35 @@ public final class JenoTestFork {
 
         @Override
         public void executionFinished(TestIdentifier identifier, TestExecutionResult result) {
+            String key = identifier.getUniqueId();
             if (!identifier.isTest()) {
                 if (result.getStatus() == TestExecutionResult.Status.FAILED) {
-                    cases.add(new TestReports.Case(className(identifier), identifier.getDisplayName(),
-                            durationOf(identifier), result.getThrowable().orElseThrow(), false));
+                    cases.put(key, new TestReports.Case(className(identifier),
+                            identifier.getDisplayName(), durationOf(identifier),
+                            result.getThrowable().orElse(null), false));
+                    failed.put(key, RetryTarget.of(identifier));
                 }
                 return;
             }
             String className = className(identifier);
             long duration = durationOf(identifier);
             switch (result.getStatus()) {
-                case SUCCESSFUL -> cases.add(new TestReports.Case(className,
-                        identifier.getDisplayName(), duration, null, false));
-                case FAILED -> cases.add(new TestReports.Case(className,
-                        identifier.getDisplayName(), duration,
-                        result.getThrowable().orElse(null), false));
-                case ABORTED -> cases.add(new TestReports.Case(className,
-                        identifier.getDisplayName(), duration, null, true));
+                case SUCCESSFUL -> {
+                    cases.put(key, new TestReports.Case(className,
+                            identifier.getDisplayName(), duration, null, false));
+                    failed.remove(key);
+                }
+                case FAILED -> {
+                    cases.put(key, new TestReports.Case(className,
+                            identifier.getDisplayName(), duration,
+                            result.getThrowable().orElse(null), false));
+                    failed.put(key, RetryTarget.of(identifier));
+                }
+                case ABORTED -> {
+                    cases.put(key, new TestReports.Case(className,
+                            identifier.getDisplayName(), duration, null, true));
+                    failed.remove(key);
+                }
             }
         }
 
@@ -303,8 +566,10 @@ public final class JenoTestFork {
         }
 
         private void recordSkip(TestIdentifier identifier) {
-            cases.add(new TestReports.Case(className(identifier), identifier.getDisplayName(),
-                    durationOf(identifier), null, true));
+            String key = identifier.getUniqueId();
+            cases.putIfAbsent(key, new TestReports.Case(className(identifier),
+                    identifier.getDisplayName(), durationOf(identifier), null, true));
+            failed.remove(key);
         }
 
         private long durationOf(TestIdentifier identifier) {

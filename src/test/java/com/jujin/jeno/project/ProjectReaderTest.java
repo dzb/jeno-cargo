@@ -1365,6 +1365,53 @@ class ProjectReaderTest {
             """, "must use type = \"maven\"");
     }
 
+    @Test
+    void rerunFailingDefaultsToZeroAndIsBounded() {
+        var defaults = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+            """);
+        assertEquals(0, defaults.testRerunFailing());
+
+        var configured = ProjectReader.parse("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = 2
+            """);
+        assertEquals(2, configured.testRerunFailing());
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = 11
+            """, "between 0 and 10");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = -1
+            """, "between 0 and 10");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            rerunFailing = "two"
+            """, "must be an integer");
+    }
+
     private static void assertRejects(String toml, String expectedMessagePart) {
         ProjectException ex = assertThrows(ProjectException.class, () -> ProjectReader.parse(toml));
         assertTrue(ex.getMessage().contains(expectedMessagePart),
