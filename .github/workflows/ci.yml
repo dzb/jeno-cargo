@@ -10,6 +10,14 @@
 name: ci
 
 on:
+  pull_request:
+    branches: [master]
+    # 纯文档 PR 不占用构建分钟
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - 'LICENSE'
   push:
     branches: [master]
     tags: ["v*"]
