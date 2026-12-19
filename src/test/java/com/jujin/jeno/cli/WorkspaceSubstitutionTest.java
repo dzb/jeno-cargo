@@ -203,6 +203,53 @@ class WorkspaceSubstitutionTest {
         assertTrue(embeddedNote(web), "bundle says the artifact carries unpublished classes");
     }
 
+    @Test
+    void aNestedWorktreeDoesNotInheritTheOuterWorkspace() throws Exception {
+        assertEquals(0, new BuildCommand(store, core).execute(List.of()));
+        Path worktree = root.resolve(".worktrees/feature");
+        Path nested = worktree.resolve("libs/core");
+        module(nested, "core", "1.0.0", """
+            package core;
+
+            public final class Core {
+                public static String message() {
+                    return "from-worktree-core";
+                }
+            }
+            """, null, "com.example");
+        writeLock(nested, "");
+
+        assertTrue(Workspaces.read(nested).isEmpty(),
+                "the outer jeno.ws.toml does not list the nested worktree project");
+        assertTrue(Substitutions.forProject(nested).isEmpty(),
+                "the nested checkout uses its own classes, not the outer module");
+        assertEquals(0, new BuildCommand(store, nested).execute(List.of()));
+        List<String> entries = classpath(nested);
+        assertFalse(entries.contains(core.toRealPath().resolve("target/classes").toString()),
+                "outer module classes must not leak into the nested checkout: " + entries);
+    }
+
+    @Test
+    void aNestedWorktreeCanHaveItsOwnWorkspace() throws Exception {
+        Path worktree = root.resolve(".worktrees/feature");
+        Path nested = worktree.resolve("libs/core");
+        module(nested, "core", "1.0.0", """
+            package core;
+
+            public final class Core {}
+            """, null, "com.example");
+        writeLock(nested, "");
+        Files.writeString(worktree.resolve("jeno.ws.toml"), """
+            [ws]
+            modules = ["libs/core"]
+            """);
+
+        Workspaces.Workspace workspace = Workspaces.read(nested).orElseThrow();
+
+        assertEquals(worktree.toRealPath(), workspace.root(), "nearest workspace wins");
+        assertEquals(List.of(nested.toRealPath()), workspace.modules());
+    }
+
     // ------------------------------------------------------------------
 
     private void module(Path dir, String name, String version, String source,

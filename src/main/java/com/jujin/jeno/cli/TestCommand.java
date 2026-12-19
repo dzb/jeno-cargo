@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -264,18 +265,35 @@ public final class TestCommand implements Command {
         Path testOutput = projectDir.resolve(TEST_OUTPUT);
 
         Path results = projectDir.resolve(RESULTS);
+        JenoProject project = projectOrNull();
+        List<String> jvmArgs = project == null ? List.of() : project.testJvmArgs();
+        Map<String, String> env = project == null ? Map.of() : project.testEnv();
+        List<String> includeTags = project == null ? List.of() : project.testIncludeTags();
+        List<String> excludeTags = project == null ? List.of() : project.testExcludeTags();
         List<String> command = new ArrayList<>();
         command.add("java");
+        // [test].jvmArgs are JVM flags (agents, -D, memory), never program
+        // arguments: they must land before -cp, exactly where `java` expects.
+        command.addAll(jvmArgs);
         command.add("-cp");
         command.add(runClasspath);
         command.add("com.jujin.jeno.test.JenoTestFork");
         command.add(testOutput.toString());
         command.add(results.toAbsolutePath().toString());
+        for (String tag : includeTags) {
+            command.add("--include-tag");
+            command.add(tag);
+        }
+        for (String tag : excludeTags) {
+            command.add("--exclude-tag");
+            command.add(tag);
+        }
 
         int exit;
         Process process = null;
         try {
             ProcessBuilder builder = new ProcessBuilder(command);
+            builder.environment().putAll(env);
             // A forked test JVM sees stdout as a pipe; force deterministic output
             // even if the outer invocation used JENO_COLOR=always.
             builder.environment().put("JENO_COLOR", "never");

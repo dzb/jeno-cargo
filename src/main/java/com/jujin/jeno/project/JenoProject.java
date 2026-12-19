@@ -64,6 +64,10 @@ public record JenoProject(
         List<Requirement> processorRequirements,
         List<String> testInclude,
         List<String> testExclude,
+        List<String> testJvmArgs,
+        Map<String, String> testEnv,
+        List<String> testIncludeTags,
+        List<String> testExcludeTags,
         List<String> toolchain) {
 
     public JenoProject {
@@ -111,6 +115,22 @@ public record JenoProject(
             testExclude = List.of();
         }
         testExclude = List.copyOf(testExclude);
+        if (testJvmArgs == null) {
+            testJvmArgs = List.of();
+        }
+        testJvmArgs = List.copyOf(testJvmArgs);
+        if (testEnv == null) {
+            testEnv = Map.of();
+        }
+        testEnv = Map.copyOf(testEnv);
+        if (testIncludeTags == null) {
+            testIncludeTags = List.of();
+        }
+        testIncludeTags = List.copyOf(testIncludeTags);
+        if (testExcludeTags == null) {
+            testExcludeTags = List.of();
+        }
+        testExcludeTags = List.copyOf(testExcludeTags);
         if (toolchain == null) {
             toolchain = List.of();
         }
