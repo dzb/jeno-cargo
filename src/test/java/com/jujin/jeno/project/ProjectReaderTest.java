@@ -724,6 +724,12 @@ class ProjectReaderTest {
             [test]
             include = ["*Test"]
             exclude = ["*Slow*"]
+            jvmArgs = ["-Xmx512m", "-Ddemo.flag=1"]
+            includeTags = ["unit"]
+            excludeTags = ["network"]
+
+            [test.env]
+            JJ_HOME = "target/test-home"
 
             [toolchain]
             jars = ["com.example:test-kit"]
@@ -737,6 +743,10 @@ class ProjectReaderTest {
                 "the processor coordinate resolves as its own closure");
         assertEquals(List.of("*Test"), project.testInclude());
         assertEquals(List.of("*Slow*"), project.testExclude());
+        assertEquals(List.of("-Xmx512m", "-Ddemo.flag=1"), project.testJvmArgs());
+        assertEquals(Map.of("JJ_HOME", "target/test-home"), project.testEnv());
+        assertEquals(List.of("unit"), project.testIncludeTags());
+        assertEquals(List.of("network"), project.testExcludeTags());
         assertEquals(List.of("com.example:test-kit"), project.toolchain());
     }
 
@@ -765,6 +775,42 @@ class ProjectReaderTest {
             [test]
             bogus = 1
             """, "[test].bogus is not a key");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            jvmArgs = "-Xmx512m"
+            """, "[test].jvmArgs must be a string array");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            env = ["A=1"]
+            """, "[test].env must be a table");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test.env]
+            COUNT = 1
+            """, "[test].env.COUNT must be a string");
+
+        assertRejects("""
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            includeTags = [""]
+            """, "[test].includeTags entries must be non-blank strings");
 
         assertRejects("""
             [project]

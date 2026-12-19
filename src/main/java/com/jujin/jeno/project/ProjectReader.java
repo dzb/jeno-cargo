@@ -48,7 +48,8 @@ public final class ProjectReader {
             "java", Set.of("version"),
             "limits", Set.of("max-depth"),
             "build", Set.of("parameters", "processors"),
-            "test", Set.of("include", "exclude"),
+            "test", Set.of("include", "exclude", "jvmArgs", "env",
+                    "includeTags", "excludeTags"),
             "toolchain", Set.of("jars"));
 
     private static final String SPEC_SECTION = "SPEC.md §2.1";
@@ -312,10 +313,18 @@ public final class ProjectReader {
         // consumes validated patterns instead of re-reading (and swallowing) the file
         List<String> testInclude = List.of();
         List<String> testExclude = List.of();
+        List<String> testJvmArgs = List.of();
+        Map<String, String> testEnv = Map.of();
+        List<String> testIncludeTags = List.of();
+        List<String> testExcludeTags = List.of();
         Map<String, Object> testSection = optionalSection(root, "test");
         if (testSection != null) {
             testInclude = stringArrayAt(testSection, source, file, "test", "include");
             testExclude = stringArrayAt(testSection, source, file, "test", "exclude");
+            testJvmArgs = stringArrayAt(testSection, source, file, "test", "jvmArgs");
+            testIncludeTags = stringArrayAt(testSection, source, file, "test", "includeTags");
+            testExcludeTags = stringArrayAt(testSection, source, file, "test", "excludeTags");
+            testEnv = stringMapAt(testSection, source, file, "test", "env");
         }
 
         // [toolchain].jars: packaging metadata, not another dependency group.
@@ -337,7 +346,8 @@ public final class ProjectReader {
         return new JenoProject(name, group, version, main, javaVersion, maxDepth, requirements,
                 apiRequirements, overrides, scripts, repos, buildParameters, devRequirements,
                 summary, homepage, license, processors, processorRequirements,
-                testInclude, testExclude, toolchain);
+                testInclude, testExclude, testJvmArgs, testEnv,
+                testIncludeTags, testExcludeTags, toolchain);
     }
 
     /**
@@ -924,6 +934,45 @@ public final class ProjectReader {
             result.add(text);
         }
         return result;
+    }
+
+    /**
+     * A string-to-string table with the key's line and column on failure —
+     * used by {@code [test].env}, whose names are arbitrary environment
+     * variables rather than schema keys. Empty values are legal.
+     */
+    private static Map<String, String> stringMapAt(Map<String, Object> section,
+                                                   SchemaSource source, String file,
+                                                   String sectionName, String key) {
+        Object value = section.get(key);
+        if (value == null) {
+            return Map.of();
+        }
+        String where = "[" + sectionName + "]" + "." + key;
+        SchemaSource.Site site = source.key(sectionName, key);
+        if (!(value instanceof Map<?, ?> entries)) {
+            throw new ProjectException(at(file, site) + where
+                    + " must be a table of NAME = \"value\" strings");
+        }
+        Map<String, String> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : entries.entrySet()) {
+            String name = String.valueOf(entry.getKey());
+            SchemaSource.Site entrySite = source.key(sectionName + "." + key, name);
+            if (entrySite == null) {
+                entrySite = site;
+            }
+            if (name.isBlank() || name.contains("=")
+                    || name.chars().anyMatch(Character::isISOControl)) {
+                throw new ProjectException(at(file, entrySite) + where + " name '" + name
+                        + "' must be non-blank and contain no '=' or control characters");
+            }
+            if (!(entry.getValue() instanceof String text)) {
+                throw new ProjectException(at(file, entrySite) + where + "." + name
+                        + " must be a string");
+            }
+            result.put(name, text);
+        }
+        return Map.copyOf(result);
     }
 
     private static String requireString(Map<String, Object> section, String sectionName, String key) {

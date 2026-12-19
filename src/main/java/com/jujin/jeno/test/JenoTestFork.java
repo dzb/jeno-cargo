@@ -12,6 +12,7 @@ import org.junit.platform.engine.support.descriptor.MethodSource;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.TestExecutionListener;
 import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.TagFilter;
 import org.junit.platform.launcher.TestPlan;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
@@ -54,6 +55,30 @@ public final class JenoTestFork {
         }
         Path testClasses = Path.of(args[0]);
         Path resultsDir = args.length > 1 ? Path.of(args[1]) : null;
+        List<String> includeTags = new ArrayList<>();
+        List<String> excludeTags = new ArrayList<>();
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--include-tag" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Jeno: --include-tag needs a tag");
+                        System.exit(2);
+                    }
+                    includeTags.add(args[++i]);
+                }
+                case "--exclude-tag" -> {
+                    if (i + 1 >= args.length) {
+                        System.err.println("Jeno: --exclude-tag needs a tag");
+                        System.exit(2);
+                    }
+                    excludeTags.add(args[++i]);
+                }
+                default -> {
+                    System.err.println("Jeno: unknown test fork argument '" + args[i] + "'");
+                    System.exit(2);
+                }
+            }
+        }
 
         List<Class<?>> mjTests = new ArrayList<>();
         List<Class<?>> jupiterTests = new ArrayList<>();
@@ -117,9 +142,20 @@ public final class JenoTestFork {
                 for (Class<?> type : jupiterTests) {
                     selectors.add(DiscoverySelectors.selectClass(type));
                 }
-                LauncherDiscoveryRequest request = LauncherDiscoveryRequestBuilder.request()
-                        .selectors(selectors)
-                        .build();
+                LauncherDiscoveryRequestBuilder requestBuilder =
+                        LauncherDiscoveryRequestBuilder.request()
+                                .selectors(selectors);
+                List<org.junit.platform.engine.Filter<?>> filters = new ArrayList<>();
+                if (!includeTags.isEmpty()) {
+                    filters.add(TagFilter.includeTags(includeTags.toArray(String[]::new)));
+                }
+                if (!excludeTags.isEmpty()) {
+                    filters.add(TagFilter.excludeTags(excludeTags.toArray(String[]::new)));
+                }
+                if (!filters.isEmpty()) {
+                    requestBuilder.filters(filters.toArray(org.junit.platform.engine.Filter<?>[]::new));
+                }
+                LauncherDiscoveryRequest request = requestBuilder.build();
                 SummaryGeneratingListener listener = new SummaryGeneratingListener();
                 XmlListener reporter = new XmlListener(cases);
                 LauncherFactory.create().execute(request, listener, reporter);

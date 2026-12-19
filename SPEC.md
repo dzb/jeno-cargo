@@ -284,8 +284,14 @@ Maven 必须显式写 `type = "maven"`。
 |---|---|---|
 | `include` | 字符串数组 | 只编译/运行匹配的测试源;`*` 匹配任意字符;空 = 全部 |
 | `exclude` | 字符串数组 | 跳过匹配的测试源;排除优先于包含 |
+| `jvmArgs` | 字符串数组 | 追加到 fork 测试 JVM 的 `java` 命令行(`-cp` 之前),用于 `-javaagent`、`-D`、内存等 JVM 参数 |
+| `env` | 表(字符串→字符串) | 注入 fork 测试 JVM 的环境变量;名称非空、不含 `=` 或控制字符;空值合法 |
+| `includeTags` | 字符串数组 | 只运行带其中任一 JUnit `@Tag` 的 Jupiter 测试;空 = 不过滤 |
+| `excludeTags` | 字符串数组 | 跳过带其中任一 JUnit `@Tag` 的 Jupiter 测试;排除优先于包含 |
 
-匹配对象是文件名或相对路径(surefire 的 `*Slow*` 写法可用)。
+`include`/`exclude` 匹配对象是文件名或相对路径(surefire 的 `*Slow*` 写法可用)。
+标签过滤通过 JUnit Platform `TagFilter` 作用于 Jupiter 测试(`@JenoTest` 不受标签过滤影响);
+`jvmArgs`/`env` 同时是 JaCoCo 等外部工具的通用挂载点。
 
 **[toolchain]**
 

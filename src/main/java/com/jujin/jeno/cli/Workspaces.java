@@ -47,21 +47,75 @@ public final class Workspaces {
 
     private Workspaces() {}
 
-    /** The nearest workspace at or above {@code start}, or empty when there is none. */
+    /**
+     * The nearest workspace at or above {@code start}, or empty when there is none.
+     *
+     * <p>A workspace only owns a project it actually lists. A nested checkout
+     * (for example a git worktree created under the outer repository) has its
+     * own {@code jeno.toml} and must not inherit the outer workspace's module
+     * substitutions just because the outer {@code jeno.ws.toml} is an ancestor.
+     * An ancestor workspace that does not list the enclosing project is skipped.
+     */
     public static Optional<Workspace> read(Path start) {
         Path dir = start.toAbsolutePath().normalize();
+        Path realStart = realPath(dir);
         while (dir != null) {
             Path file = dir.resolve(FILE);
             if (Files.isRegularFile(file)) {
-                return Optional.of(parse(dir, file));
-            }
-            Path legacy = dir.resolve(LegacyNames.WORKSPACE);
-            if (Files.isRegularFile(legacy)) {
-                throw new LegacyNames.LegacyException(LegacyNames.workspace(dir));
+                Workspace workspace = parse(dir, file);
+                if (belongsTo(workspace, realStart)) {
+                    return Optional.of(workspace);
+                }
+            } else {
+                Path legacy = dir.resolve(LegacyNames.WORKSPACE);
+                if (Files.isRegularFile(legacy)) {
+                    throw new LegacyNames.LegacyException(LegacyNames.workspace(dir));
+                }
             }
             dir = dir.getParent();
         }
         return Optional.empty();
+    }
+
+    /**
+     * Whether {@code start} is part of this workspace: the workspace root
+     * itself, a directory under one of its listed modules, or a bare directory
+     * under the workspace with no nested project of its own. A nested project
+     * that the workspace does not list (a worktree checkout, a sample project)
+     * is not owned by it.
+     */
+    private static boolean belongsTo(Workspace workspace, Path start) {
+        if (start.equals(workspace.root())) {
+            return true;
+        }
+        if (!start.startsWith(workspace.root())) {
+            return false;
+        }
+        Path project = enclosingProject(start, workspace.root());
+        return project == null || workspace.modules().contains(project);
+    }
+
+    /** The nearest directory at or below {@code stopAt} that holds a jeno.toml. */
+    private static Path enclosingProject(Path start, Path stopAt) {
+        Path dir = Files.isDirectory(start) ? start : start.getParent();
+        while (dir != null && dir.startsWith(stopAt)) {
+            if (Files.isRegularFile(dir.resolve("jeno.toml"))) {
+                return realPath(dir);
+            }
+            if (dir.equals(stopAt)) {
+                break;
+            }
+            dir = dir.getParent();
+        }
+        return null;
+    }
+
+    private static Path realPath(Path dir) {
+        try {
+            return dir.toRealPath();
+        } catch (IOException e) {
+            return dir;
+        }
     }
 
     /** The id a module is addressed by, the same convention native artifacts use. */

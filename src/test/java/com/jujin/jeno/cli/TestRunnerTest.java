@@ -275,6 +275,148 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     }
 
     @Test
+    void testJvmArgsAndEnvReachTheForkedJvm(@TempDir Path storeDir) throws Exception {
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            jvmArgs = ["-Ddemo.marker=from-jvm-args"]
+
+            [test.env]
+            JENO_TEST_MARKER = "from-env"
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/RuntimeTest.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+
+            public class RuntimeTest {
+                @Test
+                void seesConfiguredJvmArgsAndEnv() {
+                    assertEquals("from-jvm-args", System.getProperty("demo.marker"));
+                    assertEquals("from-env", System.getenv("JENO_TEST_MARKER"));
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of());
+        }
+
+        assertEquals(0, exit, "jvmArgs and env are applied to the fork");
+    }
+
+    @Test
+    void excludedTagsSkipMatchingJupiterTests(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            excludeTags = ["network"]
+            """);
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/UnitTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            public class UnitTests {
+                @Test
+                @Tag("unit")
+                void passes() {}
+            }
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/NetworkTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class NetworkTests {
+                @Test
+                @Tag("network")
+                void mustNotRun() {
+                    fail("network-tagged test was not excluded");
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of());
+        }
+
+        assertEquals(0, exit, "the network-tagged failing test must be skipped");
+        assertFalse(Files.exists(dir.resolve("target/test-results/TEST-demo.NetworkTests.xml")),
+                "excluded tests produce no report");
+        assertTrue(Files.exists(dir.resolve("target/test-results/TEST-demo.UnitTests.xml")));
+    }
+
+    @Test
+    void includedTagsSelectOnlyMatchingJupiterTests(@TempDir Path storeDir) throws Exception {
+        project();
+        Files.writeString(dir.resolve("jeno.toml"), """
+            [project]
+            name = "demo"
+            version = "0.1.0"
+
+            [test]
+            includeTags = ["unit"]
+            """);
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/UnitTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Tag;
+            import org.junit.jupiter.api.Test;
+
+            public class UnitTests {
+                @Test
+                @Tag("unit")
+                void passes() {}
+            }
+            """);
+        Files.writeString(dir.resolve("src/test/java/demo/UnmarkedTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Test;
+
+            import static org.junit.jupiter.api.Assertions.fail;
+
+            public class UnmarkedTests {
+                @Test
+                void mustNotRun() {
+                    fail("untagged test must not run when includeTags is set");
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir).execute(List.of());
+        }
+
+        assertEquals(0, exit, "untagged tests are excluded by includeTags");
+        assertTrue(Files.exists(dir.resolve("target/test-results/TEST-demo.UnitTests.xml")));
+        assertFalse(Files.exists(dir.resolve("target/test-results/TEST-demo.UnmarkedTests.xml")));
+    }
+
+    @Test
     void testFiltersMatchForwardSlashPathsOnEveryPlatform() {
         TestCommand.Filter filter = new TestCommand.Filter(
                 List.of("src/test/java/demo/*"), List.of("**/Skip*"));
