@@ -42,6 +42,17 @@ url = "vendor"
 [test]
 jvmArgs = ["-javaagent:tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar=destfile=target/jacoco.exec,append=true"]
 
+# Native `jeno coverage`: runs tests with the agent, invokes the JaCoCo CLI,
+# parses the XML counters and enforces the thresholds. `--skip-tests` reuses
+# target/jacoco.exec written by the preceding `jeno test`.
+[coverage]
+agent = "tools/jacoco/org.jacoco.agent-0.8.16-runtime.jar"
+cli = "tools/jacoco/org.jacoco.cli-0.8.16-nodeps.jar"
+exec = "target/jacoco.exec"
+report = "target/coverage"
+minLines = 80
+minBranches = 72
+
 # Packaging metadata, not another dependency scope: BundleCommand omits these
 # ids from the launcher jar and ships them under lib/toolchain/ with
 # `jeno bundle --toolchain`. Every id must already be in the locked closure.

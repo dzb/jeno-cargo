@@ -26,6 +26,8 @@ import java.util.Set;
  * @param scope       {@link Scope#MAIN} (production reach) or
  *                    {@link Scope#DEV} (test-only reach — never compiled
  *                    against, never packaged, never published)
+ * @param replacedFrom replacement target id → old ids substituted by
+ *                     {@code [replacements]}; empty when no replacement fired
  */
 public record ResolvedGraph(
         List<ResolvedArtifact> artifacts,

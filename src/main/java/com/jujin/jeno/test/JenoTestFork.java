@@ -327,7 +327,32 @@ public final class JenoTestFork {
                 if (classPattern.matcher(className).matches()) {
                     return true;
                 }
-                return !qualified && classPattern.matcher(simpleName(className)).matches();
+                if (!qualified && classPattern.matcher(simpleName(className)).matches()) {
+                    return true;
+                }
+                // A @Nested test class is named Outer$Inner; a pattern for the
+                // enclosing class still owns its nested descriptors.
+                String enclosing = enclosingName(className, qualified);
+                while (enclosing != null) {
+                    if (classPattern.matcher(enclosing).matches()) {
+                        return true;
+                    }
+                    enclosing = enclosingName(enclosing, qualified);
+                }
+                return false;
+            }
+
+            private String enclosingName(String className, boolean qualified) {
+                int dollar = className.lastIndexOf('$');
+                if (dollar <= 0) {
+                    return null;
+                }
+                String outer = className.substring(0, dollar);
+                if (qualified) {
+                    return outer;
+                }
+                int dot = outer.lastIndexOf('.');
+                return dot < 0 ? outer : outer.substring(dot + 1);
             }
 
             boolean matches(String className, String methodName) {

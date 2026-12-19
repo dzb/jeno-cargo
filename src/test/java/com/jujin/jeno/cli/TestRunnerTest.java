@@ -638,6 +638,42 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     }
 
     @Test
+    void testPatternForAnOuterClassKeepsItsNestedJupiterTests(@TempDir Path storeDir)
+            throws Exception {
+        project();
+        Files.createDirectories(dir.resolve("src/test/java/demo"));
+        Files.writeString(dir.resolve("src/test/java/demo/OuterTests.java"), """
+            package demo;
+
+            import org.junit.jupiter.api.Nested;
+            import org.junit.jupiter.api.Test;
+
+            public class OuterTests {
+                @Nested
+                class Inner {
+                    @Test
+                    void nestedPasses() {}
+                }
+            }
+            """);
+        lock();
+
+        int exit;
+        try (var central = VendoredToolchain.start()) {
+            exit = new TestCommand(new ArtifactStore(storeDir), dir)
+                    .execute(List.of("--test", "demo.OuterTests"));
+        }
+        assertEquals(0, exit, "the outer class pattern keeps the nested test class");
+        try (var results = Files.list(dir.resolve("target/test-results"))) {
+            List<Path> reports = results.filter(path -> path.toString().endsWith(".xml"))
+                    .toList();
+            assertEquals(1, reports.size(), "one nested test report: " + reports);
+            String xml = Files.readString(reports.getFirst());
+            assertTrue(xml.contains("nestedPasses"), "the nested test ran: " + xml);
+        }
+    }
+
+    @Test
     void testFiltersMatchForwardSlashPathsOnEveryPlatform() {
         TestCommand.Filter filter = new TestCommand.Filter(
                 List.of("src/test/java/demo/*"), List.of("**/Skip*"));

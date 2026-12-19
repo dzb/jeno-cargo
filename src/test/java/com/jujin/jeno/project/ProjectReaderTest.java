@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1224,7 +1225,11 @@ class ProjectReaderTest {
         assertEquals(2, exclusions.size());
         assertEquals("dom4j:dom4j", exclusions.get(0).key());
         assertTrue(exclusions.get(0).matches("dom4j", "dom4j"));
+        assertFalse(exclusions.get(0).matches("dom4j", "other"));
         assertTrue(exclusions.get(1).matches("org.bouncycastle", "bcprov-jdk15on"));
+        assertTrue(new DependencyExclusion("*", "heavy").matches("any.group", "heavy"));
+        assertFalse(new DependencyExclusion("*", "heavy").matches("any.group", "other"));
+        assertTrue(new DependencyExclusion("org.example", "*").matches("org.example", "anything"));
 
         var central = project.replacementFor("dom4j:dom4j");
         assertEquals("org.dom4j:dom4j", central.id());

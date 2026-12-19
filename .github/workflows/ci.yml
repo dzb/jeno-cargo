@@ -40,6 +40,16 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      - name: cache jeno dependency store
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/jeno/store
+            ~/.jeno/store
+          key: jeno-store-${{ runner.os }}-${{ hashFiles('**/jeno.lock', 'jeno.lock') }}
+          restore-keys: |
+            jeno-store-${{ runner.os }}-
+
       # No install step: CI tests the code under test, not a previous release.
       # The bootstrap below compiles this tree with javac and every later step
       # runs that classpath, so a build-system change lands immediately rather
@@ -66,9 +76,12 @@ jobs:
           java -cp "$CP" com.jujin.jeno.cli.Jeno test
 
       # [test].jvmArgs attaches the bundled JaCoCo agent to the test fork and
-      # writes target/jacoco.exec; the gate must pass before any tag release.
+      # writes target/jacoco.exec; the native `jeno coverage --skip-tests` reads
+      # it, generates the report and enforces the gate before any tag release.
       - name: coverage report and gate
-        run: bash scripts/coverage.sh --skip-tests
+        run: |
+          CP="target/classes:$(find vendor -name '*.jar' | tr '\n' ':')"
+          java -cp "$CP" com.jujin.jeno.cli.Jeno coverage --skip-tests
 
       - name: upload coverage report
         if: always()

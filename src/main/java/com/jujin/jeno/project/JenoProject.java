@@ -42,6 +42,13 @@ import java.util.Set;
  *                        under {@code lib/toolchain/}. This is packaging
  *                        metadata only; it does not change resolution or
  *                        visibility.
+ * @param exclusions       {@code [exclusions]}: declared root id → patterns
+ *                        removed from its transitive subtree
+ * @param replacements     {@code [replacements]}: old dependency id → replacement
+ *                        target requirement (chains already flattened)
+ * @param buildResources   {@code [build.resources]}: output prefix → extra source dir
+ * @param coverage         {@code [coverage]}: native coverage command configuration,
+ *                        or null when the section is absent
  */
 public record JenoProject(
         String name,
@@ -72,7 +79,8 @@ public record JenoProject(
         List<String> toolchain,
         Map<String, List<DependencyExclusion>> exclusions,
         Map<String, Requirement> replacements,
-        Map<String, String> buildResources) {
+        Map<String, String> buildResources,
+        CoverageConfig coverage) {
 
     public JenoProject {
         if (requirements == null) {
@@ -160,6 +168,11 @@ public record JenoProject(
         }
         buildResources = java.util.Collections.unmodifiableMap(
                 new java.util.LinkedHashMap<>(buildResources));
+    }
+
+    /** {@code [coverage]}, or null when the section is absent. */
+    public CoverageConfig coverage() {
+        return coverage;
     }
 
     /** The exclusions declared for one root dependency, in declaration order. */
