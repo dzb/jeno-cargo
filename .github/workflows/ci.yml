@@ -65,6 +65,20 @@ jobs:
           CP="target/classes:$(find vendor -name '*.jar' | tr '\n' ':')"
           java -cp "$CP" com.jujin.jeno.cli.Jeno test
 
+      # [test].jvmArgs attaches the bundled JaCoCo agent to the test fork and
+      # writes target/jacoco.exec; the gate must pass before any tag release.
+      - name: coverage report and gate
+        run: bash scripts/coverage.sh --skip-tests
+
+      - name: upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: target/coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+
       # ---- 以下仅 tag 触发:发行段 ----
 
       - name: verify tag matches jeno.toml version

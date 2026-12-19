@@ -58,6 +58,7 @@ javac -d target/classes -cp "$(find vendor -name '*.jar' | tr '\n' ':')" $(find 
 java -cp "$CP" com.jujin.jeno.cli.Jeno lock
 java -cp "$CP" com.jujin.jeno.cli.Jeno build
 java -cp "$CP" com.jujin.jeno.cli.Jeno test
+bash scripts/coverage.sh --skip-tests
 
 # 3. 提交并推 master（只验证，不发版）
 git commit -am "release: v$VERSION" && git push origin master
