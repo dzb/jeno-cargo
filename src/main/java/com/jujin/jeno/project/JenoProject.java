@@ -71,7 +71,8 @@ public record JenoProject(
         int testRerunFailing,
         List<String> toolchain,
         Map<String, List<DependencyExclusion>> exclusions,
-        Map<String, Requirement> replacements) {
+        Map<String, Requirement> replacements,
+        Map<String, String> buildResources) {
 
     public JenoProject {
         if (requirements == null) {
@@ -154,6 +155,11 @@ public record JenoProject(
             replacements = Map.of();
         }
         replacements = Map.copyOf(replacements);
+        if (buildResources == null) {
+            buildResources = Map.of();
+        }
+        buildResources = java.util.Collections.unmodifiableMap(
+                new java.util.LinkedHashMap<>(buildResources));
     }
 
     /** The exclusions declared for one root dependency, in declaration order. */

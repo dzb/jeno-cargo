@@ -306,8 +306,9 @@ Maven 必须显式写 `type = "maven"`。
 |---|---|---|
 | `parameters` | 字符串数组 | 追加到 javac 的旗标,如 `-parameters`(freeway 系 BeanIntrospector 依赖参数名) |
 | `processors` | 字符串数组 | 注解处理器坐标 `group:artifact:version`(版本必填——处理器是构建工具,不是由消费者选版本的库)。解析进同一张锁图;处理器根的**完整闭包**都标 `processor = true`,只进 `javac -processorpath`,不进编译 classpath、运行闭包或发布描述符。共享工件(同时被 `[deps]` 引用)仍保持 main scope,照常留在编译 classpath,同时进入 processor path |
+| `resources` | 表(目标前缀 → 源目录) | 额外构建输入目录(如外部生成的前端 `dist`),声明为 `[build.resources]` 子表:key 是产物内相对目标前缀,value 是相对项目根(或绝对路径)的源目录。构建时源目录下的普通文件按原相对路径并入同一 staging,与 `src/main/resources` 一起原子发布到 `target/classes`(声明顺序在标准资源之后,冲突时后者覆盖);源目录不存在或目标前缀含 `..`/绝对路径/非法字符 → 构建/解析失败。源目录内的删文件会在下次构建时从产物消失。`jeno build --json` 的 `resourceCount` 同时统计标准资源与声明资源 |
 
-缺省 = 空数组;未知键 → 报错
+缺省 = 空数组/空表;未知键 → 报错
 
 **[test]**
 
@@ -569,7 +570,7 @@ modules = ["libs/core", "apps/web"]
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`,`[replacements]` 替换进入的 artifact 标 `, replaced`;`--json` 时 artifact 含 `replaced`(及非空 `replacedFrom[]`);查询被替换的旧坐标提示替换目标;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |
 | `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);路径指向 store 内容寻址 jar,不拷贝 |
-| `jeno package [--uber] [--main <class>]` | `target/dist/<name>-<version>.jar`;`--uber` 合并闭包输出 `...-uber.jar`;`--main` 只影响本 jar 的 MANIFEST,不影响 `bundle`/`run` 的 `[project].main`。两种 jar 都写显式目录条目,使 `ClassLoader.getResources("db/migration/")` 等资源目录扫描能发现资源 |
+| `jeno package [--uber] [--test-jar] [--main <class>]` | `target/dist/<name>-<version>.jar`;`--uber` 合并闭包输出 `...-uber.jar`;`--main` 只影响本 jar 的 MANIFEST,不影响 `bundle`/`run` 的 `[project].main`;`--test-jar` 先按 `jeno test` 的同一套编译与 `[test].include/exclude` 规则编译测试类,再在原生产物旁额外输出 `target/dist/<name>-<version>-tests.jar`(打包 `target/test-classes` 下的测试类与测试资源,无 `Main-Class`),与消费侧 `group:artifact:tests` 对称且不再需要手工 `javac`+`jar`。两种主 jar 都写显式目录条目,使 `ClassLoader.getResources("db/migration/")` 等资源目录扫描能发现资源 |
 | `jeno bundle [--toolchain]` | `target/dist/<name>-<version>/`(bin/<name>、bin/<name>.cmd、lib/、install.sh、uninstall.sh、SHA256SUMS)+ `.tar.gz`。需要 `[project].main`(缺失即报错);install.sh 的 JDK 要求取 `[java].version`,未声明则取构建 JDK major;安装前用 `sha256sum -c`/`shasum -a 256 -c` 校验 SHA256SUMS,lib/bin 经 staging 交换并保留 store/config;默认不带 toolchain,`--toolchain` 才把 `[toolchain].jars` 对应的锁工件写入 `lib/toolchain`;未在锁图中出现的 toolchain id 是错误 |
 | `jeno clean [--target (default) \| --dist]` | 默认整棵删 `target/`;`--dist` 只删 `target/dist/` 保留 classes;永不触碰 store |
 | `jeno cache dir \| size \| prune \| purge [--dry-run] [--yes]` | `dir`/`size` 只读;`prune` 删可证明无用之物,无需确认;`purge` 删 store 与 sources,是**破坏性**命令——无 `--yes` 时打印路径/大小并 exit 2,`--dry-run` 只展示不删除(exit 0),`--yes` 才执行;`clean` 是兼容 alias,支持同样 flags |
@@ -719,7 +720,7 @@ source?:{page?,archive?,fetched}}`。
 ```
 
 - `build`: `kind=classes`,`fileCount`,`bytes`;不提供单文件 sha256
-- `package`: `kind=jar`,`variant=plain|uber`,`sha256`,`bytes`,`mainClass?`
+- `package`: `kind=jar`,`variant=plain|uber`,`sha256`,`bytes`,`mainClass?`;带 `--test-jar` 时 `artifacts[]` 追加 `kind=test-jar`,`variant=tests` 条目
 - `bundle`: `kind=bundle-directory`(fileCount/bytes)以及
   `kind=tar.gz`(sha256/bytes);`result.files` 给出 launcher/setup/uninstall/checksums
 - `clean`: `result.removed[]` 每项含 `kind=target|dist,path,bytes,fileCount`;
