@@ -192,7 +192,9 @@ class WorkspaceOrchestrationTest {
     void aTargetThatCannotBeRemovedDoesNotStopTheOthers() throws Exception {
         Files.createDirectories(core.resolve("target/classes"));
         Files.createDirectories(web.resolve("target/classes"));
-        Path coreTarget = core.resolve("target").toAbsolutePath().normalize();
+        // Workspaces record modules by real path (macOS /var -> /private/var),
+        // so the detector must compare against the same canonical spelling.
+        Path coreTarget = core.toRealPath().resolve("target");
         CleanCommand.useMountDetector(tree -> tree.toAbsolutePath().normalize()
                 .startsWith(coreTarget) ? List.of(tree) : List.of());
         Result result;

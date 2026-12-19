@@ -56,6 +56,7 @@ sed -i "s/^version = \".*\"$/version = \"$VERSION\"/" jeno.toml
 CP="target/classes:$(find vendor -name '*.jar' | tr '\n' ':')"
 javac -d target/classes -cp "$(find vendor -name '*.jar' | tr '\n' ':')" $(find src/main/java -name '*.java')
 java -cp "$CP" com.jujin.jeno.cli.Jeno lock
+java -cp "$CP" com.jujin.jeno.cli.Jeno build
 java -cp "$CP" com.jujin.jeno.cli.Jeno test
 
 # 3. 提交并推 master（只验证，不发版）
