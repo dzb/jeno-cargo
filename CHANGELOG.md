@@ -2,7 +2,7 @@
 
 All notable changes to Jeno are documented in this file.
 
-## [Unreleased]
+## [0.3.24] - 2026-12-29
 
 ### Changed
 
