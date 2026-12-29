@@ -44,7 +44,8 @@ class VerifyCommandTest {
         assertEquals(0, result.exit(), result.out() + result.err());
         assertTrue(result.out().contains("direct declarations match the lock (1)"),
                 result.out());
-        assertTrue(result.out().contains("store bytes verified (1 jars, 1 metadata, 0 local)"),
+        assertTrue(result.out().contains(
+                        "store bytes verified (1 jars, 1 metadata, 0 workspace, 0 local repository)"),
                 result.out());
         assertTrue(result.out().contains("publish triple is internally consistent"), result.out());
         assertTrue(result.out().contains("bundle SHA256SUMS verified (1 files)"), result.out());
@@ -82,7 +83,8 @@ class VerifyCommandTest {
 
         Result ok = verifyAt(localStore, project);
         assertEquals(0, ok.exit(), ok.out() + ok.err());
-        assertTrue(ok.out().contains("store bytes verified (0 jars, 0 metadata, 1 local)"),
+        assertTrue(ok.out().contains(
+                        "store bytes verified (0 jars, 0 metadata, 0 workspace, 1 local repository)"),
                 ok.out());
 
         Files.delete(jar);

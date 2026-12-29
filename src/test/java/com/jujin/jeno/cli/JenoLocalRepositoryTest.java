@@ -24,6 +24,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,6 +84,8 @@ class JenoLocalRepositoryTest {
         assertTrue(Files.isRegularFile(
                 ArtifactLocations.localPath(lib.url(), project)),
                 "the jar is read from the directory, not the network");
+        assertFalse(Files.exists(root.resolve(".cache/store")),
+                "local jars and metadata do not populate the content-addressed store");
     }
 
     @Test

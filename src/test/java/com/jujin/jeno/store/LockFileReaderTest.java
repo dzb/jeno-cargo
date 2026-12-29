@@ -108,6 +108,27 @@ class LockFileReaderTest {
                 () -> LockFileReader.read(oldLocal));
         assertTrue(old.getMessage().contains("required in lockfile version 4"),
                 old.getMessage());
+
+        String v5LocalDigest = local.replace("depth = 1",
+                "sha256 = \"" + "a".repeat(64) + "\"\ndepth = 1");
+        StoreException digestOnLocal = assertThrows(StoreException.class,
+                () -> LockFileReader.read(v5LocalDigest));
+        assertTrue(digestOnLocal.getMessage().contains("must omit sha256/meta-sha256"),
+                digestOnLocal.getMessage());
+
+        String v5LocalRemoteUrl = local.replace(
+                "file:vendor/com/example/local-lib/1.0.0/local-lib-1.0.0.jar",
+                "https://repo.example/com/example/local-lib/1.0.0/local-lib-1.0.0.jar");
+        StoreException mismatch = assertThrows(StoreException.class,
+                () -> LockFileReader.read(v5LocalRemoteUrl));
+        assertTrue(mismatch.getMessage().contains("non-file URL"), mismatch.getMessage());
+
+        String v5FileUrlWithDigest = v5LocalDigest.replace(
+                "source = \"maven:local:vendor\"", "source = \"central\"");
+        StoreException fileDigest = assertThrows(StoreException.class,
+                () -> LockFileReader.read(v5FileUrlWithDigest));
+        assertTrue(fileDigest.getMessage().contains("must omit sha256/meta-sha256"),
+                fileDigest.getMessage());
     }
 
     @Test

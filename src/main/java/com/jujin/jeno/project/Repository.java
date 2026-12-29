@@ -26,7 +26,7 @@ import java.nio.file.Path;
  * enum value plus URLs here — not a new {@code startsWith} in every command.
  *
  * <p>{@link #declaration()} is the internal legacy-canonical source spelling;
- * lock v3 uses {@link #lockSource(Repository)} instead (Jeno unmarked, Maven
+ * lock v3+ uses {@link #lockSource(Repository)} instead (Jeno unmarked, Maven
  * marked {@code maven:}). The table-only {@code insecure} flag is a write
  * policy, not an artifact fact, so it is not part of either spelling.
  */
@@ -131,7 +131,7 @@ public record Repository(String name, Layout layout, Transport transport,
     }
 
     /**
-     * The lock v3 source spelling: the jeno layout is the default and therefore
+     * The lock v3+ source spelling: the jeno layout is the default and therefore
      * unmarked; Maven layout is the explicit exception. This is deliberately a
      * separate representation from {@link #declaration()}, whose legacy string
      * grammar keeps Maven as the old default for compatibility.
@@ -148,7 +148,7 @@ public record Repository(String name, Layout layout, Transport transport,
 
     /**
      * Convert an internal canonical source (the pre-v3 {@code declaration()}
-     * form) to the lock v3 text. Special source species are not repositories
+     * form) to the lock v3+ text. Special source species are not repositories
      * and are returned unchanged.
      */
     public static String lockSourceFor(String internalSource) {
@@ -194,7 +194,7 @@ public record Repository(String name, Layout layout, Transport transport,
         }
         if (source.startsWith("jeno:")) {
             throw new IllegalArgumentException(
-                    "lockfile v3 uses Jeno layout by default; remove the jeno: prefix");
+                    "lockfile v3+ uses Jeno layout by default; remove the jeno: prefix");
         }
         if (source.startsWith("maven:")) {
             Repository repository = parse(source);

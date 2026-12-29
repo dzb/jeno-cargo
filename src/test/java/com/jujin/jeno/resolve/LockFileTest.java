@@ -308,7 +308,7 @@ class LockFileTest {
         assertTrue(lock.contains("# jeno-lockfile-version: 5"), lock);
         List<LockedArtifact> rows = LockFileReader.read(lock);
         assertEquals(3, rows.size());
-        assertTrue(rows.get(0).pinned(), "remote bytes stay digest-pinned");
+        assertTrue(rows.get(0).hasDigest(), "remote bytes stay digest-pinned");
         assertNull(rows.get(1).sha256(), "local jeno rows omit jar digest");
         assertNull(rows.get(1).metaSha256(), "and metadata digest");
         assertNull(rows.get(2).sha256(), "local maven rows omit jar digest");

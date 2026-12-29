@@ -242,7 +242,7 @@ url = "vendor"
 Maven 必须显式写 `type = "maven"`。
 
 查找顺序:**互不回退**——值形态 `repo:version` 只查对应仓库,裸版本只查 Central。
-`local:` 仓库是活动路径源:jar/POM/描述符按当前磁盘文件读取,build/classpath 直接使用本地文件;v5 锁的本地行不写 `sha256`/`meta-sha256`,因此重新打包本地 jar(时间戳/顺序变化)不会改写任何消费方的 `jeno.lock`。远程仓库仍逐字节钉定;需要锁字节能审计的发布应使用远程仓库。
+`local:` 仓库是活动路径源:jar/POM/描述符按当前磁盘文件读取,build/classpath 直接使用本地文件;v5 锁的本地行必须省略 `sha256`/`meta-sha256`,因此重新打包本地 jar(时间戳/顺序变化)不会改写任何消费方的 `jeno.lock`。远程仓库仍逐字节钉定;需要锁字节能审计的发布应使用远程仓库。
 
 **[limits]**
 
@@ -514,7 +514,7 @@ url = "https://…"         # 实际下载 URL。local: 仓库写为相对项目
                           # (如 file:vendor/com/…/x.jar),读取时按项目根展开;
                           # 路径落在项目根之外(如 local:/opt/repo)仍写绝对 file:///…;
                           # 旧的绝对 file:/// 锁行照旧可读
-sha256 = "…"              # artifact 字节(jar),64 位十六进制;远程行必填,v5 本地仓库行省略
+sha256 = "…"              # artifact 字节(jar),64 位十六进制;远程行必填,v5 本地仓库行必须省略
 meta-sha256 = "…"         # 元数据字节(pom.xml 或描述符);URL 叶子与本地仓库行省略该字段
 depth = 1                 # 实际深度,>= 1
 scope = "dev"             # 可选:[deps-dev] 可达的工件。缺省 = main
@@ -526,14 +526,14 @@ processor = true          # 可选;从 [build].processors 根可达(闭包含共
 ### 4.2 不变式
 
 1. id 在闭包内唯一(MVS 单版本);同一 id 不得来自两个不同 source,同一 source 也不得以两个 id 重复出现
-2. 远程行 sha256 与 meta-sha256 必为 64 位十六进制(URL 叶子无元数据,meta-sha256 缺省);**每次下载都强制核对,任一不匹配即失败**(release asset 可变风险由它们兜底;元数据变了依赖图就变了——go.sum 同时哈希 zip 与 go.mod 的先例)。v5 的 `local:` 仓库行是活动路径源,省略 sha256/meta-sha256,build 直接读取当前本地文件;v4 及更早的本地行仍按原 digest 钉定读取
+2. 远程行 sha256 与 meta-sha256 必为 64 位十六进制(URL 叶子无元数据,meta-sha256 缺省);**每次下载都强制核对,任一不匹配即失败**(release asset 可变风险由它们兜底;元数据变了依赖图就变了——go.sum 同时哈希 zip 与 go.mod 的先例)。v5 的 `local:` 仓库行是活动路径源,必须省略 sha256/meta-sha256,且本地仓库 source 必须搭配 `file:` URL(`file:` URL 也按本地行处理;读锁时拒绝本地仓库 source 搭配非 file URL,以及 v5 本地行携带 digest,避免 digest 存在与否改变语义);build 直接读取当前本地文件;v4 及更早的本地行仍按原 digest 钉定读取
 3. url 必须 https;明文 http 仅限字面私有网络地址(localhost、127/8、10/8、172.16-31、192.168/16、169.254/16、IPv6 ::1/fc00::/7/fe80::/10),公网 http 与主机名拒绝
 4. depth ≥ 1
 5. 按 id 字典序输出(稳定 diff)
 6. 一致性:lock 的依赖集合与 jeno.toml + 描述符闭包一致;不一致 → 拒绝 build/run,提示 `jeno lock`。`tree`/`why` 也以锁为权威:二者先读锁、再解析 manifest 只为补父子边,id/version/source/depth/scope/api/processor 任一不一致即 exit 1(至多 10 行差异,不输出图);无锁 → exit 1
 7. 命中策略:lock 有效 → 直接采用(远程行 sha256 权威,不重新解析;本地行按路径实时读取);`jeno lock` **总是重解**并重写锁,
    `--check` 只比较
-8. 当前 lock grammar 是 v5:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包;本地仓库行不写 digest。v1/v2 只作为升级迁移输入;
+8. 当前 lock grammar 是 v5:裸 URL/local = Jeno,Maven 必须写 `maven:`;`processor` 字段跟踪处理器闭包;本地仓库行必须省略 digest,且本地仓库 source 必须使用 `file:` URL。v1/v2 只作为升级迁移输入;
    v3/v4 仍可兼容读取(无 `[build].processors` 时可直接使用),但不是当前写出的格式;新 lock 文件永不写
    `jeno:` 前缀
 9. 兼容性:旧锁里 `source` 以 `gitee:` 开头的行,**读锁即报**可执行的迁移错误(gitee: 物种已移除),而不是留给下游命令各自报 URI 错误
@@ -604,7 +604,7 @@ verify = "jeno lock --check && jeno test && jeno package"
 | `jeno tree [--json]` | 依赖树 + 深度(processor 根也会列出并标 `, processor`);显式 `[deps-api]` 闭包标 `, api`;`[overrides]` 中的 id 标 `, pinned`;`[replacements]` 替换进入的 artifact 标 `, replaced`;**以 `jeno.lock` 为准**:先读锁,再解析 manifest 只为补父子边;id/version/source/depth/scope/api/processor 任一不一致 → exit 1、至多 10 行差异、不输出图 |
 | `jeno why <id>` | 每个引入路径与深度;API 闭包中的 artifact 标 `, api`,`[overrides]` 中的 id 标 `, pinned`,`[replacements]` 替换进入的 artifact 标 `, replaced`;`--json` 时 artifact 含 `replaced`(及非空 `replacedFrom[]`);查询被替换的旧坐标提示替换目标;同样以锁为准,漂移拒绝画图 |
 | `jeno info <id> [--source]` | 身份/来源/依赖/源码地址;`--source` 取源码树。标题按 scope 标记:`[dev]`、`[processor]`,MAIN 无标记 |
-| `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);路径指向 store 内容寻址 jar,不拷贝 |
+| `jeno classpath [--test] [--file <path>]` | IDE 用 classpath;默认编译可见性;`--test` 为测试闭包(MAIN + dev,**排除 processor**——与 `jeno test` 的差异见 REMINDS §14);远程工件指向 store 内容寻址 jar,本地仓库指向实时 file 路径,workspace 指向 target/classes,不拷贝 |
 | `jeno package [--uber] [--test-jar] [--main <class>]` | `target/dist/<name>-<version>.jar`;`--uber` 合并闭包输出 `...-uber.jar`;`--main` 只影响本 jar 的 MANIFEST,不影响 `bundle`/`run` 的 `[project].main`;`--test-jar` 先按 `jeno test` 的同一套编译与 `[test].include/exclude` 规则编译测试类,再在原生产物旁额外输出 `target/dist/<name>-<version>-tests.jar`(打包 `target/test-classes` 下的测试类与测试资源,无 `Main-Class`),与消费侧 `group:artifact:tests` 对称且不再需要手工 `javac`+`jar`。两种主 jar 都写显式目录条目,使 `ClassLoader.getResources("db/migration/")` 等资源目录扫描能发现资源 |
 | `jeno bundle [--toolchain]` | `target/dist/<name>-<version>/`(bin/<name>、bin/<name>.cmd、lib/、install.sh、uninstall.sh、SHA256SUMS)+ `.tar.gz`。需要 `[project].main`(缺失即报错);install.sh 的 JDK 要求取 `[java].version`,未声明则取构建 JDK major;安装前用 `sha256sum -c`/`shasum -a 256 -c` 校验 SHA256SUMS,lib/bin 经 staging 交换并保留 store/config;默认不带 toolchain,`--toolchain` 才把 `[toolchain].jars` 对应的锁工件写入 `lib/toolchain`;未在锁图中出现的 toolchain id 是错误 |
 | `jeno clean [--target (default) \| --dist]` | 默认整棵删 `target/`;`--dist` 只删 `target/dist/` 保留 classes;永不触碰 store |
@@ -624,7 +624,7 @@ verify = "jeno lock --check && jeno test && jeno package"
 - **项目锁**：写 `target/`/`jeno.lock` 的命令 `lock`、`build`、`test`、`clean`、`add`、`remove`、`package`、`bundle`、`publish`、`release` 共用一把项目锁；`publish`/`release` 的上传阶段也在锁内。
 - **`--help` / `-h`**:只在 `--` 之前，且除输出、offline、locked 等全局旗标外没有其他位置参数时生效;`jeno --help` 打印清单 exit 0。
 - **`run` 的旗标边界**:Jeno 的 `--module`/`--offline`/`--locked` 只在 target 之前生效;target 之后(或 `--` 之后)全部是程序参数。
-- **`--locked`**:命令前后均可;关闭 workspace 的本地 `target/classes` 替换,build/test/run/classpath/package/bundle/verify 只消费 `jeno.lock` + store,info/tree/why 隐藏 local 标记。
+- **`--locked`**:命令前后均可;关闭 workspace 的本地 `target/classes` 替换,build/test/run/classpath/package/bundle/verify 只消费 `jeno.lock` + store/本地仓库文件,info/tree/why 隐藏 local 标记。
 - **输出旗标**:`--json`/`--format=json`/`--format=text` 可写在命令前，也可写在命令自己的 flag 区域；命令后同时出现时 `--format=text` 优先，runner 会消费旗标，严格命令不会看到它们。
 
 ### 6.3 退出码
@@ -1015,8 +1015,8 @@ target/dist/<name>-<version>.tar.gz
 因此 parent/BOM 不在缓存时仍能解析；verify 不联网，只读锁行 metadata（本地行读实时文件）和
 store URL index 已缓存的 parent/BOM。v4 缺共享行 processor 事实时由 tree/verify 拒绝；verify
 缓存未命中或解析失败时标记 `unverified`（exit 1），绝不报 matches，也不会伪装成网络错误。
-v4 仍可读；v5 的本地仓库行删除 digest，重新打包本地 jar 不再扰动 lock。
-0.3.9 及更早的 jeno 读 v4/v5 会报 `lockfile version ... is newer than this jeno supports`。
+v4 仍可读；v5 的本地仓库行删除 digest，并要求本地仓库 source 使用 `file:` URL，重新打包本地 jar 不再扰动 lock。
+只支持 v4 的旧版 jeno（0.3.22 及更早）读 v5 会报 `lockfile version 5 is newer than this jeno supports`；0.3.9 及更早读 v4/v5 同理。
 
 **其他**:
 

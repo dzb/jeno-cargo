@@ -288,7 +288,7 @@ public final class InfoCommand implements Command {
             identity.put("classifier", classifier);
         }
         identity.put("version", artifact.version());
-        if (artifact.sha256() != null) {
+        if (artifact.hasDigest()) {
             identity.put("sha256", artifact.sha256());
         }
         if (artifact.metaSha256() != null) {
@@ -300,7 +300,7 @@ public final class InfoCommand implements Command {
         provenance.put("url", artifact.url());
         provenance.put("readableUrl", artifact.readableUrl(projectDir));
         repositoryFacts(provenance, artifact.source());
-        Path storedJar = artifact.sha256() != null
+        Path storedJar = artifact.hasDigest()
                 ? store.findByDigest(artifact.sha256(), ArtifactStore.Kind.JAR)
                 : localArtifactPath(artifact);
         JsonObject jar = JsonUtils.object();
@@ -456,7 +456,7 @@ public final class InfoCommand implements Command {
     }
 
     private Path localArtifactPath(LockedArtifact artifact) {
-        if (artifact.sha256() != null || !artifact.url().startsWith("file:")) {
+        if (artifact.hasDigest() || !artifact.url().startsWith("file:")) {
             return null;
         }
         Path path = ArtifactLocations.localPath(artifact.url(), projectDir);

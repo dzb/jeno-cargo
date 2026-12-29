@@ -2,6 +2,17 @@
 
 All notable changes to Jeno are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Lock v5 hardening: local-repository rows must omit `sha256`/`meta-sha256`
+  (digest fields or a local source without a `file:` URL are rejected), local
+  metadata reads bypass the content-addressed store, and `LockedArtifact`
+  digest naming is now `hasDigest()` to avoid colliding with override `pinned`.
+- `jeno verify` reports `workspace` and `localRepository` counts separately
+  (keeping `local` as their aggregate for compatibility).
+
 ## [0.3.23] - 2026-12-29
 
 ### Changed

@@ -502,13 +502,17 @@ Determinism does not depend on the host. `jeno.lock` pins **two** digests per
 remote artifact — the bytes and the metadata. A release asset can be deleted,
 replaced, or served from a different CDN; the lockfile still defines what is
 correct, and a mismatch is a hard failure. Local-directory artifacts are live
-path sources instead: v5 rows carry no digest, builds read the current file,
-and repackaging a local jar does not rewrite any consumer's lockfile. Use a
-remote repository when the lockfile must attest exact bytes.
+path sources instead: v5 rows must omit both digests and pair a local
+repository source with a `file:` URL (the reader rejects digest fields or a
+local source without a `file:` URL). Builds read the current file, local metadata is never
+copied into the store, and repackaging a local jar does not rewrite any
+consumer's lockfile. Use a remote repository when the lockfile must attest
+exact bytes.
 
-Lock format v5 builds on v4: it makes the native layout the default in the
-`source` field, adds `processor = true` for the `[build].processors` closure
-(scope stays independent), and omits digests for local-repository rows:
+Lock format v5 builds on v4: it omits digests for local-repository rows. (v3
+made the native layout the default in the `source` field and marked Maven
+explicitly; v4 added `processor = true` for the `[build].processors` closure,
+with scope staying independent.)
 
 ```toml
 source = "https://dzb.github.io/freeway/"       # Jeno layout
@@ -520,7 +524,9 @@ source = "maven:local:../maven-vendor"          # Maven layout, local transport
 v1/v2 lock files are migration-only input. v3/v4 locks remain readable: v3
 locks are usable when the project has no `[build].processors`, and v4 local
 rows keep their old digest-pinned behavior until relocked. The writer always
-emits v5 and the v5 file never contains `jeno:`. `jeno build`/`test` check only the
+emits v5 and the v5 file never contains `jeno:`. Older readers that only know
+v4 reject v5 with `lockfile version 5 is newer than this jeno supports`.
+`jeno build`/`test` check only the
 processor roots; `jeno tree`/`verify` validate the full processor closure.
 `tree` may fetch missing parent/BOM metadata; `verify` is offline and reads only
 locked rows plus the store's URL cache, reporting `unverified` (exit 1) rather

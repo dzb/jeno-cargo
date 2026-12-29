@@ -292,9 +292,10 @@ public final class ArtifactStore {
     }
 
     /**
-     * Every locked jar, verified byte-for-byte against its pinned sha256 —
-     * the shared pre-build/package gate (SPEC.md §4.2 #2). Throws with the
-     * next action when the store is missing a file or a copy drifted.
+     * Every locked jar: remote rows verified byte-for-byte against their
+     * pinned sha256, v5 local rows checked as live files — the shared
+     * pre-build/package gate (SPEC.md §4.2 #2). Throws with the next action
+     * when the store is missing a file, a copy drifted, or a local file is gone.
      */
     public Map<String, Path> verifiedJars(List<LockedArtifact> locked) {
         return verifiedJars(locked, artifact -> false,
@@ -321,7 +322,7 @@ public final class ArtifactStore {
             if (skip.test(artifact)) {
                 continue;
             }
-            if (artifact.sha256() == null) {
+            if (!artifact.hasDigest()) {
                 if (!artifact.url().startsWith("file:")) {
                     throw new StoreException("jeno.lock row " + artifact.id()
                             + " has no sha256 — run jeno lock");
@@ -412,8 +413,22 @@ public final class ArtifactStore {
         }
     }
 
-    /** The text at {@code url}, through the store. */
+    /**
+     * The text at {@code url}. Remote metadata goes through the store; a
+     * {@code file:} URL (local repository metadata) is read live from disk and
+     * never copied into the content-addressed store, matching v5 live local
+     * rows.
+     */
     public String readText(String url, Kind kind) {
+        if (url.startsWith("file:")) {
+            Path source = com.jujin.jeno.resolve.ArtifactLocations.localPath(
+                    url, com.jujin.jeno.resolve.ArtifactLocations.projectRoot());
+            try {
+                return Files.readString(source);
+            } catch (IOException e) {
+                throw new StoreException("cannot read " + url, e);
+            }
+        }
         try {
             Path file = ensure(url, kind);
             String cached = textCache.get(file);

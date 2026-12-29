@@ -12,6 +12,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -222,14 +223,18 @@ class StoreTest {
     void changingALocalFileIsNotMaskedByTheTextCache() throws Exception {
         Path local = temp.resolve("local.meta");
         Files.writeString(local, "first");
-        ArtifactStore store = new ArtifactStore(temp.resolve("text-cache-store"));
+        Path storeRoot = temp.resolve("text-cache-store");
+        ArtifactStore store = new ArtifactStore(storeRoot);
         String url = local.toUri().toString();
 
         assertEquals("first", store.readText(url, ArtifactStore.Kind.POM));
+        assertFalse(Files.exists(storeRoot),
+                "local metadata is read live, not copied into the store");
 
         Files.writeString(local, "second");
         assertEquals("second", store.readText(url, ArtifactStore.Kind.POM),
                 "local files are re-read and re-hashed; the cache is keyed by immutable store path");
+        assertFalse(Files.exists(storeRoot), "still no store write");
     }
 
     @Test

@@ -6,7 +6,8 @@
 # jeno's production surface) compiles against the Platform API; [toolchain]
 # below marks those jars as test-only for packaging, so they ship under
 # lib/toolchain/ instead of being merged into the launcher jar.
-# Every byte is sha256-pinned in jeno.lock.
+# Remote artifacts are sha256-pinned in jeno.lock; the local vendor repository
+# rows are live path sources and carry no digest in lock v5.
 [project]
 name = "jeno"
 group = "jujin8"

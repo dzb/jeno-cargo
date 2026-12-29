@@ -16,7 +16,7 @@ import com.jujin.jeno.resolve.Scope;
  * pre-{@code [deps-dev]} lockfiles read unchanged).
  *
  * <p>{@link #source()} is the normalized internal canonical spelling, not
- * necessarily the text in a v3 lock file. Lock v3 writes the Jeno layout
+ * necessarily the text in a v3+ lock file. Lock v3+ writes the Jeno layout
  * unmarked and Maven as {@code maven:...}; internally this field may use the
  * legacy {@code jeno:} spelling or the canonical {@code maven:} spelling so
  * in-process comparisons and resolver identities stay stable. Commands that
@@ -73,8 +73,8 @@ public record LockedArtifact(
         return url.startsWith("file:") || Repository.isLocalSource(source);
     }
 
-    /** Whether the lock pins this artifact's bytes with a sha256. */
-    public boolean pinned() {
+    /** Whether this row carries a sha256 digest (remote rows and v4-and-earlier local rows). */
+    public boolean hasDigest() {
         return sha256 != null;
     }
 

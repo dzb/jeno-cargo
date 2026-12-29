@@ -4,8 +4,9 @@ import com.jujin.jeno.pom.PomSource;
 import com.jujin.jeno.resolve.ArtifactLocations;
 
 /**
- * The Central-side metadata source: every pom comes from the store, which
- * downloads on demand and pins its sha256.
+ * The metadata source: remote poms are fetched through the store and pin
+ * their sha256 during resolution; local {@code file:} poms are read live from
+ * disk (lock v5 keeps local rows digest-free).
  */
 public final class StorePomSource implements PomSource {
 

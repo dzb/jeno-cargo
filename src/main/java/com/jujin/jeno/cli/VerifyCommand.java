@@ -28,11 +28,11 @@ import java.util.Map;
  * {@code jeno verify} — a local pre-release gate.
  *
  * <p>It answers the questions a lockfile cannot answer by itself: do the
- * declared requirements still match the pinned rows, are the bytes the lock
- * names actually in the content-addressed store, and is a locally produced
- * publish triple/bundle internally consistent? For projects with processors it
- * runs the full resolver from metadata already named by the lock. It never
- * downloads, writes, or contacts a repository.
+ * declared requirements still match the lock rows, are remote pinned bytes in
+ * the content-addressed store (and live local-repository files present), and
+ * is a locally produced publish triple/bundle internally consistent? For
+ * projects with processors it runs the full resolver from metadata already
+ * named by the lock. It never downloads, writes, or contacts a repository.
  */
 public final class VerifyCommand implements Command {
 
@@ -51,7 +51,7 @@ public final class VerifyCommand implements Command {
 
     @Override
     public String summary() {
-        return "verify direct declarations, store bytes, and any built release artifacts";
+        return "verify direct declarations, locked bytes, and any built release artifacts";
     }
 
     @Override
@@ -63,7 +63,7 @@ public final class VerifyCommand implements Command {
     public String help() {
         return """
                local only: it does not download, modify project files, or contact a
-               repository. It checks manifest/lock direct declarations, pinned store
+               repository. It checks manifest/lock direct declarations, remote store
                bytes, local-repository files, workspace replacements, the processor
                closure from locked metadata, and any target/dist publish triple or
                bundle SHA256SUMS.""";
@@ -480,26 +480,27 @@ public final class VerifyCommand implements Command {
         }
     }
 
-    /** The lock's jar and metadata digests must still be present and correct. */
+    /** Remote digests must still be present and correct; local rows must have live files. */
     private List<CheckResult> storeBytes(JenoProject project, List<LockedArtifact> locked,
                                          Path dir) {
         Substitutions substitutions = Substitutions.forProject(dir);
         List<CheckResult> checks = new ArrayList<>();
         int jars = 0;
         int metadata = 0;
-        int local = 0;
+        int workspace = 0;
+        int localRepository = 0;
         for (LockedArtifact artifact : locked) {
             Substitutions.Module module = substitutions.find(artifact.id());
             if (module != null) {
                 try {
                     substitutions.localClasses(module, artifact.version());
-                    local++;
+                    workspace++;
                 } catch (Substitutions.LocalException e) {
                     checks.add(CheckResult.failed("store.local", e.getMessage()));
                 }
                 continue;
             }
-            if (artifact.sha256() == null) {
+            if (!artifact.hasDigest()) {
                 if (!artifact.url().startsWith("file:")) {
                     checks.add(CheckResult.failed("store.jar-missing",
                             artifact.id() + "@" + artifact.version()
@@ -513,7 +514,7 @@ public final class VerifyCommand implements Command {
                             + ": local artifact " + localFile
                             + " is missing — rebuild or republish it"));
                 } else {
-                    local++;
+                    localRepository++;
                 }
                 continue;
             }
@@ -542,9 +543,15 @@ public final class VerifyCommand implements Command {
             JsonObject details = JsonUtils.object();
             details.put("jars", jars);
             details.put("metadata", metadata);
-            details.put("local", local);
+            // Keep the old aggregate field for consumers that only want the
+            // total, while naming the two distinct sources explicitly.
+            details.put("local", workspace + localRepository);
+            details.put("workspace", workspace);
+            details.put("localRepository", localRepository);
             checks.add(CheckResult.ok("store", "store bytes verified ("
-                    + jars + " jars, " + metadata + " metadata, " + local + " local)", details));
+                    + jars + " jars, " + metadata + " metadata, "
+                    + workspace + " workspace, "
+                    + localRepository + " local repository)", details));
         }
         return checks;
     }

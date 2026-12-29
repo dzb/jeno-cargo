@@ -227,7 +227,7 @@ class CommandCatalogTest {
         Map<String, Object> command = (Map<String, Object>) root.get("command");
         assertEquals("verify", command.get("name"));
         assertEquals("publish", command.get("category"));
-        assertEquals("verify direct declarations, store bytes, and any built release artifacts",
+        assertEquals("verify direct declarations, locked bytes, and any built release artifacts",
                 command.get("summary"));
         assertTrue(asArray(command.get("aliases")).isEmpty());
         assertEquals(false, command.get("interactive"));

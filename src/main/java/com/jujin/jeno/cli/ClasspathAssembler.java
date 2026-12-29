@@ -189,7 +189,8 @@ final class ClasspathAssembler {
 
     /**
      * The one place an artifact becomes a path on disk: a workspace module wins,
-     * otherwise the store copy. Nothing else knows how a classpath entry is found.
+     * then a digest-free local-repository file, otherwise the store copy.
+     * Nothing else knows how a classpath entry is found.
      *
      * @param tolerateMissing TEST skips jars the store lost (it always did);
      *                        every other mode fails with the next action

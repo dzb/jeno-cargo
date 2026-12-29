@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
  * Reads jeno.lock back into typed rows (SPEC.md §4). The schema is closed like
  * every jeno file: unknown keys in a row, a missing digest on a remote row, or
  * a depth below one are errors — a hand-edited lock is a bug to surface, not a
- * hint. Local-repository rows may omit both digests in v5.
+ * hint. In v5 a local-repository row must omit both digests and pair its
+ * local source with a {@code file:} URL.
  */
 public final class LockFileReader {
 
@@ -76,11 +77,26 @@ public final class LockFileReader {
             String source = normalizedSource(rawSource, lockVersion, id);
             String url = string(fields, "url");
             validateUrl(id, url);
-            boolean local = url.startsWith("file:") || Repository.isLocalSource(source);
+            boolean localSource = Repository.isLocalSource(source);
+            boolean localUrl = url.startsWith("file:");
+            if (lockVersion >= 5 && localSource && !localUrl) {
+                throw new StoreException("jeno.lock: row '" + id
+                        + "' has a local repository source but a non-file URL — use a file: URL"
+                        + " (got source '" + rawSource + "', url '" + url + "')");
+            }
+            // v4 and earlier kept local rows digest-pinned; v5 makes them live
+            // path sources, so digest presence must not silently change meaning.
+            boolean local = localSource || localUrl;
             String sha = fields.containsKey("sha256") ? string(fields, "sha256") : null;
             String metaSha = fields.containsKey("meta-sha256")
                     ? string(fields, "meta-sha256") : null;
-            if (sha == null) {
+            if (lockVersion >= 5 && local) {
+                if (sha != null || metaSha != null) {
+                    throw new StoreException("jeno.lock: local row '" + id
+                            + "' must omit sha256/meta-sha256 in lockfile version " + lockVersion
+                            + " — remove the digest field(s) or run jeno lock");
+                }
+            } else if (sha == null) {
                 if (!local) {
                     throw new StoreException("jeno.lock: sha256 for '" + id
                             + "' is missing — remote rows must be pinned");
@@ -201,8 +217,8 @@ public final class LockFileReader {
 
     /**
      * Keep the in-memory canonical source spelling stable for every command.
-     * v3's jeno-default grammar is normalized back to the internal
-     * {@code jeno:...} form. The lock file itself writes the v3 spelling, so
+     * v3+'s jeno-default grammar is normalized back to the internal
+     * {@code jeno:...} form. The lock file itself writes that spelling, so
      * this translation is confined to the reader; obsolete lock versions are
      * rejected rather than interpreted with a second grammar.
      */
@@ -218,7 +234,7 @@ public final class LockFileReader {
             return Repository.parseLockSource(source, lockVersion).declaration();
         } catch (IllegalArgumentException e) {
             throw new StoreException("jeno.lock: invalid source for '" + id + "': "
-                    + e.getMessage() + " (lockfile v3 uses jeno layout by default; "
+                    + e.getMessage() + " (lockfile v3+ uses jeno layout by default; "
                     + "write maven:<URL> for a Maven repository)");
         }
     }

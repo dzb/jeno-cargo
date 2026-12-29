@@ -29,7 +29,7 @@ jeno-0.1.0/
 |---|---|---|---|
 | Jeno 运行时 | JDK 25 + jeno.jar + freeway 闭包 | 发行目录 lib/ | 随发行携带 |
 | 生命周期工具链 | junit 平台等 | 发行目录 lib/toolchain/ | 随发行携带(离线可测) |
-| 用户工程依赖 | jeno.toml 声明的任何东西 | `jeno/store`(XDG cache) | 按需下载,sha256 钉定 |
+| 用户工程依赖 | jeno.toml 声明的任何东西 | `jeno/store`(XDG cache) / 本地仓库路径 | 远程按需下载并 sha256 钉定;本地路径源实时读取 |
 
 `jeno bundle` 由 Jeno 自己的 lockfile 组装发行目录(自举闭环:lock → build → bundle;精确布局见
 [SPEC.md](SPEC.md) §7)。
@@ -69,8 +69,8 @@ Jeno 又用严格可见性约束用户项目的依赖边界——**这个工具�
 | D4 | 冲突策略 = 语义感知 MVS(Go 式 + major 纪律) | 同 major 内取最大;**跨 major = 硬冲突报错**(Go 的 major 纪律翻译进单版本约束,防运行期 NoSuchMethodError)。central 物种 best-effort,非 semver 退回 max-wins。不用 Maven nearest-wins |
 | D5 | 深度预算 max-depth,默认硬错误 | 爆预算的错误信息 = 一次"依赖评审时刻",逼向零依赖/小依赖库(与 D-Freeway 哲学闭环) |
 | D6 | 严格可见性 = pnpm 精髓 | pnpm 的价值不是"扁平"而是"隔离":compile classpath 只有直接声明依赖,传递依赖只进 runtime classpath |
-| D7 | 内容寻址存储(XDG cache 下的 jeno/store),classpath 直指 store 文件 | 学 pnpm/Coursier:全机一份,免拷贝(Java 没有 node_modules 目录约束,反而更轻) |
-| D8 | lockfile 一等公民,sha256 双钉(artifact + 元数据) | release asset 可变,URL 不构成完整性承诺;代码与元数据分别钉死(go.sum 同时哈希 zip 与 go.mod 的先例) |
+| D7 | 内容寻址存储(XDG cache 下的 jeno/store),远程 classpath 直指 store 文件 | 学 pnpm/Coursier:全机一份,免拷贝(Java 没有 node_modules 目录约束,反而更轻);v5 本地仓库与 workspace 直指实时本地文件/classes |
+| D8 | lockfile 一等公民,远程工件 sha256 双钉(artifact + 元数据) | release asset 可变,URL 不构成完整性承诺;代码与元数据分别钉死(go.sum 同时哈希 zip 与 go.mod 的先例);本地路径源是可变开发输入,不钉 digest |
 | D9 | 发布去中心化,GitHub Releases 为一等后端 | Maven 发布链(Nexus/Sonatype/GPG)劝退个人开发者;GitHub 人人都有。owner/repo 即命名空间,无需 group |
 | D10 | 内置零依赖测试 runner | node:test 先例:注解 + 反射几百行,不引 JUnit,与零依赖自洽 |
 | D11 | 架构 = JDK + Freeway(FreewayApp/SubModule/IoC/EventBus/HttpModule/ScopedCache/Defer) | Maven 用 Plexus 组装自己的先例;硬 dogfood,顺手成为 Freeway 能力的验收工程 |
@@ -91,7 +91,7 @@ Jeno 又用严格可见性约束用户项目的依赖边界——**这个工具�
 | D26 | 依赖身份的 canonical source 必须一致 | 同一 id 从不同仓库/GitHub/URL 进入是硬冲突;同一来源用两个 alias 也是硬冲突,禁止第一个来源静默获胜 |
 | D27 | 依赖节统一 deps 前缀,限定词后置 | `[deps]`、`[deps-dev]`、`[deps-api]` 的思维链都是“这是依赖,再说明是哪类依赖”; dot 不再用于依赖节,旧 `[deps.<repo>]` / `[deps-dev.<repo>]` 分组表已移除,避免 `deps` 后面出现两套修饰语法。旧 `[dev-deps]` 直接给迁移错误,不做双名兼容 |
 | D28 | named Jeno repository 使用 per-artifact `index.jeno.toml` | index 只做 add/outdated 的版本发现,由发布流程更新;它不进入 lock、不存 jar/sha、索引缺失时 build/lock 不受影响。全局跨仓库搜索仍是独立 catalog |
-| D29 | `--locked` 关闭 workspace 本地替换 | workspace 的本地 classes 是开发态便利,不能作为发布证据。`--locked` 让 build/test/run/classpath/package/bundle/verify 只消费 `jeno.lock` + store,并让 info/tree/why 不再显示 local 替换,但仍保留 workspace 的拓扑编排;不改变 lock,不引入第二套发布模型 |
+| D29 | `--locked` 关闭 workspace 本地替换 | workspace 的本地 classes 是开发态便利,不能作为发布证据。`--locked` 让 build/test/run/classpath/package/bundle/verify 只消费 `jeno.lock` + store/本地仓库文件,并让 info/tree/why 不再显示 local 替换,但仍保留 workspace 的拓扑编排;不改变 lock,不引入第二套发布模型 |
 | D30 | publish/release 接受 declared repository name,明文 token opt-in 绑定仓库 | target 先按 `[repos.<name>]` 解析再按 URL 解析,因此 `jeno publish mine` 能携带仓库的 `insecure = true` 策略;该布尔是写入策略,不进入 lock source。这样不把全局环境变量扩大成所有上传的默认豁免,也避免让用户在命令行重复 URL 与信任决策 |
 | D31 | tree/why 保留路径兼容字段并增加 API 边事实 | artifact 级 `api` 无法回答“哪条引用边导出了它”。`ResolvedGraph` 增加 `apiEdges`,但 tree 的 `children` 与 why 的 `paths` 不改形状;另加 `apiChildren`/`pathEdges`,人类输出用 `api`/`--api->` 标记。这样既不破坏 agent 的既有解析,也让 API 边可审计 |
 | D32 | descriptor 支持 absolute native source | 裸名+版本只表示当前 descriptor 所在仓库的 sibling;跨 Jeno 仓库的 native 依赖必须能写成绝对 source,否则只能把所有依赖复制到同一 vendor。采用 `https://<jeno-base>/@<version>`:key 是 native coordinate(`group/name` 或裸名),URL 是 repository base,末尾 `@` 后是 semver。它是 artifact 事实,不是 `[repos]` 规则;manifest alias 仍保留为用户书写便利,publish 时解析成 canonical source。lock 的 `source` 字段保持不变 |
@@ -185,7 +185,7 @@ Central 的元数据是 `pom.xml`;要拖库就绕不开它。Jeno 把 XML 当作
 - store 按 sha256 内容寻址存 jar,全机一份
 - **项目锁**:同一项目同时只允许一个写命令。锁文件在 `${XDG_STATE_HOME:-~/.local/state}/jeno/locks/<sha256(real path)>.lock`(不在项目里——`clean` 会删 `target/`),同 JVM 内先排 `ReentrantLock` 队列再取 OS 文件锁。持锁命令:`lock`、`build`、`test`、`clean`、`add`、`remove`、`package`、`bundle`、`publish`、`release`;只读命令(`run`/`tree`/`why`/`info`)不参与,`info --source` 写的是 sources 目录(XDG cache)而非项目树,也不参与
 - URL→digest 索引以**锁里的 url 原样**为 key:相对 `file:` 行因此能跨 checkout 命中,`--offline` 在搬迁后的目录里仍然可用
-- classpath 直接指向 store 内文件,**不拷贝、不链接**(Java 无 node_modules 式目录约束)
+- 远程 classpath 直接指向 store 内文件;本地仓库行指向实时本地文件;workspace 指向模块 classes;**不拷贝、不链接**(Java 无 node_modules 式目录约束)
 - store 目录只读(555)+ 下载用文件锁保证并发安全(吸收自 Go module cache:防工具误改 jar)
 
 ### 6.2 jeno.lock(正式定义见 [SPEC.md](SPEC.md) §4)
@@ -193,7 +193,7 @@ Central 的元数据是 `pom.xml`;要拖库就绕不开它。Jeno 把 XML 当作
 锁是生成物,不是手写配置;结构、字段与不变式只在 SPEC。这里的理由只有三条:
 
 - `local:` 来源的 `url` 写为**相对项目根的** `file:…` 形式,包括项目根之外的 `file:../vendor/…`;只有跨文件系统/跨盘路径才退回绝对 `file:///…`。读取时按项目根展开——锁不再绑定某个 checkout 的绝对路径,同一 fixture 在两个目录锁出的字节一致
-- sha256 + meta-sha256 双钉(artifact 与元数据),每次下载核对,任一不匹配即失败
+- 远程工件 sha256 + meta-sha256 双钉(artifact 与元数据),每次下载核对,任一不匹配即失败;v5 本地仓库行是活动路径源,不写 digest
 - Central artifact 优先用其自带 `.sha256`,缺失则现算并钉死
 - lock 存在且与 jeno.toml 一致 → 直接采用,不重新解析;`jeno lock` 本身总是重解,`--check` 只比较——"锁是权威"和"锁总是可重建"必须同时成立
 
@@ -229,7 +229,7 @@ Jeno 不写 POM(见 D15)。
 
 ### 7.4 安全底线
 
-- sha256 双钉由锁持有,每次下载核对(SPEC §4.2);release asset 可变也不影响字节确定性
+- 远程工件 sha256 双钉由锁持有,每次下载核对(SPEC §4.2);release asset 可变也不影响字节确定性。v5 本地仓库行实时读取,不参与这项完整性承诺
 - URL 依赖仅允许 https;本地自举走 Jeno 默认的 `local:` 声明,不靠 HTTP 降级
 - 仓库的**读**与**发布**是两条不同的信任线:Maven 仓库可以读,发布只写 Jeno 布局,避免生成一份
   Jeno 自己读不回来的产物
@@ -323,6 +323,6 @@ Q5(JDK 只校验不管理,`jeno jdk` 取消)、Q6(daemon = M6)、Q7(token 环境
 
 - **只吸收能让 Jeno 变少的东西**:更少的命令、更少的配置面、更少的隐式行为。
 - **明确不吸收**:Maven profiles(配置面泛滥)、插件生态(零插件是身份)、npm 式版本范围
-  (精确钉定 + 锁双钉是供应链优势)。
+  (远程精确钉定 + 锁双钉是供应链优势)。
 - **排期按"缺口"而不是"别人有"**:workspace、audit、可复现发行物都已完成;剩余的
   API 兼容检查、workspace 依赖继承、publish --dry-run 各自是独立行为单。

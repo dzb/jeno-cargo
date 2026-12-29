@@ -243,7 +243,7 @@ final class Substitutions {
         if (module != null) {
             return localClasses(module, artifact.version());
         }
-        if (artifact.sha256() == null) {
+        if (!artifact.hasDigest()) {
             if (!artifact.url().startsWith("file:")) {
                 throw new LocalException(artifact.id() + "@" + artifact.version()
                         + " has no sha256 in jeno.lock — run jeno lock");

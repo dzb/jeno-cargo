@@ -48,7 +48,7 @@ final class LockedPomSource implements PomSource {
         }
         String url = ArtifactLocations.mavenFile(
                 repositoryBase, groupId, artifactId, version, "pom");
-        if (row != null && row.sha256() == null && row.isLocal()
+        if (row != null && !row.hasDigest() && row.isLocal()
                 && url.startsWith("file:")) {
             return readLocal(ArtifactLocations.localPath(
                     url, ArtifactLocations.projectRoot()), coordinate);

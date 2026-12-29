@@ -34,6 +34,15 @@ v3 锁需要在发布分支上跑一次 `jeno lock`；release commit 会更新�
 0.3.9 及更早的 jeno 读 v4 会报 `lockfile version 4 is newer than this jeno supports`。
 没有 `[build].processors` 的 v3 锁仍可读；有 processors 的 v3 锁在 build/test 前必须重锁。
 
+## lock v5 兼容性（0.3.23）
+
+0.3.23 的 lock 格式升到 v5：本地仓库行（`local:` / `maven:local:`）不再写
+`sha256` / `meta-sha256`，build 直接读取当前本地文件，重新打包本地 jar 不再扰动
+`jeno.lock`。v4 及更早锁仍可读；其中带 digest 的本地行继续按旧钉定语义处理，
+`jeno lock` 后升级为 v5 的无 digest 本地行。只支持 v4 的旧版 jeno（0.3.22 及更早）
+读 v5 会报 `lockfile version 5 is newer than this jeno supports`。发布分支必须跑一次
+`jeno lock` 更新仓库自己的 `jeno.lock`。
+
 ## 版本模型：人决定，写一处
 
 | 层 | 谁管 | 在哪 |

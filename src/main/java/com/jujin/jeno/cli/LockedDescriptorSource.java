@@ -25,7 +25,7 @@ final class LockedDescriptorSource implements DescriptorSource {
         this.store = store;
         for (LockedArtifact row : locked) {
             if (row.metaSha256() == null) {
-                if (row.sha256() == null && row.isLocal()) {
+                if (!row.hasDigest() && row.isLocal()) {
                     String key = descriptorKey(row.url());
                     if (key.startsWith("file:")) {
                         localFiles.putIfAbsent(key, ArtifactLocations.localPath(
