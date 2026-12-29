@@ -12,7 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * POMs already pinned by the lock, read by digest from the store.
+ * POMs already pinned by the lock, read by digest from the store (local v5
+ * rows are read live from their repository directory).
  *
  * <p>This is not a resolver or a metadata fallback: it exists so {@code verify}
  * can run the full resolver without violating its network=NEVER contract. A
@@ -47,6 +48,11 @@ final class LockedPomSource implements PomSource {
         }
         String url = ArtifactLocations.mavenFile(
                 repositoryBase, groupId, artifactId, version, "pom");
+        if (row != null && row.sha256() == null && row.isLocal()
+                && url.startsWith("file:")) {
+            return readLocal(ArtifactLocations.localPath(
+                    url, ArtifactLocations.projectRoot()), coordinate);
+        }
         byte[] cached = store.readBytesIfCached(url, ArtifactStore.Kind.POM);
         if (cached != null) {
             return new String(cached, java.nio.charset.StandardCharsets.UTF_8);
@@ -54,6 +60,15 @@ final class LockedPomSource implements PomSource {
         throw new LockedMetadataUnavailable("locked metadata for " + coordinate
                 + " is not cached — run jeno lock with network (or jeno tree) to populate it");
 
+    }
+
+    private static String readLocal(Path file, String coordinate) {
+        try {
+            return Files.readString(file);
+        } catch (java.io.IOException e) {
+            throw new LockedMetadataUnavailable("local metadata for " + coordinate
+                    + " is missing at " + file + " — rebuild or republish it");
+        }
     }
 
     private static String readVerified(Path file, String expectedDigest, String what) {

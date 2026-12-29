@@ -1,14 +1,19 @@
 package com.jujin.jeno.store;
 
+import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.resolve.Scope;
 
 /**
  * One row of jeno.lock: the resolution facts the build runs on — identity,
- * origin, the pinned bytes (SPEC.md §4). {@code metaSha256} is null for bare
- * URL leaves, which have no metadata; {@code scope} is {@link Scope#MAIN}
- * for production artifacts and {@link Scope#DEV} for test-only ones (the
- * lockfile writes {@code scope = "dev"} only for DEV rows — an absent scope
- * is MAIN, so pre-{@code [deps-dev]} lockfiles read unchanged).
+ * origin, and the pinned bytes (SPEC.md §4). {@code sha256} may be null for a
+ * {@code local:} repository row written by lockfile v5+: local repositories
+ * are live path sources, so their bytes are read at build time instead of
+ * being pinned in a tracked lockfile. {@code metaSha256} is null for those
+ * same local rows and for bare URL leaves, which have no metadata;
+ * {@code scope} is {@link Scope#MAIN} for production artifacts and
+ * {@link Scope#DEV} for test-only ones (the lockfile writes
+ * {@code scope = "dev"} only for DEV rows — an absent scope is MAIN, so
+ * pre-{@code [deps-dev]} lockfiles read unchanged).
  *
  * <p>{@link #source()} is the normalized internal canonical spelling, not
  * necessarily the text in a v3 lock file. Lock v3 writes the Jeno layout
@@ -61,6 +66,16 @@ public record LockedArtifact(
     /** Whether this artifact belongs on a production classpath. */
     public boolean isMain() {
         return scope == Scope.MAIN;
+    }
+
+    /** Whether this row names a local directory repository (Jeno or Maven layout). */
+    public boolean isLocal() {
+        return url.startsWith("file:") || Repository.isLocalSource(source);
+    }
+
+    /** Whether the lock pins this artifact's bytes with a sha256. */
+    public boolean pinned() {
+        return sha256 != null;
     }
 
     /**

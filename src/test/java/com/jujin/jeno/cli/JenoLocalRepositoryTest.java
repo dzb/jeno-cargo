@@ -2,6 +2,7 @@ package com.jujin.jeno.cli;
 
 import com.jujin.jeno.project.ProjectException;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockFileReader;
 import com.jujin.jeno.store.LockedArtifact;
@@ -77,8 +78,40 @@ class JenoLocalRepositoryTest {
                         .contains("source = \"local:../vendor\""),
                 "the lock file itself uses the v3 default-jeno spelling");
         assertTrue(lib.url().contains("/vendor/lib/1.0.0/lib-1.0.0.jar"), lib.url());
-        assertTrue(Files.exists(store.findByDigest(lib.sha256(), ArtifactStore.Kind.JAR)),
-                "the jar was read from the directory, not the network");
+        assertEquals(null, lib.sha256(), "local rows are not digest-pinned in v5");
+        assertEquals(null, lib.metaSha256(), "local metadata is live too");
+        assertTrue(Files.isRegularFile(
+                ArtifactLocations.localPath(lib.url(), project)),
+                "the jar is read from the directory, not the network");
+    }
+
+    @Test
+    void repackagingALocalJarDoesNotRewriteTheConsumerLock() throws Exception {
+        Path vendor = root.resolve("vendor");
+        publishArtifact(vendor, "lib", "1.0.0", "first-build-bytes");
+        Path project = project("proj", """
+            [repos.cascade]
+            url = "../vendor"
+
+            [deps]
+            "lib" = "cascade:1.0.0"
+            """);
+        ArtifactLocations.useProjectRoot(project);
+
+        locks.refresh(project);
+        String before = Files.readString(project.resolve("jeno.lock"));
+
+        // Same coordinate, different jar bytes (timestamps/order/machine churn).
+        publishArtifact(vendor, "lib", "1.0.0", "second-build-bytes");
+        locks.refresh(project);
+
+        assertEquals(before, Files.readString(project.resolve("jeno.lock")),
+                "repackaging a local repository jar must not churn jeno.lock");
+        Result check = run(new LockCommand(locks, project), "--check");
+        assertEquals(0, check.exit(), check.out() + check.err());
+        assertTrue(Files.readString(project.resolve("jeno.lock"))
+                        .contains("# jeno-lockfile-version: 5"),
+                "the lock is migrated to the digest-free local format");
     }
 
     @Test
@@ -191,10 +224,10 @@ class JenoLocalRepositoryTest {
         LockedArtifact fromB = only(mb);
         assertEquals("file:../vendor/lib/1.0.0/lib-1.0.0.jar", fromA.url());
         assertEquals("file:../vendor/lib/2.0.0/lib-2.0.0.jar", fromB.url());
-        assertEquals(Files.readString(a.resolve("vendor/lib/1.0.0/lib-1.0.0.sha256")).strip(),
-                fromA.sha256());
-        assertEquals(Files.readString(b.resolve("vendor/lib/2.0.0/lib-2.0.0.sha256")).strip(),
-                fromB.sha256());
+        assertEquals(null, fromA.sha256(), "module-local rows stay digest-free");
+        assertEquals(null, fromB.sha256(), "module-local rows stay digest-free");
+        assertTrue(Files.isRegularFile(ArtifactLocations.localPath(fromA.url(), ma)));
+        assertTrue(Files.isRegularFile(ArtifactLocations.localPath(fromB.url(), mb)));
     }
 
     @Test

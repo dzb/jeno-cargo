@@ -200,7 +200,7 @@ exposing a raw linkage error.
 ```bash
 jeno init                      # skeleton jeno.toml
 jeno add "org.slf4j:slf4j-api" 2.0.18
-jeno lock                      # resolve, download into ${XDG_CACHE_HOME:-~/.cache}/jeno/store, pin sha256
+jeno lock                      # resolve, download into ${XDG_CACHE_HOME:-~/.cache}/jeno/store, pin remote sha256
 jeno build                     # javac against declared deps only (resources-only modules copy too)
 jeno test                      # forked JVM: @JenoTest + JUnit Jupiter
 jeno run com.example.App
@@ -466,8 +466,9 @@ jeno verify
 ```
 
 It checks that every direct declaration still matches `jeno.lock`, that the
-lock's jar and metadata bytes are still present and hash-correct in the store,
-and that a complete `target/dist` publish triple or bundle `SHA256SUMS` is
+lock's remote jar and metadata bytes are still present and hash-correct in the
+store (local-repository rows only need their live file to exist), and that a
+complete `target/dist` publish triple or bundle `SHA256SUMS` is
 internally consistent (a package-only jar is skipped as not prepared; a partial
 triple or a bundle directory without `SHA256SUMS` still fails). It never
 resolves, downloads or modifies project files.
@@ -498,12 +499,16 @@ add a machine-level `mirrors.toml` mapping for that source as described above;
 no account migration and no re-publishing under a new namespace are required.
 
 Determinism does not depend on the host. `jeno.lock` pins **two** digests per
-artifact — the bytes and the metadata. A release asset can be deleted,
+remote artifact — the bytes and the metadata. A release asset can be deleted,
 replaced, or served from a different CDN; the lockfile still defines what is
-correct, and a mismatch is a hard failure.
+correct, and a mismatch is a hard failure. Local-directory artifacts are live
+path sources instead: v5 rows carry no digest, builds read the current file,
+and repackaging a local jar does not rewrite any consumer's lockfile. Use a
+remote repository when the lockfile must attest exact bytes.
 
-Lock format v4 makes the native layout the default in the `source` field and adds
-`processor = true` for the `[build].processors` closure (scope stays independent):
+Lock format v5 builds on v4: it makes the native layout the default in the
+`source` field, adds `processor = true` for the `[build].processors` closure
+(scope stays independent), and omits digests for local-repository rows:
 
 ```toml
 source = "https://dzb.github.io/freeway/"       # Jeno layout
@@ -512,10 +517,10 @@ source = "maven:https://nexus.corp/repository/" # Maven layout
 source = "maven:local:../maven-vendor"          # Maven layout, local transport
 ```
 
-v1/v2 lock files are migration-only input. v3 locks remain readable and are
-usable when the project has no `[build].processors`; they lack the processor
-closure, so a v3 lock with processors must be refreshed. The writer always emits
-v4 and the v4 file never contains `jeno:`. `jeno build`/`test` check only the
+v1/v2 lock files are migration-only input. v3/v4 locks remain readable: v3
+locks are usable when the project has no `[build].processors`, and v4 local
+rows keep their old digest-pinned behavior until relocked. The writer always
+emits v5 and the v5 file never contains `jeno:`. `jeno build`/`test` check only the
 processor roots; `jeno tree`/`verify` validate the full processor closure.
 `tree` may fetch missing parent/BOM metadata; `verify` is offline and reads only
 locked rows plus the store's URL cache, reporting `unverified` (exit 1) rather
@@ -771,7 +776,8 @@ and exit code belong to the child program. `jeno --json run ...` returns a
 structured `JSON_UNSUPPORTED` error; `jeno run app --json` passes `--json` to the
 program because everything after the target is the program's.
 
-`jeno info --json` is the consumer-facing artifact export:
+`jeno info --json` is the consumer-facing artifact export (local-repository rows
+omit `sha256`/`metaSha256` because their files are live):
 
 ```json
 {

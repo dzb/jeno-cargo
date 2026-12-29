@@ -52,6 +52,47 @@ class VerifyCommandTest {
     }
 
     @Test
+    void aLocalRepositoryArtifactIsVerifiedAtItsLivePath() throws Exception {
+        Path project = Files.createDirectories(root.resolve("local-project"));
+        Path jar = project.resolve("vendor/com/example/lib/1.0.0/lib-1.0.0.jar");
+        Files.createDirectories(jar.getParent());
+        Files.writeString(jar, "local-jar");
+        Files.writeString(project.resolve("jeno.toml"), """
+                [project]
+                name = "demo"
+                version = "0.1.0"
+
+                [repos.vendor]
+                type = "maven"
+                url = "vendor"
+
+                [deps]
+                "com.example:lib" = "vendor:1.0.0"
+                """);
+        Files.writeString(project.resolve("jeno.lock"), """
+                # jeno-lockfile-version: 5
+                [[artifacts]]
+                id = "com.example:lib"
+                version = "1.0.0"
+                source = "maven:local:vendor"
+                url = "file:vendor/com/example/lib/1.0.0/lib-1.0.0.jar"
+                depth = 1
+                """);
+        ArtifactStore localStore = new ArtifactStore(root.resolve("store-local"));
+
+        Result ok = verifyAt(localStore, project);
+        assertEquals(0, ok.exit(), ok.out() + ok.err());
+        assertTrue(ok.out().contains("store bytes verified (0 jars, 0 metadata, 1 local)"),
+                ok.out());
+
+        Files.delete(jar);
+        Result missing = verifyAt(localStore, project);
+        assertEquals(1, missing.exit());
+        assertTrue(missing.out().contains("local artifact")
+                        && missing.out().contains("is missing"), missing.out());
+    }
+
+    @Test
     void aMissingStoreJarFailsWithTheNextAction() throws Exception {
         Fixture fixture = fixture("1.0.0", false);
 

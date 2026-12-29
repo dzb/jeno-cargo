@@ -4,15 +4,17 @@ import com.jujin.jeno.project.Repository;
 
 /**
  * jeno.lock as text (SPEC.md §4): one {@code [[artifacts]]} row per artifact,
- * sorted by id, each pinned by its own sha256 and its metadata's sha256 —
- * release assets are mutable, so the bytes live in the lockfile, not the
- * URL. The digests come from a {@link DigestSource}; M3's download client
+ * sorted by id. Remote rows are each pinned by their own sha256 and their
+ * metadata's sha256 — release assets are mutable, so the bytes live in the
+ * lockfile, not the URL. Local-repository rows are live path sources and carry
+ * no digest in v5, so repackaging a vendored jar cannot churn every consumer's
+ * lockfile. The digests come from a {@link DigestSource}; M3's download client
  * computes them from the fetched bytes, tests stub them.
  */
 public final class LockFile {
 
     /** Bump when a lock row or its semantics changes incompatibly. */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     private LockFile() {}
 
@@ -27,10 +29,15 @@ public final class LockFile {
             out.append("source = ").append(string(
                     Repository.lockSourceFor(artifact.source()))).append('\n');
             out.append("url = ").append(string(artifact.jarUrl())).append('\n');
-            out.append("sha256 = ").append(string(digests.sha256(artifact.jarUrl()))).append('\n');
-            if (artifact.metadataUrl() != null) {
-                out.append("meta-sha256 = ")
-                        .append(string(digests.sha256(artifact.metadataUrl()))).append('\n');
+            boolean local = Repository.isLocalSource(artifact.source())
+                    || artifact.jarUrl().startsWith("file:");
+            if (!local) {
+                out.append("sha256 = ")
+                        .append(string(digests.sha256(artifact.jarUrl()))).append('\n');
+                if (artifact.metadataUrl() != null) {
+                    out.append("meta-sha256 = ")
+                            .append(string(digests.sha256(artifact.metadataUrl()))).append('\n');
+                }
             }
             out.append("depth = ").append(artifact.depth()).append('\n');
             if (artifact.scope() == Scope.DEV) {

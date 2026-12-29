@@ -13,8 +13,9 @@ import java.util.regex.Pattern;
 
 /**
  * Reads jeno.lock back into typed rows (SPEC.md §4). The schema is closed like
- * every jeno file: unknown keys in a row, a missing digest, or a depth below
- * one are errors — a hand-edited lock is a bug to surface, not a hint.
+ * every jeno file: unknown keys in a row, a missing digest on a remote row, or
+ * a depth below one are errors — a hand-edited lock is a bug to surface, not a
+ * hint. Local-repository rows may omit both digests in v5.
  */
 public final class LockFileReader {
 
@@ -71,22 +72,35 @@ public final class LockFileReader {
                         + "read) — give '" + fields.get("id") + "' a release jar URL or a "
                         + "[repos] entry in jeno.toml, then run jeno lock");
             }
-            String source = normalizedSource(rawSource, lockVersion, string(fields, "id"));
+            String id = string(fields, "id");
+            String source = normalizedSource(rawSource, lockVersion, id);
+            String url = string(fields, "url");
+            validateUrl(id, url);
+            boolean local = url.startsWith("file:") || Repository.isLocalSource(source);
+            String sha = fields.containsKey("sha256") ? string(fields, "sha256") : null;
+            String metaSha = fields.containsKey("meta-sha256")
+                    ? string(fields, "meta-sha256") : null;
+            if (sha == null) {
+                if (!local) {
+                    throw new StoreException("jeno.lock: sha256 for '" + id
+                            + "' is missing — remote rows must be pinned");
+                }
+                if (lockVersion < 5) {
+                    throw new StoreException("jeno.lock: sha256 for '" + id
+                            + "' is required in lockfile version " + lockVersion
+                            + " — run jeno lock with this jeno to migrate");
+                }
+            } else if (!HEX64.matcher(sha).matches()) {
+                throw new StoreException("jeno.lock: sha256 for '" + id
+                        + "' is not 64 hex characters");
+            }
+            if (metaSha != null && !HEX64.matcher(metaSha).matches()) {
+                throw new StoreException("jeno.lock: meta-sha256 for '" + id
+                        + "' is not 64 hex characters");
+            }
             LockedArtifact artifact = new LockedArtifact(
-                    string(fields, "id"), string(fields, "version"), source,
-                    string(fields, "url"), string(fields, "sha256"),
-                    fields.containsKey("meta-sha256") ? string(fields, "meta-sha256") : null,
+                    id, string(fields, "version"), source, url, sha, metaSha,
                     depth(fields), scope(fields), api(fields), processor(fields));
-            validateUrl(artifact.id(), artifact.url());
-            if (!HEX64.matcher(artifact.sha256()).matches()) {
-                throw new StoreException("jeno.lock: sha256 for '" + artifact.id()
-                        + "' is not 64 hex characters");
-            }
-            if (artifact.metaSha256() != null
-                    && !HEX64.matcher(artifact.metaSha256()).matches()) {
-                throw new StoreException("jeno.lock: meta-sha256 for '" + artifact.id()
-                        + "' is not 64 hex characters");
-            }
             if (artifact.id().contains("\\")
                     || artifact.id().chars().anyMatch(Character::isISOControl)
                     || artifact.version().contains("/") || artifact.version().contains("\\")

@@ -2,6 +2,7 @@ package com.jujin.jeno.cli;
 
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockFileReader;
 import com.jujin.jeno.store.LockedArtifact;
@@ -185,9 +186,9 @@ class ClasspathAssemblerTest {
         assertEquals(2, compile.size(), "the direct MAIN jar plus the API-marked jar");
         assertEquals(2, exportMain.size() - 1,
                 "main classes plus the direct and API-marked jars");
-        assertTrue(compile.stream().anyMatch(path -> path.equals(store.findByDigest(
-                        donor.sha256(), ArtifactStore.Kind.JAR).toString())),
-                "the API row resolves through the same content-addressed artifact: " + compile);
+        assertTrue(compile.stream().anyMatch(path -> path.equals(
+                        ArtifactLocations.localPath(donor.url(), dir).toString())),
+                "the API row resolves through the same local artifact: " + compile);
     }
 
     @Test

@@ -251,7 +251,7 @@ public final class PackageCommand implements Command {
             LockedDeclarations.require(project, locked);
             substitutions = Substitutions.forProject(projectDir);
             jars = store.verifiedJars(locked,
-                    artifact -> substitutions.find(artifact.id()) != null);
+                    artifact -> substitutions.find(artifact.id()) != null, projectDir);
         } catch (IOException | RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;

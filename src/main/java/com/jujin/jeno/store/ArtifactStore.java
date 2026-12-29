@@ -31,8 +31,8 @@ import java.util.Set;
  *
  * <p>Downloads are the JDK's own {@link HttpClient} for https and private-network http URLs;
  * {@code file://} URLs (a {@code local:} repository) are read straight from
- * disk — the copy through the store still pins the sha256, so a local
- * bootstrap is exactly as tamper-evident as a remote one.
+ * disk. Remote lock rows still pin their bytes through the store; local v5
+ * rows are live path sources and deliberately carry no lock digest.
  */
 public final class ArtifactStore {
 
@@ -297,7 +297,8 @@ public final class ArtifactStore {
      * next action when the store is missing a file or a copy drifted.
      */
     public Map<String, Path> verifiedJars(List<LockedArtifact> locked) {
-        return verifiedJars(locked, artifact -> false);
+        return verifiedJars(locked, artifact -> false,
+                com.jujin.jeno.resolve.ArtifactLocations.projectRoot());
     }
 
     /**
@@ -307,9 +308,32 @@ public final class ArtifactStore {
      */
     public Map<String, Path> verifiedJars(List<LockedArtifact> locked,
                                           java.util.function.Predicate<LockedArtifact> skip) {
+        return verifiedJars(locked, skip,
+                com.jujin.jeno.resolve.ArtifactLocations.projectRoot());
+    }
+
+    /** Same, with the module root that relative {@code file:} rows resolve against. */
+    public Map<String, Path> verifiedJars(List<LockedArtifact> locked,
+                                          java.util.function.Predicate<LockedArtifact> skip,
+                                          Path projectRoot) {
         Map<String, Path> jars = new LinkedHashMap<>();
         for (LockedArtifact artifact : locked) {
             if (skip.test(artifact)) {
+                continue;
+            }
+            if (artifact.sha256() == null) {
+                if (!artifact.url().startsWith("file:")) {
+                    throw new StoreException("jeno.lock row " + artifact.id()
+                            + " has no sha256 — run jeno lock");
+                }
+                Path local = com.jujin.jeno.resolve.ArtifactLocations.localPath(
+                        artifact.url(), projectRoot);
+                if (!Files.isRegularFile(local)) {
+                    throw new StoreException(artifact.id() + "@" + artifact.version()
+                            + " local artifact " + local
+                            + " is missing — rebuild or republish it");
+                }
+                jars.put(artifact.id(), local);
                 continue;
             }
             Path jar = findByDigest(artifact.sha256(), Kind.JAR);

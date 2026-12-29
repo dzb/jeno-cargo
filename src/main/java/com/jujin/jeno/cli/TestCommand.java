@@ -608,7 +608,7 @@ public final class TestCommand implements Command {
             if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR
                     || artifact.processor()) {
                 paths.add(ClasspathAssembler.artifactPath(
-                        artifact, store, local, false).toString());
+                        artifact, store, local, false, projectDir).toString());
             }
         }
         return paths;

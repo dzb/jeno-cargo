@@ -173,6 +173,52 @@ class InfoCommandTest {
     }
 
     @Test
+    void localRepositoryInfoShowsLiveMetadataWithoutDigests(@TempDir Path storeDir)
+            throws Exception {
+        Path artifactDir = Files.createDirectories(dir.resolve("vendor/widget/1.2.0"));
+        Files.writeString(artifactDir.resolve("widget-1.2.0.jeno.toml"), """
+            [project]
+            name = "widget"
+            version = "1.2.0"
+            summary = "A live local widget"
+            license = "Apache-2.0"
+            """);
+        Files.writeString(artifactDir.resolve("widget-1.2.0.jar"), "live-jar");
+        Files.writeString(dir.resolve("jeno.lock"), """
+            # jeno-lockfile-version: 5
+            [[artifacts]]
+            id = "widget"
+            version = "1.2.0"
+            source = "local:vendor"
+            url = "file:vendor/widget/1.2.0/widget-1.2.0.jar"
+            depth = 1
+            """);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        int exit;
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+            exit = new InfoCommand(new ArtifactStore(storeDir), dir)
+                    .execute(List.of("widget", "--json"));
+        } finally {
+            System.setOut(originalOut);
+        }
+
+        assertEquals(0, exit);
+        var json = com.jujin.freeway.commons.json.JsonUtils.parseObject(
+                out.toString(StandardCharsets.UTF_8));
+        var artifact = json.getObject("artifact");
+        assertTrue(artifact.getString("sha256") == null, "no pinned digest for a local row");
+        assertEquals("A live local widget", json.getObject("descriptor").getString("summary"));
+        var metadata = json.getObject("provenance").getObject("metadata");
+        assertEquals("descriptor", metadata.getString("kind"));
+        assertTrue(metadata.getString("path").endsWith("widget-1.2.0.jeno.toml"));
+        assertTrue(json.getObject("provenance").getObject("jar")
+                .getString("path").endsWith("widget-1.2.0.jar"));
+    }
+
+    @Test
     void jsonSourceModeIsExplicitlyUnsupportedForNow(@TempDir Path storeDir) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();

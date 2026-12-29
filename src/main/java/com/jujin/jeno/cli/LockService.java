@@ -5,11 +5,14 @@ import com.jujin.jeno.pom.PomSource;
 import com.jujin.jeno.project.DescriptorSource;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.project.Species;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.resolve.LockFile;
 import com.jujin.jeno.resolve.Resolver;
 import com.jujin.jeno.resolve.ResolvedGraph;
 import com.jujin.jeno.store.ArtifactStore;
+import com.jujin.jeno.store.StoreException;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -20,9 +23,10 @@ import java.nio.file.attribute.PosixFilePermissions;
 
 /**
  * The lock flow shared by {@code jeno lock} and {@code jeno add}: resolve the
- * graph, download every byte into the store, pin the digests into jeno.lock
- * (SPEC.md §4). One owner of the "lock" fact — the command is the shell
- * around it.
+ * graph, download every remote byte into the store, pin remote digests into
+ * jeno.lock, and record local-repository rows as live path sources without
+ * digests (SPEC.md §4). One owner of the "lock" fact — the command is the
+ * shell around it.
  */
 public final class LockService {
 
@@ -63,6 +67,16 @@ public final class LockService {
         JenoProject project = ProjectReader.parse(jenoTomlText);
         ResolvedGraph graph = Resolver.resolve(project, pomSource, descriptorSource);
         for (ResolvedGraph.ResolvedArtifact artifact : graph.artifacts()) {
+            boolean local = Repository.isLocalSource(artifact.source())
+                    || artifact.jarUrl().startsWith("file:");
+            if (local) {
+                // Local repositories are live path sources: v5 rows carry no
+                // digest, so repackaging a vendored jar never rewrites a
+                // consumer's lockfile (and the old bytes are not kept in the
+                // content-addressed store). Still fail early if the jar is gone.
+                requireLocalJar(artifact.jarUrl());
+                continue;
+            }
             store.ensure(artifact.jarUrl(), ArtifactStore.Kind.JAR);
             if (artifact.metadataUrl() != null) {
                 store.ensure(artifact.metadataUrl(), metadataKind(artifact));
@@ -193,6 +207,17 @@ public final class LockService {
             throw new IllegalStateException("cannot restore " + manifest
                     + " after a failed write — the declaration may be unbacked; "
                     + "restore it by hand", e);
+        }
+    }
+
+    private static void requireLocalJar(String url) {
+        if (!url.startsWith("file:")) {
+            throw new StoreException("local artifact has a non-file URL: " + url);
+        }
+        Path file = ArtifactLocations.localPath(url, ArtifactLocations.projectRoot());
+        if (!Files.isRegularFile(file)) {
+            throw new StoreException("cannot read " + url + " — local artifact " + file
+                    + " is missing");
         }
     }
 

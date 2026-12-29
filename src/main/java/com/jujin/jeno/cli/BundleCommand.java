@@ -347,7 +347,7 @@ public final class BundleCommand implements Command {
             LockedDeclarations.require(project, locked);
             substitutions = Substitutions.forProject(projectDir);
             jars = store.verifiedJars(locked,
-                    artifact -> substitutions.find(artifact.id()) != null);
+                    artifact -> substitutions.find(artifact.id()) != null, projectDir);
             java.util.Set<String> lockedIds = new java.util.HashSet<>();
             for (LockedArtifact artifact : locked) {
                 lockedIds.add(artifact.id());

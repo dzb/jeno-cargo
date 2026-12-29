@@ -3,6 +3,7 @@ package com.jujin.jeno.cli;
 import com.jujin.jeno.project.JenoProject;
 import com.jujin.jeno.project.NativeCoordinate;
 import com.jujin.jeno.project.ProjectReader;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockedArtifact;
 
@@ -233,9 +234,30 @@ final class Substitutions {
 
     /** Local first, then the store — the one decision every consumer shares. */
     Path pathOf(LockedArtifact artifact, ArtifactStore store, boolean tolerateMissing) {
+        return pathOf(artifact, store, tolerateMissing, ArtifactLocations.projectRoot());
+    }
+
+    Path pathOf(LockedArtifact artifact, ArtifactStore store, boolean tolerateMissing,
+                Path projectRoot) {
         Module module = byId.get(artifact.id());
         if (module != null) {
             return localClasses(module, artifact.version());
+        }
+        if (artifact.sha256() == null) {
+            if (!artifact.url().startsWith("file:")) {
+                throw new LocalException(artifact.id() + "@" + artifact.version()
+                        + " has no sha256 in jeno.lock — run jeno lock");
+            }
+            Path local = ArtifactLocations.localPath(artifact.url(), projectRoot);
+            if (!Files.isRegularFile(local)) {
+                if (tolerateMissing) {
+                    return null;
+                }
+                throw new LocalException(artifact.id() + "@" + artifact.version()
+                        + " local artifact " + local
+                        + " is missing — rebuild or republish it");
+            }
+            return local;
         }
         Path jar = store.findByDigest(artifact.sha256(), ArtifactStore.Kind.JAR);
         if (jar == null && !tolerateMissing) {

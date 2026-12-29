@@ -188,7 +188,8 @@ public final class BuildCommand implements Command {
             substitutions = Substitutions.forProject(projectDir);
             // a workspace module supplies its own classes; every other row must
             // still be present and intact in the store
-            store.verifiedJars(locked, artifact -> substitutions.find(artifact.id()) != null);
+            store.verifiedJars(locked,
+                    artifact -> substitutions.find(artifact.id()) != null, projectDir);
         } catch (RuntimeException e) {
             System.err.println(Ui.errPrefix() + e.getMessage());
             return 1;
@@ -272,7 +273,7 @@ public final class BuildCommand implements Command {
             if (artifact.scope() == com.jujin.jeno.resolve.Scope.PROCESSOR
                     || artifact.processor()) {
                 processorPath.add(ClasspathAssembler.artifactPath(
-                        artifact, store, substitutions, false).toString());
+                        artifact, store, substitutions, false, projectDir).toString());
             }
         }
         if (!processorPath.isEmpty()) {

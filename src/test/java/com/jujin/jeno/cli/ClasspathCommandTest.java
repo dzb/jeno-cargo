@@ -95,8 +95,8 @@ class ClasspathCommandTest {
         assertEquals(2, entries.size(),
                 "target/classes plus the one direct dependency: " + entries);
         assertTrue(entries.get(1).endsWith(".jar"));
-        assertTrue(Path.of(entries.get(1)).startsWith(dir.resolve("store")),
-                "the store path, not a copy: " + entries.get(1));
+        assertEquals(dir.resolve("vendor/com/example/lib-a/1.0.0/lib-a-1.0.0.jar").toString(),
+                entries.get(1), "the live local repository path, not a copy");
     }
 
     @Test
@@ -169,15 +169,15 @@ class ClasspathCommandTest {
     }
 
     @Test
-    void aJarThatLeftTheStoreIsNamedNotSkipped() throws Exception {
-        // delete the direct dependency's jar from the store
+    void aLocalJarThatLeftTheRepositoryIsNamedNotSkipped() throws Exception {
+        // local repository rows are live: deleting the jar must fail the classpath
         List<String> before = entries();
         Path jar = Path.of(before.get(1));
         Files.delete(jar);
 
         String errors = errorsOf();
 
-        assertTrue(errors.contains("is not in the store — run jeno lock"), errors);
+        assertTrue(errors.contains("local artifact") && errors.contains("is missing"), errors);
         assertFalse(errors.contains("lib-b"), "the transitive jar is not blamed");
     }
 

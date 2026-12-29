@@ -288,7 +288,9 @@ public final class InfoCommand implements Command {
             identity.put("classifier", classifier);
         }
         identity.put("version", artifact.version());
-        identity.put("sha256", artifact.sha256());
+        if (artifact.sha256() != null) {
+            identity.put("sha256", artifact.sha256());
+        }
         if (artifact.metaSha256() != null) {
             identity.put("metaSha256", artifact.metaSha256());
         }
@@ -298,7 +300,9 @@ public final class InfoCommand implements Command {
         provenance.put("url", artifact.url());
         provenance.put("readableUrl", artifact.readableUrl(projectDir));
         repositoryFacts(provenance, artifact.source());
-        Path storedJar = store.findByDigest(artifact.sha256(), ArtifactStore.Kind.JAR);
+        Path storedJar = artifact.sha256() != null
+                ? store.findByDigest(artifact.sha256(), ArtifactStore.Kind.JAR)
+                : localArtifactPath(artifact);
         JsonObject jar = JsonUtils.object();
         if (storedJar != null) {
             jar.put("path", storedJar.toAbsolutePath().normalize().toString());
@@ -316,7 +320,9 @@ public final class InfoCommand implements Command {
         if (metadata != null) {
             JsonObject meta = JsonUtils.object();
             meta.put("kind", metadata.kind().name().toLowerCase(java.util.Locale.ROOT));
-            meta.put("sha256", artifact.metaSha256());
+            if (artifact.metaSha256() != null) {
+                meta.put("sha256", artifact.metaSha256());
+            }
             meta.put("path", metadata.path().toAbsolutePath().normalize().toString());
             provenance.put("metadata", meta);
         }
@@ -437,7 +443,7 @@ public final class InfoCommand implements Command {
 
     private MetadataRef metadata(LockedArtifact artifact) {
         if (artifact.metaSha256() == null) {
-            return null;
+            return localMetadata(artifact);
         }
         for (ArtifactStore.Kind kind : List.of(
                 ArtifactStore.Kind.DESCRIPTOR, ArtifactStore.Kind.POM)) {
@@ -447,6 +453,57 @@ public final class InfoCommand implements Command {
             }
         }
         return null;
+    }
+
+    private Path localArtifactPath(LockedArtifact artifact) {
+        if (artifact.sha256() != null || !artifact.url().startsWith("file:")) {
+            return null;
+        }
+        Path path = ArtifactLocations.localPath(artifact.url(), projectDir);
+        return Files.isRegularFile(path) ? path : null;
+    }
+
+    /** The live metadata file of an unpinned local row, when it is beside the jar. */
+    private MetadataRef localMetadata(LockedArtifact artifact) {
+        if (!artifact.isLocal() || !artifact.url().startsWith("file:")) {
+            return null;
+        }
+        try {
+            Repository repository = Repository.parse(artifact.source());
+            if (!repository.isLocal()) {
+                return null;
+            }
+            if (repository.layout() == Repository.Layout.JENO) {
+                String coordinate = artifact.id();
+                if (isNativeSource(artifact.source()) && coordinate.endsWith(":tests")) {
+                    coordinate = coordinate.substring(0, coordinate.length() - ":tests".length());
+                }
+                String name = NativeCoordinate.nameOf(coordinate);
+                Path descriptor = repository.directory(projectDir)
+                        .resolve(NativeCoordinate.pathOf(coordinate))
+                        .resolve(artifact.version())
+                        .resolve(name + "-" + artifact.version() + ".jeno.toml");
+                return Files.isRegularFile(descriptor)
+                        ? new MetadataRef(ArtifactStore.Kind.DESCRIPTOR, descriptor) : null;
+            }
+            int colon = artifact.id().indexOf(':');
+            if (colon <= 0) {
+                return null;
+            }
+            String group = artifact.id().substring(0, colon);
+            String rest = artifact.id().substring(colon + 1);
+            int classifier = rest.indexOf(':');
+            String name = classifier >= 0 ? rest.substring(0, classifier) : rest;
+            Path pom = repository.directory(projectDir)
+                    .resolve(group.replace('.', '/'))
+                    .resolve(name)
+                    .resolve(artifact.version())
+                    .resolve(name + "-" + artifact.version() + ".pom");
+            return Files.isRegularFile(pom)
+                    ? new MetadataRef(ArtifactStore.Kind.POM, pom) : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private static String sourceArchive(LockedArtifact artifact) {
@@ -472,13 +529,11 @@ public final class InfoCommand implements Command {
 
     /** The release descriptor, when this artifact is jeno-native; null otherwise. */
     private Descriptor descriptor(LockedArtifact artifact) {
-        if (artifact.metaSha256() == null) {
+        MetadataRef metadata = metadata(artifact);
+        if (metadata == null || metadata.kind() != ArtifactStore.Kind.DESCRIPTOR) {
             return null;
         }
-        Path meta = store.findByDigest(artifact.metaSha256(), ArtifactStore.Kind.DESCRIPTOR);
-        if (meta == null) {
-            return null;  // not downloaded yet or a pom-kind metadata row
-        }
+        Path meta = metadata.path();
         try {
             String siblingSource = null;
             try {

@@ -106,9 +106,9 @@ final class ClasspathAssembler {
                                 + "' is declared in jeno.toml but not locked; run jeno lock");
                     }
                     direct.add(artifact.id());
-                    entries.add(artifactPath(artifact, store, substitutions, false));
+                    entries.add(artifactPath(artifact, store, substitutions, false, projectDir));
                 }
-                addApiEntries(entries, input.locked(), direct, store, substitutions);
+                addApiEntries(entries, input.locked(), direct, store, substitutions, projectDir);
             }
             case TEST -> {
                 Path testOutput = projectDir.resolve("target/test-classes");
@@ -120,7 +120,7 @@ final class ClasspathAssembler {
                     if (artifact.scope() == Scope.PROCESSOR) {
                         continue;  // processors compile code; they are not an API
                     }
-                    Path jar = artifactPath(artifact, store, substitutions, true);
+                    Path jar = artifactPath(artifact, store, substitutions, true, projectDir);
                     if (jar != null) {
                         entries.add(jar);
                     }
@@ -134,7 +134,7 @@ final class ClasspathAssembler {
                     if (!artifact.isMain()) {
                         continue;  // [deps-dev] never reaches a production run
                     }
-                    entries.add(artifactPath(artifact, store, substitutions, false));
+                    entries.add(artifactPath(artifact, store, substitutions, false, projectDir));
                 }
             }
             case EXPORT_MAIN -> {
@@ -152,9 +152,9 @@ final class ClasspathAssembler {
                                 + "run jeno lock");
                     }
                     direct.add(artifact.id());
-                    entries.add(artifactPath(artifact, store, substitutions, false));
+                    entries.add(artifactPath(artifact, store, substitutions, false, projectDir));
                 }
-                addApiEntries(entries, input.locked(), direct, store, substitutions);
+                addApiEntries(entries, input.locked(), direct, store, substitutions, projectDir);
             }
             case EXPORT_TEST -> {
                 entries.add(projectDir.resolve("target/test-classes"));
@@ -163,7 +163,7 @@ final class ClasspathAssembler {
                     if (artifact.scope() == Scope.PROCESSOR) {
                         continue;  // processors are build tools, not an API
                     }
-                    entries.add(artifactPath(artifact, store, substitutions, false));
+                    entries.add(artifactPath(artifact, store, substitutions, false, projectDir));
                 }
             }
         }
@@ -177,13 +177,13 @@ final class ClasspathAssembler {
      */
     private static void addApiEntries(List<Path> entries, List<LockedArtifact> locked,
                                       List<String> direct, ArtifactStore store,
-                                      Substitutions substitutions) {
+                                      Substitutions substitutions, Path projectDir) {
         java.util.Set<String> seen = new java.util.LinkedHashSet<>(direct);
         for (LockedArtifact artifact : locked) {
             if (!artifact.isMain() || !artifact.api() || !seen.add(artifact.id())) {
                 continue;
             }
-            entries.add(artifactPath(artifact, store, substitutions, false));
+            entries.add(artifactPath(artifact, store, substitutions, false, projectDir));
         }
     }
 
@@ -196,8 +196,15 @@ final class ClasspathAssembler {
      */
     static Path artifactPath(LockedArtifact artifact, ArtifactStore store,
                              Substitutions substitutions, boolean tolerateMissing) {
+        return artifactPath(artifact, store, substitutions, tolerateMissing,
+                com.jujin.jeno.resolve.ArtifactLocations.projectRoot());
+    }
+
+    static Path artifactPath(LockedArtifact artifact, ArtifactStore store,
+                             Substitutions substitutions, boolean tolerateMissing,
+                             Path projectDir) {
         try {
-            return substitutions.pathOf(artifact, store, tolerateMissing);
+            return substitutions.pathOf(artifact, store, tolerateMissing, projectDir);
         } catch (Substitutions.LocalException e) {
             throw new ClasspathException(e.getMessage());
         }

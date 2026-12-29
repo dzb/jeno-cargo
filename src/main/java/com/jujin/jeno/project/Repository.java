@@ -159,6 +159,19 @@ public record Repository(String name, Layout layout, Transport transport,
         return lockSource(parse(internalSource));
     }
 
+    /** Whether an internal canonical or lock source names a local directory. */
+    public static boolean isLocalSource(String source) {
+        if (source == null || source.equals("central") || source.equals("url")
+                || source.startsWith("gh:")) {
+            return false;
+        }
+        try {
+            return parse(source).isLocal();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Best-effort user-facing spelling for an internal canonical source. */
     public static String displaySource(String internalSource) {
         try {

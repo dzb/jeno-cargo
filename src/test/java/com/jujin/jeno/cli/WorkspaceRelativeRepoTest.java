@@ -175,7 +175,7 @@ class WorkspaceRelativeRepoTest {
     }
 
     @Test
-    void twoModulesWithTheSameRelativeTailKeepTheirOwnBytes() throws Exception {
+    void twoModulesWithTheSameRelativeTailResolveOwnBytesWithoutDigests() throws Exception {
         // same relative lock URL shape in both modules, different bytes behind it
         Path one = root.resolve("one");
         Path two = root.resolve("two");
@@ -215,12 +215,20 @@ class WorkspaceRelativeRepoTest {
         Result result = run(root, lock());
 
         assertEquals(0, result.exit(), result.out() + result.err());
-        String oneSha = firstSha(one);
-        String twoSha = firstSha(two);
-        assertEquals(sha(one.resolve("vendor/org/example/lib/1.0.0/lib-1.0.0.jar")), oneSha);
-        assertEquals(sha(two.resolve("vendor/org/example/lib/1.0.0/lib-1.0.0.jar")), twoSha);
-        assertTrue(!oneSha.equals(twoSha),
-                "identical relative URLs must not share one cached digest");
+        LockedArtifact oneRow = only(one);
+        LockedArtifact twoRow = only(two);
+        assertEquals(oneRow.url(), twoRow.url(),
+                "both modules keep the same relative file: URL");
+        assertEquals(null, oneRow.sha256());
+        assertEquals(null, twoRow.sha256());
+        assertTrue(Files.isRegularFile(
+                com.jujin.jeno.resolve.ArtifactLocations.localPath(oneRow.url(), one)));
+        assertTrue(Files.isRegularFile(
+                com.jujin.jeno.resolve.ArtifactLocations.localPath(twoRow.url(), two)));
+    }
+
+    private static LockedArtifact only(Path module) throws IOException {
+        return LockFileReader.read(Files.readString(module.resolve("jeno.lock"))).getFirst();
     }
 
     // ------------------------------------------------------------------

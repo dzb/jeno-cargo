@@ -11,6 +11,7 @@ import com.jujin.jeno.project.ProjectReader;
 import com.jujin.jeno.project.Repository;
 import com.jujin.jeno.project.Requirement;
 import com.jujin.jeno.project.Species;
+import com.jujin.jeno.resolve.ArtifactLocations;
 import com.jujin.jeno.store.ArtifactStore;
 import com.jujin.jeno.store.LockFileReader;
 import com.jujin.jeno.store.LockedArtifact;
@@ -63,8 +64,9 @@ public final class VerifyCommand implements Command {
         return """
                local only: it does not download, modify project files, or contact a
                repository. It checks manifest/lock direct declarations, pinned store
-               bytes, workspace replacements, the processor closure from locked
-               metadata, and any target/dist publish triple or bundle SHA256SUMS.""";
+               bytes, local-repository files, workspace replacements, the processor
+               closure from locked metadata, and any target/dist publish triple or
+               bundle SHA256SUMS.""";
     }
 
     @Override
@@ -494,6 +496,24 @@ public final class VerifyCommand implements Command {
                     local++;
                 } catch (Substitutions.LocalException e) {
                     checks.add(CheckResult.failed("store.local", e.getMessage()));
+                }
+                continue;
+            }
+            if (artifact.sha256() == null) {
+                if (!artifact.url().startsWith("file:")) {
+                    checks.add(CheckResult.failed("store.jar-missing",
+                            artifact.id() + "@" + artifact.version()
+                            + ": row has no sha256 — run jeno lock"));
+                    continue;
+                }
+                Path localFile = ArtifactLocations.localPath(artifact.url(), dir);
+                if (!Files.isRegularFile(localFile)) {
+                    checks.add(CheckResult.failed("store.local-missing",
+                            artifact.id() + "@" + artifact.version()
+                            + ": local artifact " + localFile
+                            + " is missing — rebuild or republish it"));
+                } else {
+                    local++;
                 }
                 continue;
             }

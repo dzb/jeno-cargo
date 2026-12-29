@@ -78,6 +78,39 @@ class LockFileReaderTest {
     }
 
     @Test
+    void localRowsMayOmitDigestsInV5ButRemoteRowsMustKeepThem() {
+        String local = """
+            # jeno-lockfile-version: 5
+            [[artifacts]]
+            id = "com.example:local-lib"
+            version = "1.0.0"
+            source = "maven:local:vendor"
+            url = "file:vendor/com/example/local-lib/1.0.0/local-lib-1.0.0.jar"
+            depth = 1
+            """;
+        LockedArtifact row = LockFileReader.read(local).getFirst();
+        assertNull(row.sha256());
+        assertNull(row.metaSha256());
+        assertTrue(row.isLocal());
+
+        String remoteMissing = local
+                .replace("source = \"maven:local:vendor\"", "source = \"central\"")
+                .replace("file:vendor/com/example/local-lib/1.0.0/local-lib-1.0.0.jar",
+                        "https://repo.maven.apache.org/maven2/com/example/local-lib/1.0.0/local-lib-1.0.0.jar");
+        StoreException remote = assertThrows(StoreException.class,
+                () -> LockFileReader.read(remoteMissing));
+        assertTrue(remote.getMessage().contains("sha256") && remote.getMessage().contains("missing"),
+                remote.getMessage());
+
+        String oldLocal = local.replace("# jeno-lockfile-version: 5",
+                "# jeno-lockfile-version: 4");
+        StoreException old = assertThrows(StoreException.class,
+                () -> LockFileReader.read(oldLocal));
+        assertTrue(old.getMessage().contains("required in lockfile version 4"),
+                old.getMessage());
+    }
+
+    @Test
     void aShortDigestIsRejected() {
         String lock = """
             [[artifacts]]
