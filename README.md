@@ -248,9 +248,9 @@ store keyed by `jeno.lock`:
   with:
     distribution: temurin
     java-version: '25'
-- uses: dzb/jeno-cargo/.github/actions/setup-jeno@v0.3.26
+- uses: dzb/jeno-cargo/.github/actions/setup-jeno@v0.3.27
   with:
-    version: 0.3.26         # or latest
+    version: 0.3.27         # or latest
     cache: true
 - run: jeno lock --check && jeno build && jeno test
 ```

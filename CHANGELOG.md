@@ -2,6 +2,14 @@
 
 All notable changes to Jeno are documented in this file.
 
+## [0.3.27] - 2027-01-02
+
+### Changed
+
+- Refresh the vendored Freeway 2.0.9 artifacts to the re-released upstream 2.0.9
+  bytes from the GitHub Pages release channel (dependency metadata and JDK 25
+  baseline unchanged).
+
 ## [0.3.26] - 2027-01-02
 
 ### Fixed
