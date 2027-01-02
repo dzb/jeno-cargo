@@ -358,8 +358,12 @@ class DistLayoutTest {
         String setup = Files.readString(dir.resolve("target/dist/demo-2.0.0/install.sh"));
         assertTrue(setup.contains("requires JDK 17+"), setup);
         assertTrue(setup.contains("\"$JAVA_MAJOR\" -lt 17"), setup);
-        assertTrue(setup.contains("printf '%s\\n' \"$JAVA_VERSION_LINE\""),
-                "the shell printf format must survive Java template formatting: " + setup);
+        assertTrue(setup.contains("\"$JAVA_BIN\" --version 2>/dev/null"),
+                "the JDK check should read stdout from java --version: " + setup);
+        assertTrue(setup.contains("sed 's/^[^0-9]*//; s/^1\\.//; s/[. ].*//'"),
+                "java --version output starts with the product version without a 'version' keyword: " + setup);
+        assertTrue(setup.contains("if [ -z \"$JAVA_MAJOR\" ]"),
+                "pre-9 java falls back to -version output: " + setup);
         assertTrue(setup.contains("JAVA_BIN=\"$JAVA_HOME/bin/java\""),
                 "the version check follows JAVA_HOME like the launcher: " + setup);
         assertTrue(setup.contains("sha256sum -c"), setup);

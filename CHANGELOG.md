@@ -2,6 +2,15 @@
 
 All notable changes to Jeno are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Installers now read the JDK version from `java --version` stdout (falling back
+  to `-version`), tolerate `_JAVA_OPTIONS` / `JAVA_TOOL_OPTIONS` preamble lines,
+  and fall back to `java.exe` on PATH when `JAVA_HOME` lacks it. This fixes
+  `jeno upgrade` reporting `cannot read the Java version` on Windows with JDK 25+.
+
 ## [0.3.25] - 2027-01-02
 
 ### Changed

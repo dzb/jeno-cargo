@@ -104,9 +104,14 @@ public final class BundleCommand implements Command {
         if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
             JAVA_BIN="$JAVA_HOME/bin/java"
         fi
-        JAVA_VERSION_LINE=$("$JAVA_BIN" -version 2>&1 | head -1)
-        JAVA_MAJOR=$(printf '%%s\\n' "$JAVA_VERSION_LINE" \\
-            | sed -n 's/.*version "\\([0-9][0-9]*\\).*/\\1/p')
+        JAVA_MAJOR=$("$JAVA_BIN" --version 2>/dev/null \\
+            | head -1 \\
+            | sed 's/^[^0-9]*//; s/^1\\.//; s/[. ].*//')
+        if [ -z "$JAVA_MAJOR" ]; then
+            JAVA_MAJOR=$("$JAVA_BIN" -version 2>&1 \\
+                | sed -n 's/.*version "1\\.\\([0-9][0-9]*\\).*/\\1/p; s/.*version "\\([0-9][0-9]*\\).*/\\1/p' \\
+                | head -1)
+        fi
         case "$JAVA_MAJOR" in
             ''|*[!0-9]*) JAVA_MAJOR= ;;
         esac

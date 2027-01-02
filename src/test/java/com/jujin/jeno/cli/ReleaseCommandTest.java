@@ -85,6 +85,14 @@ class ReleaseCommandTest {
         assertTrue(Files.exists(release.resolve("install.ps1")));
         String ps1 = Files.readString(release.resolve("install.ps1"));
         assertFalse(ps1.contains("Get-FileHash"), ps1);
+        assertTrue(ps1.contains("--version 2>$null"),
+                "the JDK check should read stdout from java --version: " + ps1);
+        assertTrue(ps1.contains("(?im)^\\s*[^\\s]+\\s+\"?(?:version\\s+\"?)?(?:1\\.)?([0-9]+)"),
+                "the --version regex must tolerate vendor prefixes and 1.x versions: " + ps1);
+        assertTrue(ps1.contains("(?i)version\\s+\"(?:1\\.)?([0-9]+)"),
+                "pre-9 java falls back to -version output: " + ps1);
+        assertTrue(ps1.contains("Test-Path -LiteralPath $Candidate -PathType Leaf"),
+                "an invalid JAVA_HOME must fall back to java.exe on PATH: " + ps1);
         String modulePath = "$env:PSModulePath = \"$env:SystemRoot\\System32"
                 + "\\WindowsPowerShell\\v1.0\\Modules;$env:ProgramFiles"
                 + "\\WindowsPowerShell\\Modules\"";

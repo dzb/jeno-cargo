@@ -930,18 +930,34 @@ public final class ReleaseCommand implements Command {
             $Url = "%4$s"
             $Sha = "%5$s"
 
-            $Java = if ($env:JAVA_HOME) {
-                Join-Path $env:JAVA_HOME "bin\\java.exe"
-            } else {
-                (Get-Command java.exe -ErrorAction Stop).Source
+            $Java = $null
+            if ($env:JAVA_HOME) {
+                $Candidate = Join-Path $env:JAVA_HOME "bin\\java.exe"
+                if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
+                    $Java = $Candidate
+                }
+            }
+            if (-not $Java) {
+                $Java = (Get-Command java.exe -ErrorAction Stop).Source
             }
             $VersionText = & {
                 $ErrorActionPreference = "Continue"
-                & $Java -version 2>&1
-            } | Select-Object -First 1
-            if ($VersionText -match '"([0-9]+)') {
+                & $Java --version 2>$null
+            } | Out-String
+            $Major = $null
+            if ($VersionText -match '(?im)^\\s*[^\\s]+\\s+"?(?:version\\s+"?)?(?:1\\.)?([0-9]+)') {
                 $Major = [int]$Matches[1]
-            } else {
+            }
+            if ($null -eq $Major) {
+                $VersionText = & {
+                    $ErrorActionPreference = "Continue"
+                    & $Java -version 2>&1
+                } | Out-String
+                if ($VersionText -match '(?i)version\\s+"(?:1\\.)?([0-9]+)') {
+                    $Major = [int]$Matches[1]
+                }
+            }
+            if ($null -eq $Major) {
                 throw "$Name needs JDK $Jdk or newer; cannot read the Java version"
             }
             if ($Major -lt $Jdk) {
