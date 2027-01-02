@@ -2,6 +2,18 @@
 
 All notable changes to Jeno are documented in this file.
 
+## [0.3.25] - 2027-01-02
+
+### Changed
+
+- Upgrade the vendored Freeway artifacts from 2.0.2 to 2.0.9 (official GitHub
+  Pages release channel), refreshing the standalone POMs, `jeno.lock` and
+  distribution documentation.
+- Harden the release flow: tag smoke-install now fetches `install.sh` from the
+  tag-specific release URL instead of `releases/latest`, avoiding stale-latest
+  races and wrong-version installs on re-releases; release runbook and command
+  documentation now match the CI preserve/delete/rollback behavior.
+
 ## [0.3.24] - 2026-12-29
 
 ### Changed
