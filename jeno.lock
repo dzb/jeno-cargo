@@ -2,15 +2,15 @@
 # jeno-lockfile-version: 5
 [[artifacts]]
 id = "com.jujin8.freeway:freeway-commons"
-version = "2.0.2"
+version = "2.0.9"
 source = "maven:local:vendor"
-url = "file:vendor/com/jujin8/freeway/freeway-commons/2.0.2/freeway-commons-2.0.2.jar"
+url = "file:vendor/com/jujin8/freeway/freeway-commons/2.0.9/freeway-commons-2.0.9.jar"
 depth = 1
 [[artifacts]]
 id = "com.jujin8.freeway:freeway-ioc"
-version = "2.0.2"
+version = "2.0.9"
 source = "maven:local:vendor"
-url = "file:vendor/com/jujin8/freeway/freeway-ioc/2.0.2/freeway-ioc-2.0.2.jar"
+url = "file:vendor/com/jujin8/freeway/freeway-ioc/2.0.9/freeway-ioc-2.0.9.jar"
 depth = 1
 [[artifacts]]
 id = "org.apiguardian:apiguardian-api"

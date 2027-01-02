@@ -16,8 +16,8 @@ jeno-0.1.0/
 ├── bin/jeno                  ← POSIX sh 启动器(JENO_HOME 推导、JDK 检查、classpath 拼装、exec)
 ├── lib/
 │   ├── jeno.jar              ← jeno 本体(构建产物,非 uber)
-│   ├── freeway-commons-2.0.2.jar   ← 运行时闭包(sha 校验过)
-│   ├── freeway-ioc-2.0.2.jar
+│   ├── freeway-commons-2.0.9.jar   ← 运行时闭包(sha 校验过)
+│   ├── freeway-ioc-2.0.9.jar
 │   ├── slf4j-api-2.0.18.jar
 │   └── toolchain/junit/    ← test 生命周期工具链(6 件,离线携带)
 └── SHA256SUMS              ← 发行完整性清单

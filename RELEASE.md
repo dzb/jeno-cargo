@@ -60,6 +60,8 @@ v3 锁需要在发布分支上跑一次 `jeno lock`；release commit 会更新�
 # 1. 改版本（major.minor 由人决定；新增语法/命令算 minor，纯修复算 patch）
 VERSION="x.y.z"  # replace with the tag you are publishing
 sed -i "s/^version = \".*\"$/version = \"$VERSION\"/" jeno.toml
+# 1b. 同步持续文档中的版本示例：CHANGELOG.md 的 [Unreleased] 段落、README 与
+#     .github/actions/setup-jeno/action.yml 的示例版本号
 
 # 2. 本机验一遍，和 CI 跑同一套
 CP="target/classes:$(find vendor -name '*.jar' | tr '\n' ':')"
@@ -73,12 +75,15 @@ java -cp "$CP" com.jujin.jeno.cli.Jeno coverage --skip-tests
 git commit -am "release: v$VERSION" && git push origin master
 
 # 4. 打 annotated tag —— tag message 会成为 release body
-git tag -a "v$VERSION" -m "Jeno $VERSION" && git push origin "v$VERSION"
+#    把本版本的 highlights + verification 写进 notes.md（通常对应 CHANGELOG 段落）
+git tag -a "v$VERSION" -F notes.md && git push origin "v$VERSION"
 ```
 
 tag 落地后的 CI 顺序：一致性门 → `jeno bundle --toolchain` → `jeno release --sign
-gh:dzb/jeno-cargo --notes-file <tag contents>` → 从 release URL smoke 安装。`jeno release`
-负责创建/替换 release 并上传全部资产；不再由手工 `gh release create` 拼装。
+gh:dzb/jeno-cargo --notes-file <tag contents>` → 从 release URL smoke 安装。
+在 tag 工作流中，CI 先保留并删除同 tag 的旧 release，`jeno release` 再创建 release、
+上传全部资产并回读 tar；不再由手工 `gh release create` 拼装。smoke 安装使用
+`releases/download/<tag>/install.sh`，避免误用 `releases/latest` 指向的旧版本。
 官方发行必须显式 `--sign`；普通用户项目默认 unsigned。
 
 ## 兼容决定：0.3.0 → 新布局需手动安装一次

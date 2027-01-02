@@ -207,7 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           SMOKE_HOME=$(mktemp -d)
-          URL="https://github.com/dzb/jeno-cargo/releases/latest/download/install.sh"
+          URL="https://github.com/dzb/jeno-cargo/releases/download/${GITHUB_REF_NAME}/install.sh"
           status=000
           for attempt in $(seq 1 12); do
             status=$(curl --max-time 60 -sSL -o "$SMOKE_HOME/install.sh" -w '%{http_code}' "$URL" || true)

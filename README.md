@@ -552,7 +552,7 @@ it remains a project's CI job.
 ```bash
 jeno lock && jeno build && jeno test   # verify the code under test
 jeno bundle --toolchain              # assemble Jeno's installable distribution
-gh release create vX.Y.Z ...        # the CI decides to publish
+jeno release --sign gh:dzb/jeno-cargo --notes-file notes.md  # CI decides to tag/publish
 ```
 
 **Bootstrap discipline** (the part that actually matters). CI compiles the tree

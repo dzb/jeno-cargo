@@ -28,9 +28,9 @@ import java.util.List;
  * <p>Without a target it prepares {@code target/dist/release/} and prints the
  * upload checklist. With {@code gh:}, {@code https://…},
  * {@code http://<private-ip>/} (LAN only), {@code local:<dir>}, or a
- * declared Jeno repository name it uploads the installer, a bootstrap {@code install.sh},
- * a checksum and {@code release.json}, then reads the installer back and
- * compares its sha256 — a publish that cannot be verified is not done.
+ * declared Jeno repository name it uploads the tarball, bootstrap installers,
+ * checksum, {@code release.json} and signatures, then reads the tarball back
+ * and compares its sha256 — a release that cannot be verified is not done.
  */
 public final class ReleaseCommand implements Command {
 
